@@ -23,7 +23,7 @@ describe("parseManifest", () => {
               defaultSource: "vocal",
             },
             lyrics: { htmlUrl: "lyrics/m45.html" },
-            score: { pdfUrl: "score/m45.pdf" },
+            score: { pdfUrl: "score/m45.pdf", imageUrls: ["score/img/m45-1.png"] },
           },
         ],
       },
@@ -39,6 +39,7 @@ describe("parseManifest", () => {
     expect(manifest.songs[0].audio.vocalAlternates?.[0].mp3Url).toBe(
       "https://example.com/content/audio/vocal/m45__alt_guitar.mp3"
     );
+    expect(manifest.songs[0].score.imageUrls).toEqual(["https://example.com/content/score/img/m45-1.png"]);
   });
 
   it("supports legacy mp3Url schema", () => {

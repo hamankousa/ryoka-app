@@ -14,6 +14,7 @@ import {
 import { Text } from "../fonts/Text";
 import { SvgXml } from "react-native-svg";
 import { WebView } from "react-native-webview";
+import { ScoreView } from "../score/ScoreView";
 
 import { SPRING_DEFAULT, SPRING_SHEET, rubberband, shouldDismissByProjection } from "../../domain/appleMotion";
 import { ResolvedThemeMode } from "../../domain/appSettings";
@@ -66,6 +67,10 @@ type Props = {
   yearLabel?: string;
   creditsText?: string;
   lyricsHtml?: string;
+  /** Score of the current song as page images; shows the 歌詞｜楽譜 switch when there is one. */
+  scorePages?: string[];
+  /** Downloaded score PDF (phone app), shown instead of the images so it works offline. */
+  scoreOfflinePdf?: string;
   onSelectSource: (source: "vocal" | "piano") => void;
   isExpanded: boolean;
   onExpand: () => void;
@@ -121,6 +126,8 @@ const LYRICS_SIZES = [
 ];
 // Remembered while the app is open.
 let lastLyricsSizeIndex = 1;
+/** Lyrics or score: whichever was shown last opens again next time. */
+let lastReadingPanel: "lyrics" | "score" = "lyrics";
 
 export type QueueEntry = { song: { id: string; title: string; yearLabel?: string }; index: number };
 
@@ -215,6 +222,8 @@ export function MiniPlayer({
   yearLabel,
   creditsText,
   lyricsHtml,
+  scorePages,
+  scoreOfflinePdf,
   onSelectSource,
   isExpanded,
   onExpand,
@@ -247,7 +256,13 @@ export function MiniPlayer({
   const [scrubRatio, setScrubRatio] = useState<number | null>(null);
   const [tempoWidth, setTempoWidth] = useState(0);
   // Lyrics are what people open the player for: show them straight away (no cover art).
-  const [panel, setPanel] = useState<"lyrics" | "queue">("lyrics");
+  const [panel, setPanel] = useState<"lyrics" | "score" | "queue">(lastReadingPanel);
+  const showReading = (next: "lyrics" | "score") => {
+    lastReadingPanel = next;
+    setPanel(next);
+  };
+  const hasScore = (scorePages?.length ?? 0) > 0 || Boolean(scoreOfflinePdf);
+  const readingPanel = lastReadingPanel === "score" && hasScore ? "score" : "lyrics";
   const [lyricsSizeIndex, setLyricsSizeIndex] = useState(lastLyricsSizeIndex);
   const lyricsSize = LYRICS_SIZES[lyricsSizeIndex];
   const tempoRatioRef = useRef(0);
@@ -319,7 +334,7 @@ export function MiniPlayer({
 
   useEffect(() => {
     if (isExpanded) {
-      setPanel("lyrics");
+      setPanel(lastReadingPanel);
       closingRef.current = false;
       setModalVisible(true);
       sheetY.setValue(sheetHeightRef.current);
@@ -591,25 +606,59 @@ export function MiniPlayer({
           >
             <View style={{ height: mainHeight }}>
               {/* title, then the big area: lyrics (or the queue) */}
-              <Tappable
-                testID="mini-player-compact-header"
-                accessibilityLabel={panel === "queue" ? "歌詞の表示に戻る" : `${title ?? ""}`}
-                disabled={panel !== "queue"}
-                style={styles.compactHeader}
-                onPress={() => setPanel("lyrics")}
-              >
-                <View style={styles.nowTexts}>
+              <View style={styles.compactHeader}>
+                <Tappable
+                  testID="mini-player-compact-header"
+                  accessibilityLabel={panel === "queue" ? "歌詞の表示に戻る" : `${title ?? ""}`}
+                  disabled={panel !== "queue"}
+                  style={styles.nowTexts}
+                  onPress={() => setPanel(readingPanel)}
+                >
                   <Text numberOfLines={1} style={[styles.nowTitle, { color: NP.text }]}>
                     {title ?? ""}
                   </Text>
                   <Text numberOfLines={1} style={[styles.nowSub, { color: NP.sub }]}>
                     {creditsText && creditsText !== "-" ? creditsText : (yearLabel ?? "")}
                   </Text>
-                </View>
-              </Tappable>
+                </Tappable>
+                {hasScore ? (
+                  <View
+                    testID="mini-player-reading-switch"
+                    style={[styles.sourceTrack, styles.readingTrack, { backgroundColor: NP.chip }]}
+                    accessibilityRole="tablist"
+                  >
+                    {(["lyrics", "score"] as const).map((kind) => {
+                      const selected = panel === kind;
+                      return (
+                        <Tappable
+                          key={kind}
+                          testID={`mini-player-show-${kind}`}
+                          accessibilityRole="tab"
+                          accessibilityLabel={kind === "lyrics" ? "歌詞を表示" : "楽譜を表示"}
+                          accessibilityState={{ selected }}
+                          style={[styles.sourceSegment, selected && { backgroundColor: NP.text }]}
+                          onPress={() => showReading(kind)}
+                        >
+                          <IconifyIcon name={kind} size={15} color={selected ? backdrop.bottom : NP.text} />
+                          <Text style={[styles.sourceLabel, { color: selected ? backdrop.bottom : NP.text }]}>
+                            {kind === "lyrics" ? "歌詞" : "楽譜"}
+                          </Text>
+                        </Tappable>
+                      );
+                    })}
+                  </View>
+                ) : null}
+              </View>
               <View style={styles.panel}>
                 <View style={styles.flex}>
-                  {panel === "lyrics" ? (
+                  {panel === "score" && hasScore ? (
+                    <ScoreView
+                      key={songId}
+                      pages={scorePages ?? []}
+                      offlinePdfUri={scoreOfflinePdf}
+                      testID="mini-player-score-panel"
+                    />
+                  ) : panel !== "queue" ? (
                     <View testID="mini-player-lyrics-panel" style={styles.flex}>
                       {Platform.OS === "web" ? (
                         <ScrollView
@@ -795,7 +844,7 @@ export function MiniPlayer({
                     const next = (lyricsSizeIndex + 1) % LYRICS_SIZES.length;
                     lastLyricsSizeIndex = next;
                     setLyricsSizeIndex(next);
-                    setPanel("lyrics");
+                    showReading("lyrics");
                   }}
                 />
                 <View style={[styles.sourceTrack, { backgroundColor: NP.chip }]} accessibilityRole="tablist">
@@ -828,7 +877,7 @@ export function MiniPlayer({
                   icon="playlist"
                   label="次に再生"
                   active={panel === "queue"}
-                  onPress={() => setPanel(panel === "queue" ? "lyrics" : "queue")}
+                  onPress={() => setPanel(panel === "queue" ? readingPanel : "queue")}
                 />
               </View>
               {hasExtras ? (
@@ -1300,6 +1349,9 @@ const styles = StyleSheet.create({
     height: 80,
     justifyContent: "center",
     width: 80,
+  },
+  readingTrack: {
+    width: 136,
   },
   sourceTrack: {
     borderRadius: 22,

@@ -18,6 +18,8 @@ import { MidiTimbre } from "../../features/player/webMidiEngine";
 import { upcomingQueue } from "../../domain/queue";
 import { recentlyPlayedRepository } from "../../features/history/recentlyPlayed";
 import { useSongLibraryState } from "../../features/songs/useSongLibraryState";
+import { downloadService } from "../../features/download/downloadService";
+import { resolveScoreSource } from "../../features/score/resolveScoreSource";
 import { SongActionSheet } from "../songs/SongActionSheet";
 import { MiniPlayer } from "./MiniPlayer";
 
@@ -97,6 +99,27 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
     };
   }, [playerState.currentSong]);
 
+  // Score for the 歌詞｜楽譜 switch: page images, or the downloaded PDF when there is one.
+  const [scoreOfflinePdf, setScoreOfflinePdf] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    let mounted = true;
+    const song = playerState.currentSong;
+    setScoreOfflinePdf(undefined);
+    if (song) {
+      downloadService
+        .getOfflineEntry(song.id)
+        .then((entry) => {
+          if (mounted && entry?.files.scorePath) {
+            setScoreOfflinePdf(resolveScoreSource(song, { songId: song.id, scorePath: entry.files.scorePath }));
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      mounted = false;
+    };
+  }, [playerState.currentSong]);
+
   // Nothing loaded yet: keep the bottom of the screen free (no empty "未選択" bar).
   if (!playerState.currentSong) {
     return null;
@@ -165,16 +188,18 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
         yearLabel={playerState.currentSong?.yearLabel}
         creditsText={currentCreditsText}
         lyricsHtml={lyricsHtml}
+        scorePages={playerState.currentSong.score?.imageUrls}
+        scoreOfflinePdf={scoreOfflinePdf}
         onSelectSource={(source) => {
           void selectSourceGlobal(source);
         }}
         drumMode={playbackSnapshot.drumMode}
-      hasDrums={playbackSnapshot.hasDrums}
-      canControlDrums={playbackSnapshot.canControlDrums}
-      onDrumModeChange={(mode) => {
-        void audioEngine.setDrumMode(mode);
-      }}
-      queue={upNext}
+        hasDrums={playbackSnapshot.hasDrums}
+        canControlDrums={playbackSnapshot.canControlDrums}
+        onDrumModeChange={(mode) => {
+          void audioEngine.setDrumMode(mode);
+        }}
+        queue={upNext}
         onPlayQueueIndex={(index) => {
           void playQueueIndexGlobal(index);
         }}

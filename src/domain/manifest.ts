@@ -17,7 +17,7 @@ const AudioSplitSchema = z.object({
         id: z.string().min(1),
         label: z.string().min(1),
         mp3Url: UrlField,
-      })
+      }),
     )
     .optional(),
   defaultSource: z.enum(["vocal", "piano"]).optional(),
@@ -39,6 +39,7 @@ const ManifestSongSchema = z.object({
   }),
   score: z.object({
     pdfUrl: UrlField,
+    imageUrls: z.array(UrlField).optional(),
     sizeBytes: z.number().int().positive().optional(),
     sha256: z.string().optional(),
   }),
@@ -79,6 +80,8 @@ export type SongManifestItem = {
   };
   score: {
     pdfUrl: string;
+    /** The score as page images (made from the PDF), used by the Now Playing screen. */
+    imageUrls?: string[];
     sizeBytes?: number;
     sha256?: string;
   };
@@ -98,7 +101,7 @@ function resolveUrl(baseUrl: string, pathOrUrl: string) {
 
 function normalizeAudio(
   audio: z.infer<typeof AudioLegacySchema> | z.infer<typeof AudioSplitSchema>,
-  baseUrl: string
+  baseUrl: string,
 ): AudioAsset {
   if ("mp3Url" in audio) {
     const resolved = resolveUrl(baseUrl, audio.mp3Url);
@@ -138,6 +141,7 @@ export function parseManifest(input: unknown, baseUrl: string): Manifest {
       score: {
         ...song.score,
         pdfUrl: resolveUrl(baseUrl, song.score.pdfUrl),
+        ...(song.score.imageUrls ? { imageUrls: song.score.imageUrls.map((url) => resolveUrl(baseUrl, url)) } : {}),
       },
     })),
   };

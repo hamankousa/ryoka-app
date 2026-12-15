@@ -54,7 +54,7 @@ function renderPlayer(ui: ReactElement) {
       }}
     >
       {ui}
-    </SafeAreaProvider>
+    </SafeAreaProvider>,
   );
 }
 
@@ -68,23 +68,23 @@ describe("MiniPlayer", () => {
   it("dismisses the sheet from where a flick would land, not where the finger let go", () => {
     // dragged past half of the sheet
     expect(
-      shouldDismissSheetGesture({ translationY: 400, velocityY: 0, translationX: 0, velocityX: 0, extent: 700 })
+      shouldDismissSheetGesture({ translationY: 400, velocityY: 0, translationX: 0, velocityX: 0, extent: 700 }),
     ).toBe(true);
     // short but fast flick down (1.2 px/ms) is projected past half way
     expect(
-      shouldDismissSheetGesture({ translationY: 60, velocityY: 1.2, translationX: 0, velocityX: 0, extent: 700 })
+      shouldDismissSheetGesture({ translationY: 60, velocityY: 1.2, translationX: 0, velocityX: 0, extent: 700 }),
     ).toBe(true);
     // edge swipe to the right still closes
     expect(
-      shouldDismissSheetGesture({ translationY: 0, velocityY: 0, translationX: 120, velocityX: 0.2, extent: 700 })
+      shouldDismissSheetGesture({ translationY: 0, velocityY: 0, translationX: 120, velocityX: 0.2, extent: 700 }),
     ).toBe(true);
     // small, slow movement springs back
     expect(
-      shouldDismissSheetGesture({ translationY: 20, velocityY: 0.3, translationX: 20, velocityX: 0.2, extent: 700 })
+      shouldDismissSheetGesture({ translationY: 20, velocityY: 0.3, translationX: 20, velocityX: 0.2, extent: 700 }),
     ).toBe(false);
     // long drag followed by an upward flick cancels
     expect(
-      shouldDismissSheetGesture({ translationY: 300, velocityY: -1.5, translationX: 0, velocityX: 0, extent: 700 })
+      shouldDismissSheetGesture({ translationY: 300, velocityY: -1.5, translationX: 0, velocityX: 0, extent: 700 }),
     ).toBe(false);
   });
 
@@ -133,6 +133,40 @@ describe("MiniPlayer", () => {
     expect(props.onExpand).toHaveBeenCalledTimes(1);
   });
 
+  it("switches between lyrics and the score with one tap, and remembers the choice", () => {
+    const props = baseProps();
+    const view = renderPlayer(
+      <MiniPlayer {...props} songId="m45" isExpanded scorePages={["https://example.com/score/img/m45-1.png"]} />,
+    );
+
+    fireEvent.press(screen.getByTestId("mini-player-show-score"));
+    expect(screen.getByTestId("mini-player-score-panel")).toBeTruthy();
+    expect(screen.queryByTestId("mini-player-lyrics-panel")).toBeNull();
+    expect(screen.getByText("100%")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("score-zoom-in"));
+    expect(screen.getByText("150%")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("score-zoom-reset"));
+    expect(screen.getByText("100%")).toBeTruthy();
+
+    // the queue closes back to the score, and the score opens again next time
+    fireEvent.press(screen.getByTestId("mini-player-queue-toggle"));
+    fireEvent.press(screen.getByTestId("mini-player-queue-toggle"));
+    expect(screen.getByTestId("mini-player-score-panel")).toBeTruthy();
+    view.unmount();
+    renderPlayer(
+      <MiniPlayer {...props} songId="m45" isExpanded scorePages={["https://example.com/score/img/m45-1.png"]} />,
+    );
+    expect(screen.getByTestId("mini-player-score-panel")).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId("mini-player-show-lyrics"));
+    expect(screen.getByTestId("mini-player-lyrics-panel")).toBeTruthy();
+  });
+
+  it("hides the lyrics/score switch when the song has no score", () => {
+    renderPlayer(<MiniPlayer {...baseProps()} songId="m45" isExpanded />);
+    expect(screen.queryByTestId("mini-player-reading-switch")).toBeNull();
+  });
+
   it("shows what plays next and jumps to a queued song", () => {
     const props = baseProps();
     const onPlayQueueIndex = jest.fn();
@@ -146,7 +180,7 @@ describe("MiniPlayer", () => {
           { song: { id: "s5", title: "瓔珞みがく", yearLabel: "昭和五年寮歌" }, index: 4 },
         ]}
         onPlayQueueIndex={onPlayQueueIndex}
-      />
+      />,
     );
 
     fireEvent.press(screen.getByTestId("mini-player-queue-toggle"));
@@ -228,7 +262,13 @@ describe("MiniPlayer", () => {
     const props = baseProps();
     renderPlayer(<MiniPlayer {...props} isExpanded />);
 
-    for (const id of ["mini-player-shuffle", "mini-player-prev", "mini-player-play-pause", "mini-player-next", "mini-player-loop"]) {
+    for (const id of [
+      "mini-player-shuffle",
+      "mini-player-prev",
+      "mini-player-play-pause",
+      "mini-player-next",
+      "mini-player-loop",
+    ]) {
       const style = StyleSheet.flatten(screen.getByTestId(id).props.style);
       expect(style.width).toBeGreaterThanOrEqual(44);
       expect(style.height).toBeGreaterThanOrEqual(44);
@@ -270,10 +310,20 @@ describe("MiniPlayer", () => {
 
     rerender(
       <SafeAreaProvider
-        initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 44, right: 0, bottom: 34, left: 0 } }}
+        initialMetrics={{
+          frame: { x: 0, y: 0, width: 390, height: 844 },
+          insets: { top: 44, right: 0, bottom: 34, left: 0 },
+        }}
       >
-        <MiniPlayer {...props} isExpanded canControlDrums hasDrums drumMode="taiko" onDrumModeChange={onDrumModeChange} />
-      </SafeAreaProvider>
+        <MiniPlayer
+          {...props}
+          isExpanded
+          canControlDrums
+          hasDrums
+          drumMode="taiko"
+          onDrumModeChange={onDrumModeChange}
+        />
+      </SafeAreaProvider>,
     );
     fireEvent.press(screen.getByTestId("drum-option-off"));
     expect(onDrumModeChange).toHaveBeenCalledWith("off");
