@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
-  Easing,
   GestureResponderEvent,
   Modal,
   PanResponder,
@@ -9,22 +8,40 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
+  useWindowDimensions,
 } from "react-native";
+import { Text } from "../fonts/Text";
+import { SvgXml } from "react-native-svg";
 import { WebView } from "react-native-webview";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
+import { SPRING_DEFAULT, SPRING_SHEET, rubberband, shouldDismissByProjection } from "../../domain/appleMotion";
 import { ResolvedThemeMode } from "../../domain/appSettings";
+import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
 import { getThemePalette, ThemePalette } from "../../domain/themePalette";
 import { buildStyledLyricsHtml } from "../../features/lyrics/sanitizeLyricsInlineHtml";
-import { MAX_TEMPO_RATE, MIN_TEMPO_RATE, ratioToTempoRate, tempoRateToRatio } from "../../features/player/midiTransport";
+import {
+  MAX_TEMPO_RATE,
+  MIN_TEMPO_RATE,
+  ratioToTempoRate,
+  tempoRateToRatio,
+} from "../../features/player/midiTransport";
 import { MidiTimbre } from "../../features/player/webMidiEngine";
 import { IconifyIcon } from "../icons/IconifyIcon";
+import { Material } from "../ios/Material";
+import { Tappable } from "../ios/Tappable";
+import { MIN_TOUCH, PAGE_INSET, type } from "../ios/typography";
+import { useReduceMotion } from "../ios/useReduceMotion";
+import { getSongColors, SongArtwork } from "../songs/SongArtwork";
+import { mixHex } from "../../domain/color";
+import { DRUM_MODE_LABELS, DRUM_MODES, DrumMode } from "../../domain/midiPercussion";
 import { MidiPitchGuide } from "./MidiPitchGuide";
+import { useSafeInsets } from "../ios/useSafeInsets";
+import { cssFontStack } from "../../domain/appFonts";
+import { useAppFonts } from "../fonts/FontProvider";
 
 type Props = {
+  songId?: string;
   title?: string;
   sourceLabel?: string;
   loopMode?: "off" | "playlist" | "track";
@@ -63,9 +80,19 @@ type Props = {
   onLoopToggle: (enabled: boolean) => void;
   onCycleLoopMode?: () => void;
   onToggleShuffle?: () => void;
+  /** Songs that play after this one ("次に再生"). */
+  queue?: QueueEntry[];
+  onPlayQueueIndex?: (index: number) => void;
+  /** "…" on the Now Playing screen (song menu). */
+  onMore?: () => void;
+  /** Drum part of the MIDI (very low notes): shown only when the song has one. */
+  drumMode?: DrumMode;
+  hasDrums?: boolean;
+  canControlDrums?: boolean;
+  onDrumModeChange?: (mode: DrumMode) => void;
 };
 
-const TEMPO_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+const TEMPO_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const TIMBRE_OPTIONS: Array<{ value: MidiTimbre; label: string }> = [
   { value: "piano", label: "ピアノ" },
   { value: "triangle", label: "三角波" },
@@ -73,28 +100,45 @@ const TIMBRE_OPTIONS: Array<{ value: MidiTimbre; label: string }> = [
   { value: "square", label: "矩形波" },
   { value: "sawtooth", label: "ノコギリ波" },
 ];
-const DRAG_CLOSE_DISTANCE = 140;
-const DRAG_CLOSE_VELOCITY = 1.1;
 const SWIPE_CLOSE_DISTANCE = 92;
 const SWIPE_CLOSE_VELOCITY = 0.45;
-const DRAG_OPEN_OFFSET = 24;
-const DRAG_CLOSE_ANIMATION_TO = 420;
-const LYRICS_PANEL_MIN_HEIGHT = 220;
-const LYRICS_PANEL_MAX_HEIGHT_FALLBACK = 520;
-const LYRICS_PANEL_AUTO_RATIO = 0.42;
-const CONTROL_CENTER_OFFSETS = {
-  shuffle: -148,
-  prev: -84,
-  play: 0,
-  next: 84,
-  loop: 148,
-} as const;
-const CONTROL_WIDTH = {
-  secondary: 52,
-  primary: 72,
-  loop: 52,
-} as const;
 const HORIZONTAL_DRAG_WEIGHT = 0.34;
+/** Colors on the song-tinted Now Playing background (always dark, like music apps). */
+const NP = {
+  text: "#FFFFFF",
+  sub: "rgba(255,255,255,0.68)",
+  faint: "rgba(255,255,255,0.42)",
+  track: "rgba(255,255,255,0.24)",
+  fill: "rgba(255,255,255,0.86)",
+  chip: "rgba(255,255,255,0.16)",
+  card: "rgba(0,0,0,0.22)",
+};
+const TOP_BAR_HEIGHT = 22 + 52;
+const LYRICS_SIZES = [
+  { label: "小", px: 18 },
+  { label: "中", px: 22 },
+  { label: "大", px: 27 },
+];
+// Remembered while the app is open.
+let lastLyricsSizeIndex = 1;
+
+export type QueueEntry = { song: { id: string; title: string; yearLabel?: string }; index: number };
+
+/** Background gradient for a song: its era color, darkened toward the bottom. */
+export function buildNowPlayingBackdrop(songId: string | undefined) {
+  if (!songId) {
+    return { top: "#3A3A3C", bottom: "#1C1C1E", xml: "" };
+  }
+  const { base } = getSongColors(songId);
+  const top = mixHex(base, "#000000", 0.18);
+  const middle = mixHex(base, "#000000", 0.55);
+  const bottom = mixHex(base, "#000000", 0.78);
+  return {
+    top,
+    bottom,
+    xml: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none"><defs><linearGradient id="np-bg" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="0.55" stop-color="${middle}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs><rect width="100" height="100" fill="url(#np-bg)"/></svg>`,
+  };
+}
 
 function formatTime(seconds: number) {
   const s = Math.max(0, Math.floor(seconds));
@@ -104,27 +148,11 @@ function formatTime(seconds: number) {
 }
 
 function resolveSeekPosition(locationX: number | undefined, trackWidth: number, durationSec: number) {
-  if (
-    typeof locationX !== "number" ||
-    !Number.isFinite(locationX) ||
-    trackWidth <= 0 ||
-    durationSec <= 0
-  ) {
+  if (typeof locationX !== "number" || !Number.isFinite(locationX) || trackWidth <= 0 || durationSec <= 0) {
     return null;
   }
   const ratio = Math.min(Math.max(locationX / trackWidth, 0), 1);
-  if (!Number.isFinite(ratio)) {
-    return null;
-  }
   return ratio * durationSec;
-}
-
-function clampLyricsPanelHeight(height: number, sheetHeight: number) {
-  const dynamicMax =
-    sheetHeight > 0
-      ? Math.max(LYRICS_PANEL_MIN_HEIGHT + 40, sheetHeight - 280)
-      : LYRICS_PANEL_MAX_HEIGHT_FALLBACK;
-  return Math.min(dynamicMax, Math.max(LYRICS_PANEL_MIN_HEIGHT, Math.round(height)));
 }
 
 export function resolveSheetDragOffset(translationY: number, translationX: number) {
@@ -133,25 +161,37 @@ export function resolveSheetDragOffset(translationY: number, translationX: numbe
   return Math.max(0, verticalOffset, horizontalOffset);
 }
 
+/**
+ * Close the player when the projected landing point of the flick passes half the
+ * sheet (velocities in px/ms, as PanResponder reports them), or on an edge swipe right.
+ */
 export function shouldDismissSheetGesture({
   translationY,
   velocityY,
   translationX,
   velocityX,
+  extent = 700,
 }: {
   translationY: number;
   velocityY: number;
   translationX: number;
   velocityX: number;
+  extent?: number;
 }) {
-  const shouldCloseByVertical =
-    translationY >= DRAG_CLOSE_DISTANCE || velocityY > DRAG_CLOSE_VELOCITY;
-  const shouldCloseByHorizontal =
-    translationX >= SWIPE_CLOSE_DISTANCE || velocityX >= SWIPE_CLOSE_VELOCITY;
-  return shouldCloseByVertical || shouldCloseByHorizontal;
+  const byVertical = shouldDismissByProjection({ translation: translationY, velocity: velocityY * 1000, extent });
+  const byHorizontal = translationX >= SWIPE_CLOSE_DISTANCE || velocityX >= SWIPE_CLOSE_VELOCITY;
+  return byVertical || byHorizontal;
+}
+
+function sourceDisplay(sourceLabel?: string) {
+  if (!sourceLabel) {
+    return "";
+  }
+  return sourceLabel.startsWith("Piano") ? "ピアノ" : "歌";
 }
 
 export function MiniPlayer({
+  songId,
   title,
   sourceLabel,
   loopMode,
@@ -169,7 +209,6 @@ export function MiniPlayer({
   canControlTimbre,
   canControlOctave,
   midiNotes,
-  liquidGlassEnabled = false,
   midiGuideLookAheadSec = 5,
   palette = getThemePalette("light"),
   resolvedTheme = "light",
@@ -190,992 +229,1170 @@ export function MiniPlayer({
   onLoopToggle,
   onCycleLoopMode,
   onToggleShuffle,
+  queue = [],
+  onPlayQueueIndex,
+  onMore,
+  drumMode = "taiko",
+  hasDrums = false,
+  canControlDrums = false,
+  onDrumModeChange,
 }: Props) {
-  const insets = useSafeAreaInsets();
+  const insets = useSafeInsets();
+  const { lyricsFont, textScale } = useAppFonts();
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const reduceMotion = useReduceMotion();
+  const nativeDriver = Platform.OS !== "web";
+
   const [seekWidth, setSeekWidth] = useState(0);
-  const [collapsedSeekWidth, setCollapsedSeekWidth] = useState(0);
+  const [scrubRatio, setScrubRatio] = useState<number | null>(null);
   const [tempoWidth, setTempoWidth] = useState(0);
-  const [sheetHeight, setSheetHeight] = useState(0);
-  const [lyricsPanelHeight, setLyricsPanelHeight] = useState(280);
+  // Lyrics are what people open the player for: show them straight away (no cover art).
+  const [panel, setPanel] = useState<"lyrics" | "queue">("lyrics");
+  const [lyricsSizeIndex, setLyricsSizeIndex] = useState(lastLyricsSizeIndex);
+  const lyricsSize = LYRICS_SIZES[lyricsSizeIndex];
   const tempoRatioRef = useRef(0);
-  const lyricsPanelHeightRef = useRef(280);
-  const resizeStartHeightRef = useRef(280);
-  const lyricsPanelAdjustedByUserRef = useRef(false);
+  const scrubStartRef = useRef(0);
 
-  const ratio = useMemo(() => {
-    if (!durationSec || durationSec <= 0) {
-      return 0;
-    }
-    return Math.min(Math.max(positionSec / durationSec, 0), 1);
-  }, [durationSec, positionSec]);
-
+  const ratio = durationSec > 0 ? Math.min(Math.max(positionSec / durationSec, 0), 1) : 0;
+  const shownRatio = scrubRatio ?? ratio;
   const tempoRatio = useMemo(() => tempoRateToRatio(tempoRate), [tempoRate]);
   tempoRatioRef.current = tempoRatio;
   const effectiveLoopMode = loopMode ?? (loopEnabled ? "track" : "off");
-  const showTrackLoopBadge = effectiveLoopMode === "track";
-  const isDark = resolvedTheme === "dark";
-  const backdropColor = isDark ? "rgba(2,6,23,0.72)" : "rgba(15,23,42,0.36)";
-  const optionActiveColor = isDark ? "rgba(34,211,238,0.18)" : "#DBEAFE";
-  const glassOptionBackground = isDark ? "rgba(15,23,42,0.52)" : "rgba(255,255,255,0.34)";
-  const glassOptionBorder = isDark ? "rgba(148,163,184,0.48)" : "rgba(255,255,255,0.62)";
-  const glassPanelBackground = isDark ? "rgba(15,23,42,0.6)" : "rgba(255,255,255,0.46)";
-  const glassPanelBorder = isDark ? "rgba(148,163,184,0.52)" : "rgba(255,255,255,0.7)";
-  const inlineLyricsHtml = useMemo(() => {
-    return buildStyledLyricsHtml(lyricsHtml ?? "<p>歌詞を読み込み中...</p>", {
-      textColor: isDark ? "#E2E8F0" : "#1E293B",
-      subTextColor: isDark ? "#94A3B8" : "#64748B",
-      borderColor: isDark ? "#334155" : "#E2E8F0",
-      lineHeight: 1.36,
-      fontSizePx: 13,
-    });
-  }, [isDark, lyricsHtml]);
-  const sheetTranslateY = useRef(new Animated.Value(0)).current;
-  const backdropOpacity = sheetTranslateY.interpolate({
-    inputRange: [0, DRAG_CLOSE_ANIMATION_TO],
-    outputRange: [1, 0.35],
+  const isPiano = sourceLabel?.startsWith("Piano") ?? false;
+
+  const inlineLyricsHtml = useMemo(
+    () =>
+      `<style>.lyrics-root rt{font-size:0.6em}.lyrics-root{font-family:${cssFontStack(lyricsFont, "serif").replace(/"/g, "'")};font-weight:400}.lyrics-root .song-header,.lyrics-root .song-year,.lyrics-root .song-title,.lyrics-root .song-credits{display:none}.lyrics-root .song-note{font-size:0.7em;font-weight:400;margin-bottom:0.8em}.lyrics-root .verse-label{opacity:0.6}</style>` +
+      buildStyledLyricsHtml(lyricsHtml ?? "<p>歌詞を読み込み中...</p>", {
+        textColor: NP.text,
+        subTextColor: NP.sub,
+        borderColor: "rgba(255,255,255,0.16)",
+        lineHeight: 1.75,
+        fontSizePx: Math.round(lyricsSize.px * textScale),
+      }),
+    [lyricsFont, lyricsHtml, lyricsSize.px, textScale],
+  );
+
+  // ---- sheet presentation: rises from the bottom and leaves the same way ----
+  const sheetY = useRef(new Animated.Value(windowHeight)).current;
+  const sheetHeightRef = useRef(windowHeight);
+  const closingRef = useRef(false);
+  const [modalVisible, setModalVisible] = useState(isExpanded);
+
+  const springSheet = useCallback(
+    (toValue: number, velocity: number, done?: () => void) => {
+      if (reduceMotion) {
+        sheetY.setValue(toValue);
+        done?.();
+        return;
+      }
+      Animated.spring(sheetY, {
+        toValue,
+        velocity,
+        ...(velocity !== 0 ? SPRING_SHEET : SPRING_DEFAULT),
+        useNativeDriver: nativeDriver,
+        restDisplacementThreshold: 0.5,
+        restSpeedThreshold: 0.5,
+      }).start(({ finished }) => {
+        if (finished) {
+          done?.();
+        }
+      });
+    },
+    [nativeDriver, reduceMotion, sheetY],
+  );
+
+  const close = useCallback(
+    (velocity = 0) => {
+      if (closingRef.current) {
+        return;
+      }
+      closingRef.current = true;
+      springSheet(sheetHeightRef.current, velocity, () => {
+        closingRef.current = false;
+        setModalVisible(false);
+        onCollapse();
+      });
+    },
+    [onCollapse, springSheet],
+  );
+
+  useEffect(() => {
+    if (isExpanded) {
+      setPanel("lyrics");
+      closingRef.current = false;
+      setModalVisible(true);
+      sheetY.setValue(sheetHeightRef.current);
+      springSheet(0, 0);
+    } else {
+      setModalVisible(false);
+      sheetY.setValue(sheetHeightRef.current);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isExpanded]);
+
+  useEffect(() => () => sheetY.stopAnimation(), [sheetY]);
+
+  const scrimOpacity = sheetY.interpolate({
+    inputRange: [0, windowHeight],
+    outputRange: [1, 0],
     extrapolate: "clamp",
   });
-  const isDragClosingRef = useRef(false);
 
+  const sheetPan = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (event, g) => {
+          const fromTopEdge = event.nativeEvent.pageY <= insets.top + 140;
+          const vertical = g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx);
+          const horizontal = fromTopEdge && g.dx > 10 && Math.abs(g.dx) > Math.abs(g.dy);
+          return vertical || horizontal;
+        },
+        onPanResponderGrant: () => sheetY.stopAnimation(),
+        onPanResponderMove: (_e, g) => {
+          const offset = resolveSheetDragOffset(g.dy, g.dx);
+          sheetY.setValue(g.dy < 0 && offset === 0 ? rubberband(g.dy, sheetHeightRef.current) * 0.3 : offset);
+        },
+        onPanResponderRelease: (_e, g) => {
+          const dismiss = shouldDismissSheetGesture({
+            translationY: g.dy,
+            velocityY: g.vy,
+            translationX: g.dx,
+            velocityX: g.vx,
+            extent: sheetHeightRef.current,
+          });
+          if (dismiss) {
+            close(Math.max(g.vy, 0.5));
+          } else {
+            springSheet(0, g.vy);
+          }
+        },
+        onPanResponderTerminate: () => springSheet(0, 0),
+      }),
+    [close, insets.top, sheetY, springSheet],
+  );
+
+  // Swipe up on the mini player opens the full player.
+  const miniPan = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_e, g) => g.dy < -10 && Math.abs(g.dy) > Math.abs(g.dx),
+        onPanResponderRelease: (_e, g) => {
+          if (g.dy < -24 || g.vy < -0.3) {
+            onExpand();
+          }
+        },
+      }),
+    [onExpand],
+  );
+
+  // ---- scrubber: tap to jump, drag to scrub (1:1 with the finger) ----
   const handleSeekPress = (event: GestureResponderEvent) => {
-    if (!canSeek || seekWidth <= 0 || durationSec <= 0) {
+    if (!canSeek) {
       return;
     }
     const next = resolveSeekPosition(event.nativeEvent.locationX, seekWidth, durationSec);
-    if (next === null) {
-      return;
+    if (next !== null) {
+      onSeek(next);
     }
-    onSeek(next);
   };
 
-  const handleCollapsedSeekPress = (event: GestureResponderEvent) => {
-    if (!canSeek || collapsedSeekWidth <= 0 || durationSec <= 0) {
-      return;
-    }
-    const next = resolveSeekPosition(event.nativeEvent.locationX, collapsedSeekWidth, durationSec);
-    if (next === null) {
-      return;
-    }
-    onSeek(next);
-  };
-
-  const tempoThumbResponder = useMemo(
+  const scrubPan = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponder: () => canControlTempo && tempoWidth > 0,
+        onMoveShouldSetPanResponderCapture: (_e, g) => canSeek && Math.abs(g.dx) > 3 && Math.abs(g.dx) > Math.abs(g.dy),
         onPanResponderGrant: () => {
-          tempoRatioRef.current = tempoRateToRatio(tempoRate);
+          scrubStartRef.current = ratio;
+          setScrubRatio(ratio);
         },
-        onPanResponderMove: (_event, gestureState) => {
-          if (!canControlTempo || tempoWidth <= 0) {
+        onPanResponderMove: (_e, g) => {
+          if (seekWidth <= 0) {
             return;
           }
-          const nextRatio = Math.min(
-            Math.max(tempoRatioRef.current + gestureState.dx / tempoWidth, 0),
-            1
-          );
-          onTempoChange(ratioToTempoRate(nextRatio));
+          setScrubRatio(Math.min(Math.max(scrubStartRef.current + g.dx / seekWidth, 0), 1));
         },
+        onPanResponderRelease: (_e, g) => {
+          const finalRatio = Math.min(Math.max(scrubStartRef.current + g.dx / Math.max(seekWidth, 1), 0), 1);
+          setScrubRatio(null);
+          if (durationSec > 0) {
+            onSeek(finalRatio * durationSec);
+          }
+        },
+        onPanResponderTerminate: () => setScrubRatio(null),
       }),
-    [canControlTempo, onTempoChange, tempoRate, tempoWidth]
+    [canSeek, durationSec, onSeek, ratio, seekWidth],
   );
 
-  const restoreSheetPosition = useCallback(() => {
-    isDragClosingRef.current = false;
-    Animated.timing(sheetTranslateY, {
-      toValue: 0,
-      duration: 180,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [sheetTranslateY]);
-
-  const finishClose = useCallback(() => {
-    isDragClosingRef.current = false;
-    sheetTranslateY.setValue(0);
-    onCollapse();
-  }, [onCollapse, sheetTranslateY]);
-
-  const closeByDrag = useCallback(() => {
-    if (isDragClosingRef.current) {
-      return;
-    }
-    isDragClosingRef.current = true;
-    Animated.timing(sheetTranslateY, {
-      toValue: DRAG_CLOSE_ANIMATION_TO,
-      duration: 200,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start(({ finished }) => {
-      if (finished) {
-        finishClose();
-      }
-    });
-  }, [finishClose, sheetTranslateY]);
-
-  const dragHandleResponder = useMemo(() => {
-    const topGestureHeight = insets.top + 120;
-    return PanResponder.create({
-      onMoveShouldSetPanResponder: (event, gestureState) => {
-        const fromTopEdge = event.nativeEvent.pageY <= topGestureHeight;
-        const verticalDistance = Math.abs(gestureState.dy);
-        const horizontalDistance = Math.abs(gestureState.dx);
-        const verticalDismiss = gestureState.dy > 4 && verticalDistance > horizontalDistance;
-        const horizontalDismiss = fromTopEdge && gestureState.dx > 8 && horizontalDistance > verticalDistance;
-        return verticalDismiss || horizontalDismiss;
-      },
-      onPanResponderMove: (_event, gestureState) => {
-        const offset = resolveSheetDragOffset(gestureState.dy, gestureState.dx);
-        sheetTranslateY.setValue(Math.min(offset, DRAG_CLOSE_ANIMATION_TO));
-      },
-      onPanResponderRelease: (_event, gestureState) => {
-        const shouldDismiss = shouldDismissSheetGesture({
-          translationY: gestureState.dy,
-          velocityY: gestureState.vy,
-          translationX: gestureState.dx,
-          velocityX: gestureState.vx,
-        });
-        if (shouldDismiss) {
-          closeByDrag();
-          return;
-        }
-        restoreSheetPosition();
-      },
-      onPanResponderTerminate: () => {
-        restoreSheetPosition();
-      },
-    });
-  }, [closeByDrag, insets.top, restoreSheetPosition, sheetTranslateY]);
-
-  const updateLyricsPanelHeight = useCallback(
-    (nextHeight: number, markAsUserAdjusted: boolean) => {
-      const clamped = clampLyricsPanelHeight(nextHeight, sheetHeight);
-      lyricsPanelHeightRef.current = clamped;
-      setLyricsPanelHeight(clamped);
-      if (markAsUserAdjusted) {
-        lyricsPanelAdjustedByUserRef.current = true;
-      }
-    },
-    [sheetHeight]
-  );
-
-  const lyricsResizeResponder = useMemo(
+  const tempoPan = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponder: (_event, gestureState) => {
-          const verticalDistance = Math.abs(gestureState.dy);
-          const horizontalDistance = Math.abs(gestureState.dx);
-          return verticalDistance > 4 && verticalDistance > horizontalDistance;
+        onStartShouldSetPanResponder: () => canControlTempo,
+        onMoveShouldSetPanResponder: () => canControlTempo && tempoWidth > 0,
+        onPanResponderGrant: (event) => {
+          if (tempoWidth > 0) {
+            const startRatio = Math.min(Math.max(event.nativeEvent.locationX / tempoWidth, 0), 1);
+            tempoRatioRef.current = startRatio;
+            onTempoChange(ratioToTempoRate(startRatio));
+          }
         },
-        onPanResponderGrant: () => {
-          resizeStartHeightRef.current = lyricsPanelHeightRef.current;
-        },
-        onPanResponderMove: (_event, gestureState) => {
-          updateLyricsPanelHeight(resizeStartHeightRef.current - gestureState.dy, false);
-        },
-        onPanResponderRelease: () => {
-          lyricsPanelAdjustedByUserRef.current = true;
-        },
-        onPanResponderTerminate: () => {
-          lyricsPanelAdjustedByUserRef.current = true;
+        onPanResponderMove: (_e, g) => {
+          if (tempoWidth <= 0) {
+            return;
+          }
+          onTempoChange(ratioToTempoRate(Math.min(Math.max(tempoRatioRef.current + g.dx / tempoWidth, 0), 1)));
         },
       }),
-    [updateLyricsPanelHeight]
+    [canControlTempo, onTempoChange, tempoWidth],
   );
 
-  const applyAutoLyricsPanelHeight = useCallback(() => {
-    if (lyricsPanelAdjustedByUserRef.current) {
-      return;
-    }
-    const base = sheetHeight > 0 ? sheetHeight * LYRICS_PANEL_AUTO_RATIO : 280;
-    updateLyricsPanelHeight(base, false);
-  }, [sheetHeight, updateLyricsPanelHeight]);
-
-  useEffect(() => {
-    if (!isExpanded) {
-      isDragClosingRef.current = false;
-      sheetTranslateY.stopAnimation();
-      sheetTranslateY.setValue(0);
-      lyricsPanelAdjustedByUserRef.current = false;
-      return;
-    }
-    sheetTranslateY.setValue(DRAG_OPEN_OFFSET);
-    applyAutoLyricsPanelHeight();
-    Animated.timing(sheetTranslateY, {
-      toValue: 0,
-      duration: 220,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [applyAutoLyricsPanelHeight, isExpanded, sheetTranslateY]);
-
-  useEffect(() => {
-    applyAutoLyricsPanelHeight();
-  }, [applyAutoLyricsPanelHeight]);
+  const backdrop = useMemo(() => buildNowPlayingBackdrop(songId), [songId]);
+  const sheetPalette = useMemo(() => getThemePalette("dark"), []);
+  const hasExtras = Boolean(
+    (midiNotes && midiNotes.length > 0) || canControlTempo || canControlTimbre || canControlOctave,
+  );
+  // Fill the screen below the top bar; extra piano controls live below the fold.
+  const mainHeight = Math.max(
+    400,
+    windowHeight - Math.max(insets.top - 4, 6) - TOP_BAR_HEIGHT - Math.max(insets.bottom, 12),
+  );
 
   return (
     <>
-      <View
-        style={[
-          styles.collapsedBar,
-          { backgroundColor: palette.tabBackground, borderTopColor: palette.tabBorder },
-          liquidGlassEnabled && styles.glassBar,
-        ]}
-      >
-        <View style={styles.collapsedTopRow}>
-          <Pressable style={styles.expandTouch} onPress={onExpand} testID="mini-player-expand-touch">
-            <View style={[styles.artworkThumb, { backgroundColor: palette.accent }]} />
-            <View style={styles.collapsedTextWrap}>
-              <Text numberOfLines={1} style={[styles.collapsedTitle, { color: palette.textPrimary }]}>
+      {/* ---------- collapsed: floating capsule above the tab bar ---------- */}
+      <View {...miniPan.panHandlers}>
+        <Material style={[styles.mini, { borderColor: palette.tabBorder }]} testID="mini-player">
+          <Pressable
+            testID="mini-player-expand-touch"
+            accessibilityRole="button"
+            accessibilityLabel={`再生中: ${title ?? "未選択"}。押すと歌詞を表示`}
+            style={({ pressed }) => [styles.miniMain, pressed && styles.pressedDim]}
+            onPress={onExpand}
+          >
+            {songId ? (
+              <SongArtwork songId={songId} size={40} />
+            ) : (
+              <View style={[styles.miniArtFallback, { backgroundColor: palette.surfaceStrong }]} />
+            )}
+            <View style={styles.miniTexts}>
+              <Text numberOfLines={1} style={[styles.miniTitle, { color: palette.textPrimary }]}>
                 {title ?? "未選択"}
               </Text>
-              <Text numberOfLines={1} style={[styles.collapsedSource, { color: palette.textSecondary }]}>
-                {sourceLabel ?? "-"}
+              <Text numberOfLines={1} style={[styles.miniSub, { color: palette.textSecondary }]}>
+                {[sourceDisplay(sourceLabel), yearLabel].filter(Boolean).join(" · ")}
               </Text>
             </View>
           </Pressable>
-          <Pressable onPress={onPlayPause} style={[styles.collapsedPlayButton, { backgroundColor: palette.accent }]}>
-            <IconifyIcon name={isPlaying ? "pause" : "play"} size={16} color="#FFFFFF" />
-          </Pressable>
-        </View>
-        <Pressable
-          testID="mini-player-collapsed-seek-track"
-          style={[styles.collapsedSeekTrack, { backgroundColor: palette.border }, !canSeek && styles.disabled]}
-          onPress={handleCollapsedSeekPress}
-          onLayout={(event) => setCollapsedSeekWidth(event.nativeEvent.layout.width)}
-        >
-          <View style={[styles.collapsedSeekFill, { backgroundColor: palette.accent, width: `${ratio * 100}%` }]} />
-        </Pressable>
-        <View style={styles.collapsedTimeRow}>
-          <Text style={[styles.collapsedTimeLabel, { color: palette.textSecondary }]}>{formatTime(positionSec)}</Text>
-          <Text style={[styles.collapsedTimeLabel, { color: palette.textSecondary }]}>{formatTime(durationSec)}</Text>
-        </View>
+          <Tappable
+            testID="mini-player-collapsed-lyrics"
+            accessibilityLabel="歌詞を見る"
+            feedback="scale"
+            style={styles.miniButton}
+            onPress={onExpand}
+          >
+            <IconifyIcon name="lyrics" size={22} color={palette.textPrimary} />
+          </Tappable>
+          <Tappable
+            testID="mini-player-collapsed-play"
+            accessibilityLabel={isPlaying ? "一時停止" : "再生"}
+            feedback="scale"
+            style={styles.miniButton}
+            onPress={onPlayPause}
+          >
+            <IconifyIcon name={isPlaying ? "pause" : "play"} size={24} color={palette.textPrimary} />
+          </Tappable>
+          <Tappable
+            testID="mini-player-collapsed-next"
+            accessibilityLabel="次の曲"
+            feedback="scale"
+            style={styles.miniButton}
+            onPress={onNext}
+          >
+            <IconifyIcon name="skipNext" size={24} color={palette.textPrimary} />
+          </Tappable>
+          <View pointerEvents="none" style={[styles.miniProgressTrack, { backgroundColor: palette.separator }]}>
+            <View style={[styles.miniProgressFill, { backgroundColor: palette.accent, width: `${ratio * 100}%` }]} />
+          </View>
+        </Material>
       </View>
 
+      {/* ---------- expanded: Now Playing (song-colored, artwork first) ---------- */}
       <Modal
-        visible={isExpanded}
+        visible={modalVisible}
+        transparent
         animationType="none"
-        transparent={false}
-        presentationStyle="fullScreen"
-        onRequestClose={closeByDrag}
+        statusBarTranslucent
+        onRequestClose={() => close()}
       >
-        <View style={[styles.modalRoot, { backgroundColor: backdropColor }]}>
-          <Animated.View
-            pointerEvents="none"
-            style={[styles.modalBackdrop, { backgroundColor: backdropColor, opacity: backdropOpacity }]}
-          />
-          <Animated.View
-            testID="mini-player-sheet"
-            style={[
-              styles.sheet,
-              styles.sheetFullscreen,
-              { backgroundColor: palette.surfaceStrong, borderColor: palette.border },
-              { paddingTop: Math.max(insets.top - 4, 6) },
-              { transform: [{ translateY: sheetTranslateY }] },
-              liquidGlassEnabled && [
-                styles.glassSheet,
-                { backgroundColor: glassPanelBackground, borderColor: glassPanelBorder },
-              ],
-            ]}
-            onLayout={(event) => setSheetHeight(event.nativeEvent.layout.height)}
-          >
-            <View style={styles.sheetHeader} {...dragHandleResponder.panHandlers}>
-              <View
-                testID="mini-player-drag-handle-touch"
-                style={styles.dragHandleTouch}
-              >
-                <View style={[styles.handle, { backgroundColor: palette.textSecondary }]} />
-              </View>
-              <Pressable style={styles.closeButton} onPress={onCollapse} testID="mini-player-collapse-touch">
-                <IconifyIcon name="collapse" size={20} color={palette.textPrimary} />
-              </Pressable>
+        <Animated.View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: palette.scrim, opacity: scrimOpacity }]}
+        />
+        <Animated.View
+          testID="mini-player-sheet"
+          accessibilityViewIsModal
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: backdrop.bottom,
+              paddingTop: Math.max(insets.top - 4, 6),
+              transform: [{ translateY: sheetY }],
+            },
+          ]}
+          onLayout={(event) => {
+            sheetHeightRef.current = event.nativeEvent.layout.height;
+          }}
+        >
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdrop]}>
+            <SvgXml xml={backdrop.xml} width="100%" height="100%" />
+          </View>
+
+          <View {...sheetPan.panHandlers}>
+            <View testID="mini-player-drag-handle-touch" style={styles.grabberZone}>
+              <View style={[styles.grabber, { backgroundColor: NP.faint }]} />
             </View>
-            <ScrollView
-              testID="mini-player-expanded-scroll"
-              style={styles.expandedScroll}
-              contentContainerStyle={styles.expandedScrollContent}
-              showsVerticalScrollIndicator={false}
-              nestedScrollEnabled
-            >
-
-              <View style={styles.hero}>
-                <View
-                  style={[
-                    styles.topLyricsPanel,
-                    { height: lyricsPanelHeight },
-                    { backgroundColor: palette.surfaceBackground, borderColor: palette.border },
-                    liquidGlassEnabled && [
-                      styles.glassPanel,
-                      { backgroundColor: glassPanelBackground, borderColor: glassPanelBorder },
-                    ],
-                  ]}
-                >
-                  <Text style={[styles.sectionTitle, { color: palette.textPrimary }]}>歌詞</Text>
-                  <View style={styles.lyricsBody}>
-                    {Platform.OS === "web" ? (
-                      <ScrollView style={styles.lyricsScroll} contentContainerStyle={styles.lyricsContent}>
-                        {/* eslint-disable-next-line react/no-danger */}
-                        <div dangerouslySetInnerHTML={{ __html: inlineLyricsHtml }} />
-                      </ScrollView>
-                    ) : (
-                      <WebView
-                        originWhitelist={["*"]}
-                        source={{ html: inlineLyricsHtml }}
-                        style={[styles.lyricsWebView, { backgroundColor: palette.surfaceBackground }]}
-                      />
-                    )}
-                  </View>
-                  <View
-                    testID="mini-player-lyrics-resize-handle"
-                    style={styles.lyricsResizeHandleTouch}
-                    {...lyricsResizeResponder.panHandlers}
-                  >
-                    <View style={[styles.lyricsResizeHandle, { backgroundColor: palette.textSecondary }]} />
-                  </View>
-                </View>
-                <Text style={[styles.title, { color: palette.textPrimary }]}>{title ?? "未選択"}</Text>
-                <Text style={[styles.source, { color: palette.textSecondary }]}>{sourceLabel ?? "-"}</Text>
-                <Text style={[styles.metaLine, { color: palette.textSecondary }]}>年度: {yearLabel ?? "-"}</Text>
-                <Text style={[styles.metaLine, { color: palette.textSecondary }]}>作歌・作曲: {creditsText ?? "-"}</Text>
-              </View>
-
-              <View style={styles.sourceSwitchRow}>
-                <Pressable
-                  testID="mini-player-source-vocal"
-                  style={[
-                    styles.sourceSwitchButton,
-                    { backgroundColor: palette.surfaceBackground, borderColor: palette.border },
-                    liquidGlassEnabled && [
-                      styles.glassOption,
-                      { backgroundColor: glassOptionBackground, borderColor: glassOptionBorder },
-                    ],
-                    sourceLabel?.startsWith("Vocal") && [
-                      styles.sourceSwitchActive,
-                      { backgroundColor: optionActiveColor, borderColor: palette.accent },
-                    ],
-                  ]}
-                  onPress={() => onSelectSource("vocal")}
-                >
-                  <Text style={[styles.sourceSwitchText, { color: palette.textPrimary }]}>Vocal</Text>
-                </Pressable>
-                <Pressable
-                  testID="mini-player-source-piano"
-                  style={[
-                    styles.sourceSwitchButton,
-                    { backgroundColor: palette.surfaceBackground, borderColor: palette.border },
-                    liquidGlassEnabled && [
-                      styles.glassOption,
-                      { backgroundColor: glassOptionBackground, borderColor: glassOptionBorder },
-                    ],
-                    sourceLabel === "Piano" && [
-                      styles.sourceSwitchActive,
-                      { backgroundColor: optionActiveColor, borderColor: palette.accent },
-                    ],
-                  ]}
-                  onPress={() => onSelectSource("piano")}
-                >
-                  <Text style={[styles.sourceSwitchText, { color: palette.textPrimary }]}>Piano</Text>
-                </Pressable>
-              </View>
-
-              <Pressable
-                style={[
-                  styles.seekTrack,
-                  { backgroundColor: palette.border },
-                  liquidGlassEnabled && styles.glassTrack,
-                  !canSeek && styles.disabled,
-                ]}
-                onPress={handleSeekPress}
-                onLayout={(event) => setSeekWidth(event.nativeEvent.layout.width)}
+            <View style={styles.sheetTopRow}>
+              <Tappable
+                testID="mini-player-collapse-touch"
+                accessibilityLabel="小さくする"
+                style={styles.roundButton}
+                onPress={() => close()}
               >
-                <View style={[styles.seekFill, { backgroundColor: palette.accent, width: `${ratio * 100}%` }]} />
-              </Pressable>
-              <View style={styles.timeRow}>
-                <Text style={[styles.timeLabel, { color: palette.textSecondary }]}>{formatTime(positionSec)}</Text>
-                <Text style={[styles.timeLabel, { color: palette.textSecondary }]}>{formatTime(durationSec)}</Text>
+                <IconifyIcon name="chevronDown" size={24} color={NP.text} />
+              </Tappable>
+              <View style={styles.topCenter}>
+                <Text style={[styles.topEyebrow, { color: NP.sub }]}>再生中</Text>
+                <Text numberOfLines={1} style={[styles.topLabel, { color: NP.text }]}>
+                  {[sourceDisplay(sourceLabel) ? `${sourceDisplay(sourceLabel)}で再生` : "", yearLabel]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
               </View>
-              {midiNotes && midiNotes.length > 0 && (
+              {onMore ? (
+                <Tappable
+                  testID="mini-player-more"
+                  accessibilityLabel="その他の操作"
+                  style={styles.roundButton}
+                  onPress={onMore}
+                >
+                  <IconifyIcon name="more" size={24} color={NP.text} />
+                </Tappable>
+              ) : (
+                <View style={styles.roundButton} />
+              )}
+            </View>
+          </View>
+
+          <ScrollView
+            testID="mini-player-expanded-scroll"
+            style={styles.flex}
+            contentContainerStyle={styles.sheetContent}
+            showsVerticalScrollIndicator={false}
+            nestedScrollEnabled
+          >
+            <View style={{ height: mainHeight }}>
+              {/* title, then the big area: lyrics (or the queue) */}
+              <Tappable
+                testID="mini-player-compact-header"
+                accessibilityLabel={panel === "queue" ? "歌詞の表示に戻る" : `${title ?? ""}`}
+                disabled={panel !== "queue"}
+                style={styles.compactHeader}
+                onPress={() => setPanel("lyrics")}
+              >
+                <View style={styles.nowTexts}>
+                  <Text numberOfLines={1} style={[styles.nowTitle, { color: NP.text }]}>
+                    {title ?? ""}
+                  </Text>
+                  <Text numberOfLines={1} style={[styles.nowSub, { color: NP.sub }]}>
+                    {creditsText && creditsText !== "-" ? creditsText : (yearLabel ?? "")}
+                  </Text>
+                </View>
+              </Tappable>
+              <View style={styles.panel}>
+                <View style={styles.flex}>
+                  {panel === "lyrics" ? (
+                    <View testID="mini-player-lyrics-panel" style={styles.flex}>
+                      {Platform.OS === "web" ? (
+                        <ScrollView
+                          style={styles.flex}
+                          contentContainerStyle={styles.lyricsContent}
+                          showsVerticalScrollIndicator={false}
+                        >
+                          {/* eslint-disable-next-line react/no-danger */}
+                          <div dangerouslySetInnerHTML={{ __html: inlineLyricsHtml }} />
+                        </ScrollView>
+                      ) : (
+                        <WebView
+                          originWhitelist={["*"]}
+                          source={{
+                            html: `<meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;padding:8px 4px 40px;background:transparent">${inlineLyricsHtml}</body>`,
+                          }}
+                          style={[styles.flex, { backgroundColor: "transparent" }]}
+                        />
+                      )}
+                    </View>
+                  ) : (
+                    <ScrollView
+                      testID="mini-player-queue-panel"
+                      style={styles.flex}
+                      showsVerticalScrollIndicator={false}
+                    >
+                      <Text style={[styles.queueHeading, { color: NP.text }]}>次に再生</Text>
+                      <Text style={[styles.queueNote, { color: NP.sub }]}>
+                        {shuffleEnabled
+                          ? "シャッフル中：次の曲はこの中からランダムに選ばれます"
+                          : effectiveLoopMode === "playlist"
+                            ? "最後まで行くと、最初に戻って続けます"
+                            : effectiveLoopMode === "track"
+                              ? "いまの曲をくり返しています"
+                              : "押した曲にすぐ切り替わります"}
+                      </Text>
+                      {queue.length === 0 ? (
+                        <Text style={[styles.queueEmpty, { color: NP.sub }]}>このあとに再生する曲はありません</Text>
+                      ) : (
+                        queue.map(({ song, index }) => (
+                          <Tappable
+                            key={`${song.id}-${index}`}
+                            testID={`mini-player-queue-${index}`}
+                            accessibilityLabel={`${song.title}を再生`}
+                            feedback="highlight"
+                            highlightColor="rgba(255,255,255,0.12)"
+                            style={styles.queueRow}
+                            onPress={() => onPlayQueueIndex?.(index)}
+                          >
+                            <SongArtwork songId={song.id} size={44} />
+                            <View style={styles.nowTexts}>
+                              <Text numberOfLines={1} style={[styles.queueTitle, { color: NP.text }]}>
+                                {song.title}
+                              </Text>
+                              <Text numberOfLines={1} style={[styles.nowSub, { color: NP.sub }]}>
+                                {song.yearLabel ?? song.id.toUpperCase()}
+                              </Text>
+                            </View>
+                          </Tappable>
+                        ))
+                      )}
+                    </ScrollView>
+                  )}
+                </View>
+              </View>
+
+              {/* scrubber */}
+              <View {...scrubPan.panHandlers}>
+                <Pressable
+                  testID="mini-player-seek-track"
+                  accessibilityRole="adjustable"
+                  accessibilityLabel="再生位置"
+                  accessibilityValue={{ text: `${formatTime(positionSec)} / ${formatTime(durationSec)}` }}
+                  style={[styles.seekTouch, !canSeek && styles.disabled]}
+                  onPress={handleSeekPress}
+                  onLayout={(event) => setSeekWidth(event.nativeEvent.layout.width)}
+                >
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      styles.seekTrack,
+                      { backgroundColor: NP.track },
+                      scrubRatio !== null && styles.seekTrackActive,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.seekFill,
+                        { backgroundColor: scrubRatio !== null ? NP.text : NP.fill, width: `${shownRatio * 100}%` },
+                      ]}
+                    />
+                  </View>
+                </Pressable>
+              </View>
+              <View style={styles.timeRow}>
+                <Text style={[styles.time, { color: NP.sub }]}>{formatTime(shownRatio * durationSec)}</Text>
+                <Text style={[styles.time, { color: NP.sub }]}>
+                  -{formatTime(Math.max(durationSec - shownRatio * durationSec, 0))}
+                </Text>
+              </View>
+
+              {/* transport */}
+              <View style={styles.transport}>
+                <Tappable
+                  testID="mini-player-shuffle"
+                  accessibilityLabel={shuffleEnabled ? "シャッフル: オン" : "シャッフル: オフ"}
+                  accessibilityState={{ selected: shuffleEnabled }}
+                  style={[styles.transportSmall, shuffleEnabled && { backgroundColor: NP.chip }]}
+                  onPress={onToggleShuffle}
+                >
+                  <IconifyIcon name="shuffle" size={20} color={shuffleEnabled ? NP.text : NP.sub} />
+                </Tappable>
+                <Tappable
+                  testID="mini-player-prev"
+                  accessibilityLabel="前の曲"
+                  feedback="scale"
+                  style={styles.transportMid}
+                  onPress={onPrev}
+                >
+                  <IconifyIcon name="skipPrev" size={34} color={NP.text} />
+                </Tappable>
+                <Tappable
+                  testID="mini-player-play-pause"
+                  accessibilityLabel={isPlaying ? "一時停止" : "再生"}
+                  feedback="scale"
+                  style={styles.transportMain}
+                  onPress={onPlayPause}
+                >
+                  <View style={[styles.playDisc, { backgroundColor: NP.text }]}>
+                    <IconifyIcon name={isPlaying ? "pause" : "play"} size={34} color={backdrop.bottom} />
+                  </View>
+                </Tappable>
+                <Tappable
+                  testID="mini-player-next"
+                  accessibilityLabel="次の曲"
+                  feedback="scale"
+                  style={styles.transportMid}
+                  onPress={onNext}
+                >
+                  <IconifyIcon name="skipNext" size={34} color={NP.text} />
+                </Tappable>
+                <Tappable
+                  testID="mini-player-loop"
+                  accessibilityLabel={
+                    effectiveLoopMode === "track"
+                      ? "リピート: 1曲"
+                      : effectiveLoopMode === "playlist"
+                        ? "リピート: すべて"
+                        : "リピート: オフ"
+                  }
+                  accessibilityState={{ selected: effectiveLoopMode !== "off" }}
+                  disabled={!canLoop}
+                  style={[
+                    styles.transportSmall,
+                    effectiveLoopMode !== "off" && { backgroundColor: NP.chip },
+                    !canLoop && styles.disabled,
+                  ]}
+                  onPress={() => {
+                    if (onCycleLoopMode) {
+                      onCycleLoopMode();
+                      return;
+                    }
+                    onLoopToggle(!loopEnabled);
+                  }}
+                >
+                  <IconifyIcon
+                    name={effectiveLoopMode === "track" ? "loopOne" : "loop"}
+                    size={20}
+                    color={effectiveLoopMode !== "off" ? NP.text : NP.sub}
+                  />
+                </Tappable>
+              </View>
+
+              {/* bottom row: lyrics / vocal-piano / up next */}
+              <View style={styles.bottomRow}>
+                <PanelToggle
+                  testID="mini-player-lyrics-size"
+                  icon="zoomIn"
+                  label={`文字 ${lyricsSize.label}`}
+                  accessibilityLabel={`歌詞の文字の大きさ: ${lyricsSize.label}。押すと切り替え`}
+                  active={false}
+                  onPress={() => {
+                    const next = (lyricsSizeIndex + 1) % LYRICS_SIZES.length;
+                    lastLyricsSizeIndex = next;
+                    setLyricsSizeIndex(next);
+                    setPanel("lyrics");
+                  }}
+                />
+                <View style={[styles.sourceTrack, { backgroundColor: NP.chip }]} accessibilityRole="tablist">
+                  {(["vocal", "piano"] as const).map((source) => {
+                    const selected = source === "piano" ? isPiano : !isPiano;
+                    return (
+                      <Tappable
+                        key={source}
+                        testID={`mini-player-source-${source}`}
+                        accessibilityRole="tab"
+                        accessibilityLabel={source === "vocal" ? "歌で再生" : "ピアノで再生"}
+                        accessibilityState={{ selected }}
+                        style={[styles.sourceSegment, selected && { backgroundColor: NP.text }]}
+                        onPress={() => onSelectSource(source)}
+                      >
+                        <IconifyIcon
+                          name={source === "vocal" ? "sourceVocal" : "sourcePiano"}
+                          size={15}
+                          color={selected ? backdrop.bottom : NP.text}
+                        />
+                        <Text style={[styles.sourceLabel, { color: selected ? backdrop.bottom : NP.text }]}>
+                          {source === "vocal" ? "歌" : "ピアノ"}
+                        </Text>
+                      </Tappable>
+                    );
+                  })}
+                </View>
+                <PanelToggle
+                  testID="mini-player-queue-toggle"
+                  icon="playlist"
+                  label="次に再生"
+                  active={panel === "queue"}
+                  onPress={() => setPanel(panel === "queue" ? "lyrics" : "queue")}
+                />
+              </View>
+              {hasExtras ? (
+                <View style={styles.moreHint} pointerEvents="none">
+                  <IconifyIcon name="chevronDown" size={14} color={NP.faint} />
+                  <Text style={[styles.moreHintText, { color: NP.faint }]}>
+                    下にスクロールで{midiNotes && midiNotes.length > 0 ? "音の高さガイド・" : ""}ピアノの設定
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
+            {midiNotes && midiNotes.length > 0 ? (
+              <View style={styles.block}>
                 <MidiPitchGuide
                   notes={midiNotes}
                   positionSec={positionSec}
                   durationSec={durationSec}
                   lookAheadSec={midiGuideLookAheadSec}
-                  palette={palette}
-                  resolvedTheme={resolvedTheme}
+                  palette={sheetPalette}
+                  resolvedTheme="dark"
                 />
-              )}
-
-              <View style={styles.controls}>
-                <Pressable
-                  testID="mini-player-shuffle"
-                  onPress={onToggleShuffle}
-                  style={[
-                    styles.secondaryButton,
-                    { backgroundColor: palette.surfaceBackground },
-                    styles.controlFromCenter,
-                    { marginLeft: CONTROL_CENTER_OFFSETS.shuffle - CONTROL_WIDTH.secondary / 2 },
-                    shuffleEnabled && [styles.shuffleButtonActive, { backgroundColor: optionActiveColor, borderColor: palette.accent }],
-                  ]}
-                >
-                  <IconifyIcon name="shuffle" size={18} color={palette.textPrimary} />
-                </Pressable>
-                <Pressable
-                  testID="mini-player-prev"
-                  onPress={onPrev}
-                  style={[
-                    styles.secondaryButton,
-                    { backgroundColor: palette.surfaceBackground },
-                    styles.controlFromCenter,
-                    { marginLeft: CONTROL_CENTER_OFFSETS.prev - CONTROL_WIDTH.secondary / 2 },
-                  ]}
-                >
-                  <IconifyIcon name="skipPrev" size={18} color={palette.textPrimary} />
-                </Pressable>
-                <Pressable
-                  testID="mini-player-play-pause"
-                  onPress={onPlayPause}
-                  style={[
-                    styles.primaryButton,
-                    { backgroundColor: palette.accent },
-                    styles.controlFromCenter,
-                    { marginLeft: CONTROL_CENTER_OFFSETS.play - CONTROL_WIDTH.primary / 2 },
-                  ]}
-                >
-                  <IconifyIcon name={isPlaying ? "pause" : "play"} size={22} color="#FFFFFF" />
-                </Pressable>
-                <Pressable
-                  testID="mini-player-next"
-                  onPress={onNext}
-                  style={[
-                    styles.secondaryButton,
-                    { backgroundColor: palette.surfaceBackground },
-                    styles.controlFromCenter,
-                    { marginLeft: CONTROL_CENTER_OFFSETS.next - CONTROL_WIDTH.secondary / 2 },
-                  ]}
-                >
-                  <IconifyIcon name="skipNext" size={18} color={palette.textPrimary} />
-                </Pressable>
-                {canLoop && (
-                  <Pressable
-                    testID="mini-player-loop"
-                    onPress={() => {
-                      if (onCycleLoopMode) {
-                        onCycleLoopMode();
-                        return;
-                      }
-                      onLoopToggle(!loopEnabled);
-                    }}
-                    style={[
-                      styles.loopButton,
-                      { backgroundColor: palette.surfaceBackground },
-                      styles.controlFromCenter,
-                      { marginLeft: CONTROL_CENTER_OFFSETS.loop - CONTROL_WIDTH.loop / 2 },
-                      effectiveLoopMode !== "off" && [styles.loopButtonActive, { backgroundColor: optionActiveColor, borderColor: palette.accent }],
-                    ]}
-                  >
-                    <View style={styles.loopIconRow}>
-                      <IconifyIcon name="loop" size={18} color={palette.textPrimary} />
-                      {showTrackLoopBadge ? (
-                        <Text style={[styles.loopBadgeText, { color: palette.textPrimary }]}>1</Text>
-                      ) : null}
-                    </View>
-                  </Pressable>
-                )}
               </View>
+            ) : null}
 
-              {canControlTempo && (
-                <View style={styles.tempoSection}>
-                  <Text style={[styles.sectionLabel, { color: palette.textPrimary }]}>
-                    テンポ: {tempoRate.toFixed(2)}x（{MIN_TEMPO_RATE}x - {MAX_TEMPO_RATE}x）
-                  </Text>
-                  <View
-                    style={[styles.tempoTrack, { backgroundColor: isDark ? "#312E81" : "#D8B4FE" }]}
-                    onLayout={(event) => setTempoWidth(event.nativeEvent.layout.width)}
-                  >
-                    <View style={[styles.tempoFill, { width: `${tempoRatio * 100}%`, backgroundColor: palette.accent }]} />
+            {canControlTempo || canControlTimbre || canControlOctave ? (
+              <View style={[styles.settingsCard, { backgroundColor: NP.card }]}>
+                {canControlTempo ? (
+                  <View style={styles.settingBlock}>
+                    <View style={styles.settingHeader}>
+                      <Text style={[styles.settingLabel, { color: NP.text }]}>テンポ</Text>
+                      <Text style={[styles.settingValue, { color: NP.sub }]}>{tempoRate.toFixed(2)}倍</Text>
+                    </View>
                     <View
-                      style={[styles.tempoThumbWrap, { left: `${tempoRatio * 100}%` }]}
-                      pointerEvents={canControlTempo ? "auto" : "none"}
-                      {...tempoThumbResponder.panHandlers}
+                      accessibilityRole="adjustable"
+                      accessibilityLabel={`テンポ ${MIN_TEMPO_RATE}倍から${MAX_TEMPO_RATE}倍`}
+                      style={styles.sliderTouch}
+                      onLayout={(event) => setTempoWidth(event.nativeEvent.layout.width)}
+                      {...tempoPan.panHandlers}
                     >
-                      <View style={styles.tempoThumb} />
+                      <View pointerEvents="none" style={[styles.sliderTrack, { backgroundColor: NP.track }]}>
+                        <View
+                          style={[styles.sliderFill, { backgroundColor: NP.text, width: `${tempoRatio * 100}%` }]}
+                        />
+                      </View>
+                      <View pointerEvents="none" style={[styles.sliderThumb, { left: `${tempoRatio * 100}%` }]} />
+                    </View>
+                    <View style={styles.optionRow}>
+                      {TEMPO_OPTIONS.map((tempo) => (
+                        <OptionPill
+                          key={tempo}
+                          label={`${tempo}x`}
+                          selected={Math.abs(tempoRate - tempo) < 0.001}
+                          onPress={() => onTempoChange(tempo)}
+                        />
+                      ))}
                     </View>
                   </View>
-                  <Text style={[styles.tempoHint, { color: palette.textSecondary }]}>つまみを左右にドラッグして調整</Text>
-                  <View style={styles.optionRow}>
-                    {TEMPO_OPTIONS.map((tempo) => (
-                      <Pressable
-                        key={tempo}
-                        onPress={() => onTempoChange(tempo)}
-                        style={[
-                          styles.optionButton,
-                          { backgroundColor: palette.surfaceBackground, borderColor: palette.border },
-                          liquidGlassEnabled && [
-                            styles.glassOption,
-                            { backgroundColor: glassOptionBackground, borderColor: glassOptionBorder },
-                          ],
-                          Math.abs(tempoRate - tempo) < 0.001 && [
-                            styles.optionActive,
-                            { backgroundColor: optionActiveColor, borderColor: palette.accent },
-                          ],
-                        ]}
-                      >
-                        <Text style={[styles.optionText, { color: palette.textPrimary }]}>{tempo}x</Text>
-                      </Pressable>
-                    ))}
+                ) : null}
+                {canControlTimbre ? (
+                  <View style={styles.settingBlock}>
+                    <Text style={[styles.settingLabel, { color: NP.text }]}>音色</Text>
+                    <View style={styles.optionRow}>
+                      {TIMBRE_OPTIONS.map((option) => (
+                        <OptionPill
+                          key={option.value}
+                          label={option.label}
+                          selected={timbre === option.value}
+                          onPress={() => onTimbreChange(option.value)}
+                        />
+                      ))}
+                    </View>
                   </View>
-                </View>
-              )}
-
-              {canControlTimbre && (
-                <View style={styles.tempoSection}>
-                  <Text style={[styles.sectionLabel, { color: palette.textPrimary }]}>音色</Text>
-                  <View style={styles.optionRow}>
-                    {TIMBRE_OPTIONS.map((option) => (
-                      <Pressable
-                        key={option.value}
-                        onPress={() => onTimbreChange(option.value)}
-                        style={[
-                          styles.optionButton,
-                          { backgroundColor: palette.surfaceBackground, borderColor: palette.border },
-                          liquidGlassEnabled && [
-                            styles.glassOption,
-                            { backgroundColor: glassOptionBackground, borderColor: glassOptionBorder },
-                          ],
-                          timbre === option.value && [
-                            styles.optionActive,
-                            { backgroundColor: optionActiveColor, borderColor: palette.accent },
-                          ],
-                        ]}
-                      >
-                        <Text style={[styles.optionText, { color: palette.textPrimary }]}>{option.label}</Text>
-                      </Pressable>
-                    ))}
+                ) : null}
+                {hasDrums && canControlDrums ? (
+                  <View style={styles.settingBlock} testID="mini-player-drum-setting">
+                    <Text style={[styles.settingLabel, { color: NP.text }]}>太鼓のパート</Text>
+                    <Text style={[styles.settingHint, { color: NP.sub }]}>
+                      この曲には太鼓のパート（とても低い音）があります
+                    </Text>
+                    <View style={styles.optionRow}>
+                      {DRUM_MODES.map((mode) => (
+                        <OptionPill
+                          key={mode}
+                          testID={`drum-option-${mode}`}
+                          label={DRUM_MODE_LABELS[mode]}
+                          selected={drumMode === mode}
+                          onPress={() => onDrumModeChange?.(mode)}
+                        />
+                      ))}
+                    </View>
                   </View>
-                </View>
-              )}
-
-              {canControlOctave && (
-                <View style={styles.tempoSection}>
-                  <Text style={[styles.sectionLabel, { color: palette.textPrimary }]}>
-                    オクターブ: {octaveShift > 0 ? `+${octaveShift}` : octaveShift}
-                  </Text>
-                  <View style={styles.optionRow}>
-                    {[-2, -1, 0, 1, 2].map((value) => (
-                      <Pressable
-                        key={value}
-                        testID={`octave-option-${value}`}
-                        onPress={() => onOctaveShiftChange(value)}
-                        style={[
-                          styles.optionButton,
-                          { backgroundColor: palette.surfaceBackground, borderColor: palette.border },
-                          liquidGlassEnabled && [
-                            styles.glassOption,
-                            { backgroundColor: glassOptionBackground, borderColor: glassOptionBorder },
-                          ],
-                          octaveShift === value && [
-                            styles.optionActive,
-                            { backgroundColor: optionActiveColor, borderColor: palette.accent },
-                          ],
-                        ]}
-                      >
-                        <Text style={[styles.optionText, { color: palette.textPrimary }]}>
-                          {value > 0 ? `+${value}` : value}
-                        </Text>
-                      </Pressable>
-                    ))}
+                ) : null}
+                {canControlOctave ? (
+                  <View style={styles.settingBlock}>
+                    <View style={styles.settingHeader}>
+                      <Text style={[styles.settingLabel, { color: NP.text }]}>オクターブ</Text>
+                      <Text style={[styles.settingValue, { color: NP.sub }]}>
+                        {octaveShift > 0 ? `+${octaveShift}` : octaveShift}
+                      </Text>
+                    </View>
+                    <View style={styles.optionRow}>
+                      {[-2, -1, 0, 1, 2].map((value) => (
+                        <OptionPill
+                          key={value}
+                          testID={`octave-option-${value}`}
+                          label={value > 0 ? `+${value}` : String(value)}
+                          selected={octaveShift === value}
+                          onPress={() => onOctaveShiftChange(value)}
+                        />
+                      ))}
+                    </View>
                   </View>
-                </View>
-              )}
-            </ScrollView>
-          </Animated.View>
-        </View>
+                ) : null}
+              </View>
+            ) : null}
+            <View style={{ height: Math.max(insets.bottom, 16) + 16 }} />
+          </ScrollView>
+        </Animated.View>
       </Modal>
     </>
   );
 }
 
+function OptionPill({
+  label,
+  selected,
+  onPress,
+  testID,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+  testID?: string;
+}) {
+  return (
+    <Tappable
+      testID={testID}
+      accessibilityState={{ selected }}
+      feedback="scale"
+      style={styles.optionTouch}
+      onPress={onPress}
+    >
+      <View style={[styles.optionPill, { backgroundColor: selected ? NP.text : NP.chip }]}>
+        <Text style={[styles.optionText, { color: selected ? "#1C1C1E" : NP.text }]}>{label}</Text>
+      </View>
+    </Tappable>
+  );
+}
+
+function PanelToggle({
+  testID,
+  icon,
+  label,
+  active,
+  onPress,
+  accessibilityLabel,
+}: {
+  testID: string;
+  icon: "zoomIn" | "playlist";
+  label: string;
+  active: boolean;
+  onPress: () => void;
+  accessibilityLabel?: string;
+}) {
+  return (
+    <Tappable
+      testID={testID}
+      accessibilityLabel={accessibilityLabel ?? (active ? `${label}を閉じる` : `${label}を表示`)}
+      accessibilityState={{ selected: active }}
+      feedback="scale"
+      style={styles.panelToggle}
+      onPress={onPress}
+    >
+      <View style={[styles.panelToggleIcon, active && { backgroundColor: NP.text }]}>
+        <IconifyIcon name={icon} size={20} color={active ? "#1C1C1E" : NP.text} />
+      </View>
+      <Text style={[styles.panelToggleLabel, { color: active ? NP.text : NP.sub }]}>{label}</Text>
+    </Tappable>
+  );
+}
+
 const styles = StyleSheet.create({
-  artworkThumb: {
-    backgroundColor: "#93C5FD",
-    borderRadius: 7,
-    height: 34,
-    width: 34,
-  },
-  closeButton: {
-    alignItems: "center",
-    justifyContent: "center",
-    minWidth: 28,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    position: "absolute",
-    right: 0,
-    top: 10,
-    zIndex: 2,
-  },
-  collapsedBar: {
-    alignItems: "stretch",
-    backgroundColor: "#0F172A",
-    borderTopColor: "#1E293B",
-    borderTopWidth: 1,
-    flexDirection: "column",
-    gap: 0,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  collapsedPlayButton: {
-    alignItems: "center",
-    backgroundColor: "#2563EB",
-    borderRadius: 999,
-    justifyContent: "center",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  collapsedSource: {
-    color: "#94A3B8",
-    fontSize: 12,
-  },
-  collapsedSeekFill: {
-    backgroundColor: "#22D3EE",
-    borderRadius: 4,
-    height: 8,
-  },
-  collapsedSeekTrack: {
-    backgroundColor: "#1E293B",
-    borderRadius: 4,
-    height: 8,
-    marginTop: 6,
-    overflow: "hidden",
-    width: "100%",
-  },
-  collapsedTimeLabel: {
-    color: "#94A3B8",
-    fontSize: 10,
-    fontVariant: ["tabular-nums"],
-  },
-  collapsedTimeRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginTop: 4,
-    width: "100%",
-  },
-  collapsedTextWrap: {
+  flex: {
     flex: 1,
-    gap: 2,
   },
-  collapsedTitle: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  collapsedTopRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 8,
-    width: "100%",
-  },
-  controls: {
-    height: 52,
-    position: "relative",
-    marginTop: 8,
-  },
-  controlFromCenter: {
-    alignItems: "center",
-    justifyContent: "center",
-    position: "absolute",
-    bottom: 0,
-    left: "50%",
-    top: 0,
+  pressedDim: {
+    opacity: 0.6,
   },
   disabled: {
-    opacity: 0.5,
+    opacity: 0.35,
   },
-  expandedScroll: {
-    flex: 1,
-    marginTop: 8,
-  },
-  expandedScrollContent: {
-    paddingBottom: 24,
-  },
-  expandTouch: {
+  // collapsed
+  mini: {
     alignItems: "center",
-    flex: 1,
+    alignSelf: "center",
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
-    gap: 8,
-  },
-  glassBar: {
-    backgroundColor: "rgba(15,23,42,0.72)",
-    borderTopColor: "rgba(148,163,184,0.45)",
-  },
-  glassOption: {
-    backgroundColor: "rgba(255,255,255,0.34)",
-    borderColor: "rgba(255,255,255,0.62)",
-  },
-  glassPanel: {
-    backgroundColor: "rgba(255,255,255,0.46)",
-    borderColor: "rgba(255,255,255,0.7)",
-  },
-  glassSheet: {
-    backgroundColor: "rgba(226,232,240,0.82)",
-  },
-  glassTrack: {
-    backgroundColor: "rgba(203,213,225,0.65)",
-  },
-  handle: {
-    backgroundColor: "#94A3B8",
-    borderRadius: 99,
-    height: 4,
-    width: 54,
-  },
-  hero: {
-    alignItems: "center",
-    marginTop: 8,
-  },
-  loopButton: {
-    backgroundColor: "#E2E8F0",
-    borderRadius: 10,
-    minWidth: 52,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-  },
-  loopButtonActive: {
-    backgroundColor: "#DBEAFE",
-  },
-  loopIconRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "center",
-  },
-  loopBadgeText: {
-    fontSize: 11,
-    fontWeight: "800",
-    marginLeft: 2,
-  },
-  lyricsHint: {
-    color: "#64748B",
-    fontSize: 12,
-  },
-  lyricsBody: {
-    flex: 1,
-    minHeight: 0,
-  },
-  lyricsResizeHandle: {
-    borderRadius: 99,
-    height: 4,
-    opacity: 0.85,
-    width: 56,
-  },
-  lyricsResizeHandleTouch: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 18,
-    paddingTop: 2,
+    height: 60,
+    maxWidth: 520,
+    paddingLeft: 10,
+    paddingRight: 4,
     width: "100%",
   },
-  lyricsScroll: {
+  miniMain: {
+    alignItems: "center",
+    alignSelf: "stretch",
     flex: 1,
+    flexDirection: "row",
+    gap: 10,
   },
-  lyricsContent: {
-    paddingBottom: 20,
-    paddingRight: 8,
+  miniArtFallback: {
+    borderRadius: 8,
+    height: 40,
+    width: 40,
   },
-  lyricsWebView: {
-    backgroundColor: "transparent",
+  miniTexts: {
     flex: 1,
+    minWidth: 0,
   },
-  metaLine: {
-    color: "#475569",
-    fontSize: 12,
+  miniTitle: {
+    ...type.subheadline,
+    fontWeight: "600",
+  },
+  miniSub: {
+    ...type.footnote,
+  },
+  miniButton: {
+    alignItems: "center",
+    height: MIN_TOUCH + 4,
+    justifyContent: "center",
+    width: MIN_TOUCH + 4,
+  },
+  miniProgressTrack: {
+    bottom: 0,
+    height: 2,
+    left: 22,
+    position: "absolute",
+    right: 22,
+  },
+  miniProgressFill: {
+    height: 2,
+  },
+  // expanded
+  backdrop: {
+    borderTopLeftRadius: 38,
+    borderTopRightRadius: 38,
+    overflow: "hidden",
+  },
+  topCenter: {
+    alignItems: "center",
+    flex: 1,
+    minWidth: 0,
+  },
+  topEyebrow: {
+    ...type.caption,
+    fontWeight: "600",
+    letterSpacing: 0.5,
+  },
+  topLabel: {
+    ...type.footnote,
+    fontWeight: "600",
+  },
+  panel: {
+    flex: 1,
+    minHeight: 120,
+  },
+  artStage: {
+    alignItems: "center",
+    flex: 1,
+    justifyContent: "center",
+  },
+  artShadow: {
+    elevation: 12,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 18 },
+    shadowOpacity: 0.35,
+    shadowRadius: 28,
+  },
+  compactHeader: {
+    alignItems: "center",
+    borderRadius: 12,
+    flexDirection: "row",
+    gap: 12,
+    minHeight: 64,
+    paddingVertical: 6,
+  },
+  compactTitle: {
+    ...type.headline,
+  },
+  titleBlock: {
+    gap: 2,
+    marginTop: 18,
+  },
+  nowCredits: {
+    ...type.callout,
+  },
+  queueHeading: {
+    ...type.title3,
+    marginTop: 10,
+  },
+  queueNote: {
+    ...type.footnote,
+    marginBottom: 6,
     marginTop: 2,
   },
-  modalRoot: {
-    flex: 1,
+  queueEmpty: {
+    ...type.body,
+    paddingVertical: 24,
+    textAlign: "center",
   },
-  modalBackdrop: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  optionActive: {
-    backgroundColor: "#DBEAFE",
-    borderColor: "#2563EB",
-  },
-  optionButton: {
-    backgroundColor: "#FFFFFF",
-    borderColor: "#CBD5E1",
-    borderRadius: 8,
-    borderWidth: 1,
-    paddingHorizontal: 10,
+  queueRow: {
+    alignItems: "center",
+    borderRadius: 10,
+    flexDirection: "row",
+    gap: 12,
+    minHeight: 56,
     paddingVertical: 6,
+  },
+  queueTitle: {
+    ...type.body,
+    fontWeight: "500",
+  },
+  playDisc: {
+    alignItems: "center",
+    borderRadius: 36,
+    height: 72,
+    justifyContent: "center",
+    width: 72,
+  },
+  bottomRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: 10,
+  },
+  panelToggle: {
+    alignItems: "center",
+    gap: 2,
+    minHeight: MIN_TOUCH,
+    minWidth: 64,
+  },
+  panelToggleIcon: {
+    alignItems: "center",
+    borderRadius: 18,
+    height: 36,
+    justifyContent: "center",
+    width: 36,
+  },
+  panelToggleLabel: {
+    ...type.caption,
+    fontWeight: "600",
+  },
+  moreHint: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 4,
+    justifyContent: "center",
+    marginTop: 8,
+  },
+  moreHintText: {
+    ...type.caption,
+  },
+  sheet: {
+    borderTopLeftRadius: 38,
+    borderTopRightRadius: 38,
+    bottom: 0,
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0,
+  },
+  grabberZone: {
+    alignItems: "center",
+    height: 22,
+    justifyContent: "center",
+  },
+  grabber: {
+    borderRadius: 3,
+    height: 5,
+    width: 40,
+  },
+  sheetTopRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    height: 52,
+    paddingHorizontal: 8,
+  },
+  roundButton: {
+    alignItems: "center",
+    height: MIN_TOUCH,
+    justifyContent: "center",
+    width: MIN_TOUCH,
+  },
+  nowHeader: {
+    alignItems: "center",
+    flex: 1,
+    flexDirection: "row",
+    gap: 12,
+    paddingRight: 8,
+  },
+  nowTexts: {
+    flex: 1,
+    minWidth: 0,
+  },
+  nowTitle: {
+    ...type.title2,
+  },
+  nowSub: {
+    ...type.footnote,
+  },
+  sheetContent: {
+    paddingHorizontal: PAGE_INSET + 8,
+  },
+  lyricsContent: {
+    paddingBottom: 40,
+    paddingHorizontal: 4,
+    paddingTop: 8,
+  },
+  seekTouch: {
+    height: 36,
+    justifyContent: "center",
+    marginTop: 4,
+  },
+  seekTrack: {
+    borderRadius: 4,
+    height: 6,
+    overflow: "hidden",
+  },
+  seekTrackActive: {
+    borderRadius: 6,
+    height: 12,
+  },
+  seekFill: {
+    height: "100%",
+  },
+  timeRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  time: {
+    ...type.caption,
+    fontVariant: ["tabular-nums"],
+    fontWeight: "500",
+  },
+  transport: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: 6,
+    paddingHorizontal: 4,
+  },
+  transportSmall: {
+    alignItems: "center",
+    borderRadius: 22,
+    height: 44,
+    justifyContent: "center",
+    width: 44,
+  },
+  transportMid: {
+    alignItems: "center",
+    height: 60,
+    justifyContent: "center",
+    width: 60,
+  },
+  transportMain: {
+    alignItems: "center",
+    height: 80,
+    justifyContent: "center",
+    width: 80,
+  },
+  sourceTrack: {
+    borderRadius: 22,
+    flexDirection: "row",
+    padding: 3,
+    width: 156,
+  },
+  sourceSegment: {
+    alignItems: "center",
+    borderRadius: 19,
+    flex: 1,
+    flexDirection: "row",
+    gap: 5,
+    height: 38,
+    justifyContent: "center",
+  },
+  sourceLabel: {
+    ...type.subheadline,
+    fontWeight: "600",
+  },
+  block: {
+    marginTop: 14,
+  },
+  settingsCard: {
+    borderRadius: 20,
+    gap: 16,
+    marginTop: 14,
+    padding: 16,
+  },
+  settingBlock: {
+    gap: 6,
+  },
+  settingHeader: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  settingHint: {
+    ...type.footnote,
+  },
+  settingLabel: {
+    ...type.headline,
+  },
+  settingValue: {
+    ...type.subheadline,
+    fontVariant: ["tabular-nums"],
+  },
+  sliderTouch: {
+    height: MIN_TOUCH,
+    justifyContent: "center",
+  },
+  sliderTrack: {
+    borderRadius: 3,
+    height: 6,
+    overflow: "hidden",
+  },
+  sliderFill: {
+    height: "100%",
+  },
+  sliderThumb: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    elevation: 3,
+    height: 28,
+    marginLeft: -14,
+    position: "absolute",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 5,
+    top: 8,
+    width: 28,
   },
   optionRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 6,
-    marginTop: 8,
+  },
+  optionTouch: {
+    justifyContent: "center",
+    minHeight: MIN_TOUCH,
+    minWidth: MIN_TOUCH,
+  },
+  optionPill: {
+    alignItems: "center",
+    borderRadius: 17,
+    height: 34,
+    justifyContent: "center",
+    paddingHorizontal: 14,
   },
   optionText: {
-    color: "#0F172A",
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  primaryButton: {
-    backgroundColor: "#1D4ED8",
-    borderRadius: 10,
-    minWidth: 72,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-  },
-  secondaryButton: {
-    backgroundColor: "#E2E8F0",
-    borderRadius: 10,
-    minWidth: 52,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-  },
-  shuffleButtonActive: {
-    backgroundColor: "#DBEAFE",
-    borderColor: "#2563EB",
-    borderWidth: 1,
-  },
-  sectionLabel: {
-    color: "#334155",
-    fontSize: 12,
-    fontWeight: "600",
-    marginTop: 10,
-  },
-  sectionTitle: {
-    color: "#1E293B",
-    fontWeight: "700",
-  },
-  seekFill: {
-    backgroundColor: "#2563EB",
-    borderRadius: 5,
-    height: 10,
-  },
-  seekTrack: {
-    backgroundColor: "#CBD5E1",
-    borderRadius: 5,
-    height: 10,
-    marginTop: 8,
-    overflow: "hidden",
-  },
-  sheet: {
-    backgroundColor: "#E2E8F0",
-    borderTopWidth: 1,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    maxHeight: "92%",
-    minHeight: "70%",
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 20,
-    width: "100%",
-  },
-  sheetFullscreen: {
-    borderTopLeftRadius: 0,
-    borderTopRightRadius: 0,
-    maxHeight: "100%",
-    minHeight: "100%",
-  },
-  sheetHeader: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "center",
-    minHeight: 76,
-    position: "relative",
-  },
-  source: {
-    color: "#475569",
-    fontSize: 13,
-    marginTop: 2,
-  },
-  sourceSwitchActive: {
-    backgroundColor: "#DBEAFE",
-    borderColor: "#2563EB",
-  },
-  sourceSwitchButton: {
-    backgroundColor: "#FFFFFF",
-    borderColor: "#CBD5E1",
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-  },
-  sourceSwitchRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginTop: 10,
-  },
-  sourceSwitchText: {
-    color: "#0F172A",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  topLyricsPanel: {
-    backgroundColor: "#F8FAFC",
-    borderColor: "#E2E8F0",
-    borderRadius: 14,
-    borderWidth: 1,
-    marginBottom: 14,
-    overflow: "hidden",
-    paddingHorizontal: 10,
-    paddingTop: 10,
-    paddingBottom: 6,
-    width: "100%",
-  },
-  tempoFill: {
-    backgroundColor: "#7C3AED",
-    borderRadius: 5,
-    height: 10,
-  },
-  tempoHint: {
-    color: "#64748B",
-    fontSize: 11,
-    marginTop: 4,
-  },
-  tempoSection: {
-    marginTop: 4,
-  },
-  tempoThumb: {
-    backgroundColor: "#FFFFFF",
-    borderColor: "#6D28D9",
-    borderRadius: 9,
-    borderWidth: 2,
-    height: 18,
-    width: 18,
-  },
-  tempoThumbWrap: {
-    marginLeft: -9,
-    marginTop: -2,
-    position: "absolute",
-  },
-  tempoTrack: {
-    backgroundColor: "#D8B4FE",
-    borderRadius: 5,
-    height: 14,
-    marginTop: 6,
-    overflow: "hidden",
-    position: "relative",
-  },
-  timeLabel: {
-    color: "#334155",
-    fontSize: 12,
+    ...type.subheadline,
     fontVariant: ["tabular-nums"],
-  },
-  timeRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginTop: 4,
-  },
-  title: {
-    color: "#0F172A",
-    fontSize: 22,
-    fontWeight: "700",
-  },
-  dragHandleTouch: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 76,
-    paddingVertical: 18,
-    width: "100%",
+    fontWeight: "600",
   },
 });

@@ -5,6 +5,8 @@ const routeHistory: string[] = [];
 type RouteParamValue = string | number | boolean | Array<string | number | boolean> | null | undefined;
 
 const DYNAMIC_SEGMENT_PATTERN = /\[(?:\.\.\.)?([^\]]+)\]/g;
+/** Params that are always part of the path (app/(tabs)/song/[songId] etc.), never a query. */
+const PATH_PARAM_KEYS = new Set(["songId", "playlistId"]);
 
 function normalizePath(path: string) {
   const trimmed = path.trim();
@@ -46,7 +48,7 @@ export function buildRoutePath(pathname: string, params: Record<string, RoutePar
 
   const queryPairs: string[] = [];
   for (const key of Object.keys(params).sort()) {
-    if (usedParamKeys.has(key)) {
+    if (usedParamKeys.has(key) || PATH_PARAM_KEYS.has(key)) {
       continue;
     }
     const value = normalizeParamValue(params[key]);
@@ -78,11 +80,63 @@ export function recordRoutePath(path: string) {
   if (last === normalized) {
     return;
   }
+  // Same screen, only the query changed (or params arrived a moment after the path):
+  // update the entry instead of adding one, so "戻る" never lands on the same screen.
+  if (last && stripQuery(last) === stripQuery(normalized)) {
+    routeHistory[routeHistory.length - 1] = normalized;
+    return;
+  }
 
   routeHistory.push(normalized);
   if (routeHistory.length > MAX_ROUTE_HISTORY) {
     routeHistory.splice(0, routeHistory.length - MAX_ROUTE_HISTORY);
   }
+}
+
+function stripQuery(path: string) {
+  const index = path.indexOf("?");
+  return index >= 0 ? path.slice(0, index) : path;
+}
+
+export function getCurrentRoutePath() {
+  return routeHistory[routeHistory.length - 1] ?? null;
+}
+
+/** Where "戻る" leads when there is no history (the page was opened directly). */
+export function parentRoutePath(path: string): string | null {
+  const [pathname] = path.split("?");
+  const parts = pathname.split("/").filter(Boolean);
+  const [first, id] = parts;
+  if ((first === "lyrics" || first === "score") && id) {
+    return `/song/${id}`;
+  }
+  switch (first) {
+    case "song":
+      return "/list";
+    case "playlist":
+      return "/playlists";
+    case "playlists":
+      return "/library";
+    case "legal":
+      return "/settings";
+    case "settings":
+      return "/home";
+    default:
+      return null;
+  }
+}
+
+/** Swap the current entry (used when "戻る" goes up to a parent instead of back). */
+export function replaceCurrentRoutePath(path: string) {
+  const normalized = normalizePath(path);
+  if (!normalized) {
+    return;
+  }
+  if (routeHistory.length === 0) {
+    routeHistory.push(normalized);
+    return;
+  }
+  routeHistory[routeHistory.length - 1] = normalized;
 }
 
 export function getPreviousRoutePath() {

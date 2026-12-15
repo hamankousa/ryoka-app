@@ -1,71 +1,53 @@
 import { goBackWithFallback } from "../../src/ui/navigation/backNavigation";
-import { recordRoutePath, resetRouteHistoryForTest } from "../../src/ui/navigation/routeHistory";
+import { getCurrentRoutePath, recordRoutePath, resetRouteHistoryForTest } from "../../src/ui/navigation/routeHistory";
 
 describe("goBackWithFallback", () => {
   beforeEach(() => {
     resetRouteHistoryForTest();
   });
 
-  it("uses normal back when navigator can go back", () => {
-    const back = jest.fn();
-    const replace = jest.fn();
-
-    goBackWithFallback({
-      back,
-      replace,
-      canGoBack: () => true,
-    });
-
-    expect(back).toHaveBeenCalledTimes(1);
-    expect(replace).not.toHaveBeenCalled();
-  });
-
-  it("prefers previous recorded route even when navigator can go back", () => {
-    const back = jest.fn();
-    const replace = jest.fn();
-    const dismissTo = jest.fn();
+  it("navigates to the screen the user came from", () => {
+    const navigate = jest.fn();
     recordRoutePath("/search");
     recordRoutePath("/song/m45");
 
-    goBackWithFallback({
-      back,
-      replace,
-      dismissTo,
-      canGoBack: () => true,
-    });
+    goBackWithFallback({ navigate });
 
-    expect(back).not.toHaveBeenCalled();
-    expect(replace).not.toHaveBeenCalled();
-    expect(dismissTo).toHaveBeenCalledWith("/search");
+    expect(navigate).toHaveBeenCalledWith("/search");
+    expect(getCurrentRoutePath()).toBe("/search");
   });
 
-  it("falls back to previous recorded route when cannot go back", () => {
-    const back = jest.fn();
-    const replace = jest.fn();
-    recordRoutePath("/search");
+  it("walks back one screen per press", () => {
+    const navigate = jest.fn();
+    recordRoutePath("/list");
     recordRoutePath("/song/m45");
+    recordRoutePath("/lyrics/m45");
 
-    goBackWithFallback({
-      back,
-      replace,
-      canGoBack: () => false,
-    });
+    goBackWithFallback({ navigate });
+    recordRoutePath("/song/m45"); // the router reports the screen we went to
+    goBackWithFallback({ navigate });
 
-    expect(back).not.toHaveBeenCalled();
-    expect(replace).toHaveBeenCalledWith("/search");
+    expect(navigate.mock.calls.map((call) => call[0])).toEqual(["/song/m45", "/list"]);
   });
 
-  it("falls back to /home when neither back stack nor history exists", () => {
-    const back = jest.fn();
-    const replace = jest.fn();
+  it("goes to the parent screen when the page was opened directly", () => {
+    const navigate = jest.fn();
+    recordRoutePath("/lyrics/m45");
 
-    goBackWithFallback({
-      back,
-      replace,
-      canGoBack: () => false,
-    });
+    goBackWithFallback({ navigate });
 
-    expect(back).not.toHaveBeenCalled();
-    expect(replace).toHaveBeenCalledWith("/home");
+    expect(navigate).toHaveBeenCalledWith("/song/m45");
+
+    recordRoutePath("/song/m45"); // the router reports the screen we went to
+    goBackWithFallback({ navigate });
+    expect(navigate).toHaveBeenLastCalledWith("/list");
+  });
+
+  it("falls back to /home when nothing else is known", () => {
+    const navigate = jest.fn();
+
+    goBackWithFallback({ navigate });
+
+    expect(navigate).toHaveBeenCalledWith("/home");
   });
 });

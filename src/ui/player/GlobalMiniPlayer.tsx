@@ -6,6 +6,8 @@ import {
   getGlobalPlayerState,
   nextGlobal,
   playPauseGlobal,
+  playQueueIndexGlobal,
+  playSongWithQueue,
   prevGlobal,
   selectSourceGlobal,
   subscribeGlobalPlayer,
@@ -13,6 +15,10 @@ import {
 } from "../../features/player/globalPlayer";
 import { useAppSettings } from "../../features/settings/SettingsContext";
 import { MidiTimbre } from "../../features/player/webMidiEngine";
+import { upcomingQueue } from "../../domain/queue";
+import { recentlyPlayedRepository } from "../../features/history/recentlyPlayed";
+import { useSongLibraryState } from "../../features/songs/useSongLibraryState";
+import { SongActionSheet } from "../songs/SongActionSheet";
 import { MiniPlayer } from "./MiniPlayer";
 
 type Props = {
@@ -26,6 +32,24 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
   const [playerState, setPlayerState] = useState(getGlobalPlayerState());
   const [isExpanded, setIsExpanded] = useState(false);
   const [lyricsHtml, setLyricsHtml] = useState<string>("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const library = useSongLibraryState();
+  const currentSongId = playerState.currentSong?.id;
+
+  // "最近再生した曲": remember each song once it becomes the current one.
+  useEffect(() => {
+    if (currentSongId) {
+      void recentlyPlayedRepository.record(currentSongId);
+    }
+  }, [currentSongId]);
+
+  const upNext = useMemo(
+    () =>
+      upcomingQueue(playerState.queue ?? [], playerState.queueIndex ?? -1, {
+        wrap: playerState.loopMode === "playlist",
+      }).map(({ item, index }) => ({ song: item, index })),
+    [playerState.loopMode, playerState.queue, playerState.queueIndex],
+  );
 
   useEffect(() => {
     return audioEngine.subscribe((snapshot) => {
@@ -44,7 +68,7 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
       playerState.currentSong?.credits && playerState.currentSong.credits.length > 0
         ? playerState.currentSong.credits.join(" / ")
         : "-",
-    [playerState.currentSong]
+    [playerState.currentSong],
   );
 
   useEffect(() => {
@@ -73,68 +97,99 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
     };
   }, [playerState.currentSong]);
 
+  // Nothing loaded yet: keep the bottom of the screen free (no empty "未選択" bar).
+  if (!playerState.currentSong) {
+    return null;
+  }
+
+  const currentSong = playerState.currentSong;
+
   return (
-    <MiniPlayer
-      title={playerState.currentSong?.title}
-      sourceLabel={playerState.sourceLabel}
-      loopMode={playerState.loopMode}
-      shuffleEnabled={playerState.shuffleEnabled}
-      isPlaying={playbackSnapshot.isPlaying}
-      positionSec={playbackSnapshot.positionSec}
-      durationSec={playbackSnapshot.durationSec}
-      midiNotes={playbackSnapshot.midiNotes}
-      tempoRate={playbackSnapshot.tempoRate}
-      timbre={playbackSnapshot.timbre}
-      octaveShift={playbackSnapshot.octaveShift}
-      loopEnabled={playbackSnapshot.loopEnabled}
-      canSeek={playbackSnapshot.canSeek}
-      canLoop={playbackSnapshot.canLoop}
-      canControlTempo={playbackSnapshot.canControlTempo}
-      canControlTimbre={playbackSnapshot.canControlTimbre}
-      canControlOctave={playbackSnapshot.canControlOctave}
-      isExpanded={isExpanded}
-      liquidGlassEnabled={liquidGlassEnabled}
-      midiGuideLookAheadSec={midiGuideLookAheadSec}
-      palette={palette}
-      resolvedTheme={resolvedTheme}
-      onExpand={() => setIsExpanded(true)}
-      onCollapse={() => setIsExpanded(false)}
-      onPlayPause={() => {
-        void playPauseGlobal();
+    <>
+      <MiniPlayer
+        songId={playerState.currentSong.id}
+        title={playerState.currentSong?.title}
+        sourceLabel={playerState.sourceLabel}
+        loopMode={playerState.loopMode}
+        shuffleEnabled={playerState.shuffleEnabled}
+        isPlaying={playbackSnapshot.isPlaying}
+        positionSec={playbackSnapshot.positionSec}
+        durationSec={playbackSnapshot.durationSec}
+        midiNotes={playbackSnapshot.midiNotes}
+        tempoRate={playbackSnapshot.tempoRate}
+        timbre={playbackSnapshot.timbre}
+        octaveShift={playbackSnapshot.octaveShift}
+        loopEnabled={playbackSnapshot.loopEnabled}
+        canSeek={playbackSnapshot.canSeek}
+        canLoop={playbackSnapshot.canLoop}
+        canControlTempo={playbackSnapshot.canControlTempo}
+        canControlTimbre={playbackSnapshot.canControlTimbre}
+        canControlOctave={playbackSnapshot.canControlOctave}
+        isExpanded={isExpanded}
+        liquidGlassEnabled={liquidGlassEnabled}
+        midiGuideLookAheadSec={midiGuideLookAheadSec}
+        palette={palette}
+        resolvedTheme={resolvedTheme}
+        onExpand={() => setIsExpanded(true)}
+        onCollapse={() => setIsExpanded(false)}
+        onPlayPause={() => {
+          void playPauseGlobal();
+        }}
+        onSeek={(seconds) => {
+          void audioEngine.seek(seconds);
+        }}
+        onTempoChange={(rate) => {
+          void audioEngine.setTempo(rate);
+        }}
+        onTimbreChange={(timbre: MidiTimbre) => {
+          void audioEngine.setTimbre(timbre);
+        }}
+        onOctaveShiftChange={(shift) => {
+          void audioEngine.setOctaveShift(shift);
+        }}
+        onLoopToggle={(enabled) => {
+          void audioEngine.setLoopEnabled(enabled);
+        }}
+        onCycleLoopMode={() => {
+          cycleLoopModeGlobal();
+        }}
+        onToggleShuffle={() => {
+          toggleShuffleGlobal();
+        }}
+        onPrev={() => {
+          void prevGlobal();
+        }}
+        onNext={() => {
+          void nextGlobal();
+        }}
+        yearLabel={playerState.currentSong?.yearLabel}
+        creditsText={currentCreditsText}
+        lyricsHtml={lyricsHtml}
+        onSelectSource={(source) => {
+          void selectSourceGlobal(source);
+        }}
+        drumMode={playbackSnapshot.drumMode}
+      hasDrums={playbackSnapshot.hasDrums}
+      canControlDrums={playbackSnapshot.canControlDrums}
+      onDrumModeChange={(mode) => {
+        void audioEngine.setDrumMode(mode);
       }}
-      onSeek={(seconds) => {
-        void audioEngine.seek(seconds);
-      }}
-      onTempoChange={(rate) => {
-        void audioEngine.setTempo(rate);
-      }}
-      onTimbreChange={(timbre: MidiTimbre) => {
-        void audioEngine.setTimbre(timbre);
-      }}
-      onOctaveShiftChange={(shift) => {
-        void audioEngine.setOctaveShift(shift);
-      }}
-      onLoopToggle={(enabled) => {
-        void audioEngine.setLoopEnabled(enabled);
-      }}
-      onCycleLoopMode={() => {
-        cycleLoopModeGlobal();
-      }}
-      onToggleShuffle={() => {
-        toggleShuffleGlobal();
-      }}
-      onPrev={() => {
-        void prevGlobal();
-      }}
-      onNext={() => {
-        void nextGlobal();
-      }}
-      yearLabel={playerState.currentSong?.yearLabel}
-      creditsText={currentCreditsText}
-      lyricsHtml={lyricsHtml}
-      onSelectSource={(source) => {
-        void selectSourceGlobal(source);
-      }}
-    />
+      queue={upNext}
+        onPlayQueueIndex={(index) => {
+          void playQueueIndexGlobal(index);
+        }}
+        onMore={() => setMenuOpen(true)}
+      />
+      <SongActionSheet
+        song={menuOpen ? currentSong : null}
+        onClose={() => setMenuOpen(false)}
+        downloadState={library.getDownloadState(currentSong)}
+        onNavigate={() => setIsExpanded(false)}
+        onPlay={(song, source) => {
+          const queue = playerState.queue && playerState.queue.length > 0 ? playerState.queue : [song];
+          void playSongWithQueue(queue, song, source, false);
+        }}
+      />
+    </>
   );
 }

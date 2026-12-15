@@ -1,9 +1,11 @@
 import { Stack, useGlobalSearchParams, usePathname } from "expo-router";
 import { useEffect } from "react";
-import { Platform } from "react-native";
+import { BackHandler, Platform } from "react-native";
 
 import { AppSettingsProvider, useAppSettings } from "../src/features/settings/SettingsContext";
-import { buildRoutePath, recordRoutePath } from "../src/ui/navigation/routeHistory";
+import { FontProvider } from "../src/ui/fonts/FontProvider";
+import { goBack } from "../src/ui/navigation/goBack";
+import { buildRoutePath, getCurrentRoutePath, parentRoutePath, recordRoutePath } from "../src/ui/navigation/routeHistory";
 
 function RootNavigator() {
   const { palette, resolvedTheme } = useAppSettings();
@@ -18,6 +20,23 @@ function RootNavigator() {
       )
     );
   }, [globalSearchParams, pathname]);
+
+  // Android back button/gesture: on pages that show "戻る", do exactly what that button does
+  // (the tab navigator alone would jump to the first tab). On the main tabs, let Android decide.
+  useEffect(() => {
+    if (Platform.OS !== "android") {
+      return undefined;
+    }
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      const current = getCurrentRoutePath();
+      if (current && parentRoutePath(current)) {
+        goBack();
+        return true;
+      }
+      return false;
+    });
+    return () => subscription.remove();
+  }, []);
 
   return (
     <Stack
@@ -41,7 +60,9 @@ function RootNavigator() {
 export default function RootLayout() {
   return (
     <AppSettingsProvider>
-      <RootNavigator />
+      <FontProvider>
+        <RootNavigator />
+      </FontProvider>
     </AppSettingsProvider>
   );
 }

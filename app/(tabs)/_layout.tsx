@@ -1,163 +1,152 @@
-import { BottomTabBar } from "@react-navigation/bottom-tabs";
-import { Tabs, useRouter } from "expo-router";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
+import { Tabs } from "expo-router";
+import { StyleSheet, View } from "react-native";
+import { Text } from "../../src/ui/fonts/Text";
 
-import { resolveFloatingTabBarLayout } from "../../src/domain/tabBarLayout";
 import { useAppSettings } from "../../src/features/settings/SettingsContext";
 import { IconifyIcon } from "../../src/ui/icons/IconifyIcon";
 import { IconifyIconName } from "../../src/ui/icons/iconifyXml";
-import { goBackWithFallback } from "../../src/ui/navigation/backNavigation";
+import { BottomChromeProvider, useSetBottomChromeHeight } from "../../src/ui/ios/BottomChrome";
+import { Material } from "../../src/ui/ios/Material";
+import { Tappable } from "../../src/ui/ios/Tappable";
+import { type } from "../../src/ui/ios/typography";
 import { GlobalMiniPlayer } from "../../src/ui/player/GlobalMiniPlayer";
+import { useSafeInsets } from "../../src/ui/ios/useSafeInsets";
 
-const TAB_ICON: Record<string, IconifyIconName> = {
-  home: "tabHome",
-  search: "tabSearch",
-  list: "tabList",
-  library: "tabLibrary",
-};
-const PRIMARY_TABS = new Set(["home", "search", "list", "library"]);
+const PRIMARY_TABS: Array<{ name: string; title: string; icon: IconifyIconName }> = [
+  { name: "home", title: "ホーム", icon: "tabHome" },
+  { name: "search", title: "検索", icon: "tabSearch" },
+  { name: "list", title: "一覧", icon: "tabList" },
+  { name: "library", title: "ライブラリ", icon: "tabLibrary" },
+];
 
-export default function TabLayout() {
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const floatingLayout = resolveFloatingTabBarLayout(insets.bottom);
+/**
+ * Floating chrome at the bottom: the mini player (only while something is loaded)
+ * and the tab bar, both translucent so the page keeps scrolling underneath.
+ */
+function FloatingTabBar({ state, navigation }: BottomTabBarProps) {
+  const insets = useSafeInsets();
   const { palette, settings } = useAppSettings();
+  const setChromeHeight = useSetBottomChromeHeight();
+  const activeName = state.routes[state.index]?.name;
 
   return (
-    <Tabs
-      tabBar={(props) => (
-        <View style={[styles.bottomArea, { backgroundColor: palette.screenBackground }]}>
-          <GlobalMiniPlayer
-            liquidGlassEnabled={settings.liquidGlassEnabled}
-            midiGuideLookAheadSec={settings.midiGuideLookAheadSec}
-          />
-          <View style={[styles.floatingBlock, { paddingBottom: floatingLayout.blockPaddingBottom }]}>
-            <View
-              style={[
-                styles.floatingShell,
-                {
-                  backgroundColor: palette.tabBackground,
-                  borderColor: palette.tabBorder,
-                },
-              ]}
-            >
-              <BottomTabBar {...props} />
-            </View>
-          </View>
-        </View>
-      )}
-      screenOptions={({ route, navigation }) => ({
-        headerStyle: {
-          backgroundColor: palette.surfaceBackground,
-        },
-        headerShadowVisible: false,
-        headerTintColor: palette.textPrimary,
-        headerTitleStyle: {
-          fontWeight: "700",
-        },
-        headerLeft: PRIMARY_TABS.has(route.name)
-          ? undefined
-          : () => (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="戻る"
-                onPress={() => {
-                  goBackWithFallback({
-                    back: () => navigation.goBack(),
-                    canGoBack: () => navigation.canGoBack(),
-                    dismissTo: (href) => router.dismissTo(href),
-                    replace: (href) => router.replace(href),
-                  });
-                }}
-                style={[
-                  styles.backButton,
-                  {
-                    backgroundColor: palette.surfaceStrong,
-                    borderColor: palette.border,
-                  },
-                ]}
-              >
-                <View style={styles.backButtonInner}>
-                  <IconifyIcon name="navBack" size={14} color={palette.textPrimary} />
-                  <Text style={[styles.backButtonText, { color: palette.textPrimary }]}>戻る</Text>
-                </View>
-              </Pressable>
-            ),
-        tabBarActiveTintColor: palette.tabActive,
-        tabBarInactiveTintColor: palette.tabInactive,
-        tabBarHideOnKeyboard: true,
-        animation: "shift",
-        tabBarStyle: {
-          backgroundColor: "transparent",
-          borderTopWidth: 0,
-          elevation: 0,
-          height: floatingLayout.tabHeight,
-          shadowOpacity: 0,
-        },
-        tabBarAllowFontScaling: false,
-        tabBarItemStyle: {
-          paddingBottom: floatingLayout.itemPaddingBottom,
-          paddingTop: 3,
-        },
-        tabBarLabelStyle: {
-          fontSize: 11,
-          fontWeight: "700",
-          lineHeight: floatingLayout.labelLineHeight,
-          marginBottom: 1,
-        },
-        tabBarIcon: ({ color }) => <IconifyIcon name={TAB_ICON[route.name] ?? "tabHome"} color={color} size={18} />,
-      })}
+    <View
+      pointerEvents="box-none"
+      style={[styles.chrome, { paddingBottom: Math.max(insets.bottom - 6, 8) }]}
+      onLayout={(event) => setChromeHeight(event.nativeEvent.layout.height)}
     >
-      <Tabs.Screen name="home" options={{ title: "ホーム", headerTitle: "恵迪寮 寮歌プレイヤー" }} />
-      <Tabs.Screen name="search" options={{ title: "検索", headerTitle: "曲を検索" }} />
-      <Tabs.Screen name="list" options={{ title: "一覧", headerTitle: "曲一覧" }} />
-      <Tabs.Screen name="library" options={{ title: "ライブラリ", headerTitle: "マイライブラリ" }} />
-      <Tabs.Screen name="settings" options={{ href: null, title: "設定", headerTitle: "設定" }} />
-      <Tabs.Screen name="legal" options={{ href: null, title: "法務", headerTitle: "法務情報" }} />
-      <Tabs.Screen name="playlists" options={{ href: null, title: "プレイリスト", headerTitle: "プレイリスト" }} />
-      <Tabs.Screen
-        name="playlist/[playlistId]"
-        options={{ href: null, title: "プレイリスト詳細", headerTitle: "プレイリスト詳細" }}
+      <GlobalMiniPlayer
+        liquidGlassEnabled={settings.liquidGlassEnabled}
+        midiGuideLookAheadSec={settings.midiGuideLookAheadSec}
       />
-      <Tabs.Screen name="song/[songId]" options={{ href: null, title: "曲詳細", headerTitle: "曲詳細" }} />
-      <Tabs.Screen name="lyrics/[songId]" options={{ href: null, title: "歌詞", headerTitle: "歌詞" }} />
-      <Tabs.Screen name="score/[songId]" options={{ href: null, title: "楽譜", headerTitle: "楽譜" }} />
-    </Tabs>
+      <Material style={[styles.bar, { borderColor: palette.tabBorder }]}>
+        <View style={styles.barRow} accessibilityRole="tablist">
+          {PRIMARY_TABS.map((tab) => {
+            const focused = activeName === tab.name;
+            const route = state.routes.find((item) => item.name === tab.name);
+            const color = focused ? palette.tabActive : palette.tabInactive;
+            return (
+              <Tappable
+                key={tab.name}
+                testID={`tab-${tab.name}`}
+                accessibilityRole="tab"
+                accessibilityLabel={tab.title}
+                accessibilityState={{ selected: focused }}
+                feedback="scale"
+                style={styles.item}
+                onPress={() => {
+                  if (!route) {
+                    return;
+                  }
+                  const event = navigation.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
+                  if (!focused && !event.defaultPrevented) {
+                    navigation.navigate(route.name, route.params);
+                  }
+                }}
+              >
+                <View style={[styles.iconPill, focused && { backgroundColor: palette.surfaceStrong }]}>
+                  <IconifyIcon name={tab.icon} size={22} color={color} />
+                </View>
+                <Text style={[styles.label, { color }]} numberOfLines={1}>
+                  {tab.title}
+                </Text>
+              </Tappable>
+            );
+          })}
+        </View>
+      </Material>
+    </View>
+  );
+}
+
+export default function TabLayout() {
+  return (
+    <BottomChromeProvider>
+      <Tabs
+        tabBar={(props) => <FloatingTabBar {...props} />}
+        screenOptions={{
+          headerShown: false,
+          animation: "fade",
+          tabBarStyle: { position: "absolute" },
+        }}
+      >
+        <Tabs.Screen name="home" options={{ title: "ホーム" }} />
+        <Tabs.Screen name="search" options={{ title: "検索" }} />
+        <Tabs.Screen name="list" options={{ title: "一覧" }} />
+        <Tabs.Screen name="library" options={{ title: "ライブラリ" }} />
+        <Tabs.Screen name="settings" options={{ href: null, title: "設定" }} />
+        <Tabs.Screen name="legal" options={{ href: null, title: "法務情報" }} />
+        <Tabs.Screen name="playlists" options={{ href: null, title: "プレイリスト" }} />
+        <Tabs.Screen name="playlist/[playlistId]" options={{ href: null, title: "プレイリスト" }} />
+        <Tabs.Screen name="song/[songId]" options={{ href: null, title: "曲の詳細" }} />
+        <Tabs.Screen name="lyrics/[songId]" options={{ href: null, title: "歌詞" }} />
+        <Tabs.Screen name="score/[songId]" options={{ href: null, title: "楽譜" }} />
+      </Tabs>
+    </BottomChromeProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  bottomArea: {
-    backgroundColor: "#0B1220",
-  },
-  floatingBlock: {
+  chrome: {
+    bottom: 0,
+    gap: 8,
+    left: 0,
     paddingHorizontal: 12,
-    paddingTop: 8,
+    position: "absolute",
+    right: 0,
   },
-  floatingShell: {
-    borderRadius: 16,
-    borderWidth: 1,
-    overflow: "hidden",
-    shadowColor: "#020617",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.26,
-    shadowRadius: 12,
-    elevation: 8,
+  bar: {
+    alignSelf: "center",
+    borderRadius: 32,
+    borderWidth: StyleSheet.hairlineWidth,
+    elevation: 10,
+    maxWidth: 520,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.12,
+    shadowRadius: 20,
+    width: "100%",
   },
-  backButton: {
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-  },
-  backButtonInner: {
-    alignItems: "center",
+  barRow: {
     flexDirection: "row",
-    gap: 2,
+    height: 62,
+    paddingHorizontal: 6,
   },
-  backButtonText: {
-    fontSize: 13,
-    fontWeight: "700",
+  item: {
+    alignItems: "center",
+    flex: 1,
+    gap: 1,
+    justifyContent: "center",
+  },
+  iconPill: {
+    alignItems: "center",
+    borderRadius: 16,
+    height: 32,
+    justifyContent: "center",
+    width: 56,
+  },
+  label: {
+    ...type.tabLabel,
   },
 });

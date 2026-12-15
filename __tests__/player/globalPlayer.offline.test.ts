@@ -81,3 +81,28 @@ describe("globalPlayer offline priority", () => {
     expect(audioEngine.play).toHaveBeenCalledWith("file:///offline/audio/piano/m45.midi");
   });
 });
+
+describe("globalPlayer queue", () => {
+  const make = (id: string) => ({
+    id,
+    title: id,
+    updatedAt: "2026-02-17T00:00:00Z",
+    audio: { vocalMp3Url: `https://example.com/${id}.mp3`, pianoMp3Url: `https://example.com/${id}.mid`, defaultSource: "vocal" as const },
+    lyrics: { htmlUrl: "https://example.com/l.html" },
+    score: { pdfUrl: "https://example.com/s.pdf" },
+  });
+
+  it("exposes the queue and jumps to a queued song", async () => {
+    const { getGlobalPlayerState, playQueueIndexGlobal } = require("../../src/features/player/globalPlayer");
+    (downloadService.getOfflineEntry as jest.Mock).mockResolvedValue(null);
+    const songs = [make("a"), make("b"), make("c")];
+    await playSongWithQueue(songs, songs[0], "vocal", false);
+    expect(getGlobalPlayerState().queueIndex).toBe(0);
+    expect(getGlobalPlayerState().queue.map((song: { id: string }) => song.id)).toEqual(["a", "b", "c"]);
+
+    await playQueueIndexGlobal(2);
+    expect(getGlobalPlayerState().currentSong?.id).toBe("c");
+    expect(getGlobalPlayerState().queueIndex).toBe(2);
+    expect(audioEngine.play).toHaveBeenLastCalledWith("https://example.com/c.mp3");
+  });
+});

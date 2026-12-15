@@ -1,99 +1,125 @@
-import { useEffect, useMemo, useRef } from "react";
-import { Animated, Easing, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import Constants from "expo-constants";
+import * as ExpoRouter from "expo-router";
+import { useEffect, useState } from "react";
+import { Linking, StyleSheet, Switch, View } from "react-native";
+import { Text } from "../../src/ui/fonts/Text";
 
-import { APP_THEME_MODES, MIDI_GUIDE_LOOKAHEAD_OPTIONS } from "../../src/domain/appSettings";
+import {
+  APP_THEME_MODES,
+  AppThemeMode,
+  MIDI_GUIDE_LOOKAHEAD_OPTIONS,
+  MidiGuideLookAheadSec,
+} from "../../src/domain/appSettings";
 import { useAppSettings } from "../../src/features/settings/SettingsContext";
+import { loadSongs } from "../../src/features/songs/loadSongs";
+import { createManifestRepository } from "../../src/infra/manifestRepository";
+import { APP_FONT_DESCRIPTIONS, APP_FONT_KEYS, APP_FONT_LABELS } from "../../src/domain/appFonts";
+import { TEXT_SIZES, TEXT_SIZE_LABELS, TextSize } from "../../src/domain/textScale";
+import { ActionSheet } from "../../src/ui/ios/ActionSheet";
+import { GroupedSection } from "../../src/ui/ios/GroupedSection";
+import { ListRow } from "../../src/ui/ios/ListRow";
+import { Screen } from "../../src/ui/ios/Screen";
+import { SegmentedControl } from "../../src/ui/ios/SegmentedControl";
+import { PAGE_INSET, type } from "../../src/ui/ios/typography";
 import { LoadingPulse } from "../../src/ui/loading/LoadingPulse";
-import { SwipeBackContainer } from "../../src/ui/navigation/SwipeBackContainer";
 
-const THEME_MODE_LABEL: Record<(typeof APP_THEME_MODES)[number], string> = {
-  system: "端末依存",
+const manifestRepository = createManifestRepository({});
+
+const THEME_MODE_LABEL: Record<AppThemeMode, string> = {
+  // Short label so all three fit one segmented control on a 375pt-wide phone (iOS uses 自動 too).
+  system: "自動",
   light: "ライト",
   dark: "ダーク",
 };
 
+const REPOSITORIES = [
+  { name: "ryoka-app", subtitle: "アプリ本体のプログラム", url: "https://github.com/hamankousa/ryoka-app" },
+  { name: "ryoka-content", subtitle: "曲のデータ（音源・歌詞・楽譜）", url: "https://github.com/hamankousa/ryoka-content" },
+] as const;
+
+const TECH_SPECS = [
+  { label: "アーキテクチャ", value: "Expo Router + Domain/Feature/Infra/UI 分割" },
+  { label: "対象", value: "iOS / Android / Web" },
+  { label: "主要技術", value: "Expo SDK 54, React Native, TypeScript" },
+  { label: "音声", value: "expo-av + Web MIDI" },
+  { label: "データ配信", value: "ryoka-content" },
+] as const;
+
+const appExtra = (Constants.expoConfig?.extra ?? {}) as { appUpdatedAt?: string };
+const APP_VERSION = Constants.expoConfig?.version ?? "-";
+const APP_UPDATED_AT = appExtra.appUpdatedAt ?? null;
+
+type ContentInfo = { version: string; updatedAt: string | null };
+
+function latestDate(values: string[]) {
+  let latestTime: number | null = null;
+  let latestValue: string | null = null;
+  for (const value of values) {
+    const time = new Date(value).getTime();
+    if (Number.isNaN(time)) {
+      continue;
+    }
+    if (latestTime === null || time > latestTime) {
+      latestTime = time;
+      latestValue = value;
+    }
+  }
+  return latestValue;
+}
+
+function formatDate(value: string | null) {
+  if (!value) {
+    return "-";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return new Intl.DateTimeFormat("ja-JP", { year: "numeric", month: "long", day: "numeric" }).format(date);
+}
+
+function navigate(href: string) {
+  const router = (ExpoRouter as { router?: typeof ExpoRouter.router }).router;
+  router?.push(href as never);
+}
+
 export default function SettingsScreen() {
-  const { settings, palette, loaded, setFilterAutoCollapseEnabled, setLiquidGlassEnabled, setMidiGuideLookAheadSec, setThemeMode } =
-    useAppSettings();
-  const sectionAnims = useRef([0, 1, 2, 3, 4].map(() => new Animated.Value(0))).current;
+  const {
+    settings,
+    palette,
+    loaded,
+    setLiquidGlassEnabled,
+    setMidiGuideLookAheadSec,
+    setThemeMode,
+    setAppFont,
+    setLyricsFont,
+    setTextSize,
+  } = useAppSettings();
+  const [fontPicker, setFontPicker] = useState<"app" | "lyrics" | null>(null);
+  const [contentInfo, setContentInfo] = useState<ContentInfo | null>(null);
 
   useEffect(() => {
-    if (!loaded) {
-      return;
-    }
-    for (const value of sectionAnims) {
-      value.setValue(0);
-    }
-    Animated.stagger(
-      70,
-      sectionAnims.map((value) =>
-        Animated.timing(value, {
-          toValue: 1,
-          duration: 240,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        })
-      )
-    ).start();
-  }, [loaded, sectionAnims]);
-
-  const animatedSectionStyle = (index: number) => ({
-    opacity: sectionAnims[index],
-    transform: [
-      {
-        translateY: sectionAnims[index].interpolate({
-          inputRange: [0, 1],
-          outputRange: [14, 0],
-        }),
-      },
-    ],
-  });
-
-  const hintColor = palette.textSecondary;
-  const dynamicStyles = useMemo(
-    () =>
-      StyleSheet.create({
-        container: {
-          backgroundColor: palette.screenBackground,
-        },
-        card: {
-          backgroundColor: palette.surfaceBackground,
-          borderColor: palette.border,
-        },
-        rowBorder: {
-          borderTopColor: palette.border,
-        },
-        title: {
-          color: palette.textPrimary,
-        },
-        sectionTitle: {
-          color: palette.textPrimary,
-        },
-        hint: {
-          color: palette.textSecondary,
-        },
-        chip: {
-          backgroundColor: palette.surfaceBackground,
-          borderColor: palette.border,
-        },
-        chipActive: {
-          backgroundColor: palette.surfaceStrong,
-          borderColor: palette.accent,
-        },
-        chipText: {
-          color: palette.textSecondary,
-        },
-        chipTextActive: {
-          color: palette.textPrimary,
-        },
-      }),
-    [palette]
-  );
+    let mounted = true;
+    loadSongs(manifestRepository)
+      .then((result) => {
+        if (mounted) {
+          setContentInfo({ version: result.version, updatedAt: latestDate(result.songs.map((song) => song.updatedAt)) });
+        }
+      })
+      .catch(() => {
+        if (mounted) {
+          setContentInfo({ version: "-", updatedAt: null });
+        }
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   if (!loaded) {
     return (
-      <SwipeBackContainer backgroundColor={palette.screenBackground}>
-        <View style={[styles.container, dynamicStyles.container, styles.centered]}>
+      <Screen title="設定" showBack>
+        <View style={styles.loading}>
           <LoadingPulse
             label="設定を読み込み中..."
             accentColor={palette.accent}
@@ -101,200 +127,170 @@ export default function SettingsScreen() {
             hintColor={palette.textSecondary}
           />
         </View>
-      </SwipeBackContainer>
+      </Screen>
     );
   }
 
+  const switchColors = { false: palette.surfaceStrong, true: palette.success ?? palette.accent };
+  const pending = "確認中…";
+
   return (
-    <SwipeBackContainer backgroundColor={palette.screenBackground}>
-      <ScrollView contentContainerStyle={[styles.container, dynamicStyles.container]}>
-        <Animated.View style={animatedSectionStyle(0)}>
-          <Text style={[styles.pageTitle, dynamicStyles.title]}>表示と再生の設定</Text>
-          <Text style={[styles.pageDescription, dynamicStyles.hint]}>
-            見た目と検索挙動、MIDIガイドの表示レンジを変更できます。
-          </Text>
-        </Animated.View>
-
-      <Animated.View style={animatedSectionStyle(1)}>
-        <View style={[styles.card, dynamicStyles.card]}>
-        <Text style={[styles.sectionTitle, dynamicStyles.sectionTitle]}>テーマ</Text>
-        <Text style={[styles.sectionHint, dynamicStyles.hint]}>アプリ全体のライト/ダーク表示を選びます。</Text>
-        <View style={styles.chipRow}>
-          {APP_THEME_MODES.map((mode) => (
-            <Pressable
-              key={mode}
-              testID={`settings-theme-${mode}`}
-              style={[styles.chip, dynamicStyles.chip, settings.themeMode === mode && dynamicStyles.chipActive]}
-              onPress={() => setThemeMode(mode)}
-            >
-              <Text
-                style={[
-                  styles.chipText,
-                  dynamicStyles.chipText,
-                  settings.themeMode === mode && dynamicStyles.chipTextActive,
-                ]}
-              >
-                {THEME_MODE_LABEL[mode]}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-        </View>
-      </Animated.View>
-
-      <Animated.View style={animatedSectionStyle(2)}>
-        <View style={[styles.card, dynamicStyles.card]}>
-        <Text style={[styles.sectionTitle, dynamicStyles.sectionTitle]}>プレイヤー表示</Text>
-        <View style={styles.row}>
-          <View style={styles.rowLabelBlock}>
-            <Text style={[styles.rowTitle, dynamicStyles.title]}>Liquid Glass</Text>
-            <Text style={[styles.rowHint, dynamicStyles.hint]}>ミニプレイヤーの半透明表現を有効化</Text>
-          </View>
-          <Switch
-            testID="settings-liquid-glass-switch"
-            value={settings.liquidGlassEnabled}
-            onValueChange={setLiquidGlassEnabled}
-            trackColor={{ false: "#94A3B8", true: palette.accent }}
+    <Screen title="設定" showBack>
+      <GroupedSection
+        header="表示"
+        footer="「自動」にすると、スマホの設定に合わせて明るい表示と暗い表示が自動で切り替わります。"
+      >
+        <View style={styles.controlRow}>
+          <Text style={[styles.controlLabel, { color: palette.textPrimary }]}>テーマ</Text>
+          <SegmentedControl<AppThemeMode>
+            accessibilityLabel="テーマ"
+            value={settings.themeMode}
+            onChange={setThemeMode}
+            options={APP_THEME_MODES.map((mode) => ({
+              value: mode,
+              label: THEME_MODE_LABEL[mode],
+              testID: `settings-theme-${mode}`,
+            }))}
           />
         </View>
+      </GroupedSection>
 
-        <View style={[styles.row, styles.topBorder, dynamicStyles.rowBorder]}>
-          <View style={styles.rowLabelBlock}>
-            <Text style={[styles.rowTitle, dynamicStyles.title]}>MIDIガイド先読み</Text>
-            <Text style={[styles.rowHint, dynamicStyles.hint]}>
-              音程バーを何秒先まで表示するか（大きいほど広い範囲）
-            </Text>
-          </View>
-        </View>
-        <View style={styles.chipRow}>
-          {MIDI_GUIDE_LOOKAHEAD_OPTIONS.map((seconds) => (
-            <Pressable
-              key={seconds}
-              testID={`settings-lookahead-${seconds}`}
-              style={[
-                styles.chip,
-                dynamicStyles.chip,
-                settings.midiGuideLookAheadSec === seconds && dynamicStyles.chipActive,
-              ]}
-              onPress={() => setMidiGuideLookAheadSec(seconds)}
-            >
-              <Text
-                style={[
-                  styles.chipText,
-                  dynamicStyles.chipText,
-                  settings.midiGuideLookAheadSec === seconds && dynamicStyles.chipTextActive,
-                ]}
-              >
-                {seconds}秒
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-        </View>
-      </Animated.View>
+      <GroupedSection footer="画面下の再生バーを、うしろが透けて見えるガラスのような見た目にします。">
+        <ListRow
+          title="すりガラス表示"
+          testID="settings-liquid-glass-row"
+          onPress={() => setLiquidGlassEnabled(!settings.liquidGlassEnabled)}
+          accessory={
+            <Switch
+              testID="settings-liquid-glass-switch"
+              accessibilityLabel="すりガラス表示"
+              value={settings.liquidGlassEnabled}
+              onValueChange={setLiquidGlassEnabled}
+              trackColor={switchColors}
+            />
+          }
+        />
+      </GroupedSection>
 
-      <Animated.View style={animatedSectionStyle(3)}>
-        <View style={[styles.card, dynamicStyles.card]}>
-        <Text style={[styles.sectionTitle, dynamicStyles.sectionTitle]}>検索</Text>
-        <View style={styles.row}>
-          <View style={styles.rowLabelBlock}>
-            <Text style={[styles.rowTitle, dynamicStyles.title]}>フィルタ自動折りたたみ</Text>
-            <Text style={[styles.rowHint, dynamicStyles.hint]}>
-              検索結果を下にスクロールしたときにフィルタ欄を自動で閉じる
-            </Text>
-          </View>
-          <Switch
-            testID="settings-filter-auto-collapse-switch"
-            value={settings.filterAutoCollapseEnabled}
-            onValueChange={setFilterAutoCollapseEnabled}
-            trackColor={{ false: "#94A3B8", true: palette.accent }}
+      <GroupedSection
+        header="文字"
+        footer="「自動」は、スマホのアプリでは標準の大きさ、パソコンなどのブラウザでは少し小さめにします。文字の種類は、アプリに入っているものから選べます。「端末の標準」は、iPhone ではヒラギノ、Windows ではメイリオ UI など、その端末の文字を使います。"
+      >
+        <View style={styles.controlRow}>
+          <Text style={[styles.controlLabel, { color: palette.textPrimary }]}>文字の大きさ</Text>
+          <SegmentedControl<TextSize>
+            accessibilityLabel="文字の大きさ"
+            value={settings.textSize}
+            onChange={setTextSize}
+            options={TEXT_SIZES.map((size) => ({
+              value: size,
+              label: TEXT_SIZE_LABELS[size],
+              testID: `settings-text-size-${size}`,
+            }))}
           />
         </View>
-        </View>
-      </Animated.View>
+        <ListRow
+          testID="settings-app-font"
+          title="アプリの文字"
+          value={APP_FONT_LABELS[settings.appFont]}
+          onPress={() => setFontPicker("app")}
+        />
+        <ListRow
+          testID="settings-lyrics-font"
+          title="歌詞の文字"
+          value={APP_FONT_LABELS[settings.lyricsFont]}
+          onPress={() => setFontPicker("lyrics")}
+        />
+      </GroupedSection>
 
-        <Animated.View style={animatedSectionStyle(4)}>
-          <Text style={[styles.footerHint, { color: hintColor }]}>
-            変更内容は端末内に保存され、次回起動時も維持されます。
-          </Text>
-        </Animated.View>
-      </ScrollView>
-    </SwipeBackContainer>
+      <ActionSheet
+        visible={fontPicker !== null}
+        onClose={() => setFontPicker(null)}
+        testID="settings-font-sheet"
+        title={fontPicker === "lyrics" ? "歌詞の文字" : "アプリの文字"}
+        cancelLabel="閉じる"
+        groups={[
+          APP_FONT_KEYS.map((font) => {
+            const current = fontPicker === "lyrics" ? settings.lyricsFont : settings.appFont;
+            return {
+              key: font,
+              label: APP_FONT_LABELS[font],
+              detail: APP_FONT_DESCRIPTIONS[font],
+              icon: current === font ? ("checkCircle" as const) : ("musicNote" as const),
+              testID: `settings-font-option-${font}`,
+              onPress: () => (fontPicker === "lyrics" ? setLyricsFont(font) : setAppFont(font)),
+            };
+          }),
+        ]}
+      />
+
+      <GroupedSection
+        header="再生"
+        footer="ピアノで再生したときに出る音の高さの目安（MIDIガイド）を、何秒先まで表示するかを選びます。長いほど先まで見えます。"
+      >
+        <View style={styles.controlRow}>
+          <Text style={[styles.controlLabel, { color: palette.textPrimary }]}>MIDIガイドの先読み</Text>
+          <SegmentedControl<MidiGuideLookAheadSec>
+            accessibilityLabel="MIDIガイドの先読み"
+            value={settings.midiGuideLookAheadSec}
+            onChange={setMidiGuideLookAheadSec}
+            options={MIDI_GUIDE_LOOKAHEAD_OPTIONS.map((seconds) => ({
+              value: seconds,
+              label: `${seconds}秒`,
+              testID: `settings-lookahead-${seconds}`,
+            }))}
+          />
+        </View>
+      </GroupedSection>
+
+      <GroupedSection header="このアプリについて" footer="設定はこの端末に保存され、次に開いたときもそのまま使われます。">
+        <ListRow title="バージョン" value={APP_VERSION} testID="settings-app-version" />
+        <ListRow title="アプリの更新日" value={formatDate(APP_UPDATED_AT)} />
+        <ListRow title="曲データの版" value={contentInfo ? contentInfo.version : pending} testID="settings-content-version" />
+        <ListRow title="曲データの更新日" value={contentInfo ? formatDate(contentInfo.updatedAt) : pending} />
+      </GroupedSection>
+
+      <GroupedSection header="ソースコード（GitHub）" footer="押すとブラウザで開きます。">
+        {REPOSITORIES.map((repo) => (
+          <ListRow
+            key={repo.name}
+            title={repo.name}
+            subtitle={repo.subtitle}
+            accessory="chevron"
+            accessibilityLabel={`${repo.name}をブラウザで開く`}
+            testID={`settings-repo-${repo.name}`}
+            onPress={() => {
+              void Linking.openURL(repo.url).catch(() => {});
+            }}
+          />
+        ))}
+      </GroupedSection>
+
+      <GroupedSection header="技術情報">
+        {TECH_SPECS.map((spec) => (
+          <ListRow key={spec.label} title={spec.label} subtitle={spec.value} />
+        ))}
+      </GroupedSection>
+
+      <GroupedSection>
+        <ListRow title="法務情報" accessory="chevron" testID="settings-legal" onPress={() => navigate("/legal")} />
+      </GroupedSection>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: 14,
-    borderWidth: 1,
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-  },
-  centered: {
+  loading: {
     alignItems: "center",
-    justifyContent: "center",
+    paddingTop: 48,
   },
-  chip: {
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+  controlRow: {
+    gap: 6,
+    paddingBottom: 8,
+    paddingHorizontal: PAGE_INSET,
+    paddingTop: 12,
   },
-  chipRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  chipText: {
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  container: {
-    gap: 12,
-    minHeight: "100%",
-    paddingBottom: 30,
-    paddingHorizontal: 14,
-    paddingTop: 14,
-  },
-  footerHint: {
-    fontSize: 12,
-    paddingHorizontal: 2,
-  },
-  pageDescription: {
-    fontSize: 13,
-  },
-  pageTitle: {
-    fontSize: 23,
-    fontWeight: "800",
-  },
-  row: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  rowHint: {
-    fontSize: 12,
-  },
-  rowLabelBlock: {
-    flex: 1,
-    gap: 2,
-  },
-  rowTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  sectionHint: {
-    fontSize: 12,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: "800",
-  },
-  topBorder: {
-    borderTopWidth: 1,
-    marginTop: 4,
-    paddingTop: 10,
+  controlLabel: {
+    ...type.body,
   },
 });

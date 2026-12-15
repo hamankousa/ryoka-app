@@ -4,6 +4,7 @@ import { NativeModules, Platform } from "react-native";
 import { MIDI_GUIDE_MAX_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
 import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
 import { buildMidiSchedule } from "./midiParser";
+import { melodyNotesOnly } from "../../domain/midiPercussion";
 import { clampTempoRate, clampPosition } from "./midiTransport";
 import { SoundfontRepo, soundfontRepo } from "./soundfontRepo";
 import { MAX_OCTAVE_SHIFT, MIN_OCTAVE_SHIFT, MidiTimbre } from "./webMidiEngine";
@@ -199,7 +200,7 @@ export function createNativeMidiEngine({
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     const schedule = buildMidiSchedule(bytes);
-    const notes = schedule.notes.map((note) => ({
+    const notes = melodyNotesOnly(schedule.notes).map((note) => ({
       noteNumber: note.noteNumber,
       startSec: note.startSec,
       endSec: note.endSec,

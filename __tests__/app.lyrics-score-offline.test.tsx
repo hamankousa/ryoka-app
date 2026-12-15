@@ -1,4 +1,4 @@
-import { render, waitFor } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { ReactNode } from "react";
 
 jest.mock("expo-router", () => ({
@@ -10,8 +10,13 @@ jest.mock("expo-router", () => ({
   }),
 }));
 
+const mockWebViewProps: Array<Record<string, unknown>> = [];
+
 jest.mock("react-native-webview", () => ({
-  WebView: () => null,
+  WebView: (props: Record<string, unknown>) => {
+    mockWebViewProps.push(props);
+    return null;
+  },
 }));
 
 jest.mock("../src/features/settings/SettingsContext", () => ({
@@ -32,6 +37,14 @@ jest.mock("../src/features/settings/SettingsContext", () => ({
       danger: "#F87171",
     },
   }),
+}));
+
+const mockPlaySongWithQueue = jest.fn(async () => {});
+let mockCurrentSongId: string | null = null;
+jest.mock("../src/features/player/globalPlayer", () => ({
+  playSongWithQueue: (...args: unknown[]) => mockPlaySongWithQueue(...(args as [])),
+  getGlobalPlayerState: () => ({ currentSong: mockCurrentSongId ? { id: mockCurrentSongId } : null }),
+  subscribeGlobalPlayer: () => () => {},
 }));
 
 jest.mock("../src/features/songs/loadSongs", () => ({
@@ -92,5 +105,58 @@ describe("lyrics/score offline source", () => {
     await waitFor(() => {
       expect(downloadService.getOfflineEntry).toHaveBeenCalledWith("m45");
     });
+  });
+
+  it("styles offline lyrics for reading: large text, readable furigana, adjustable size", async () => {
+    const LyricsScreen = require("../app/(tabs)/lyrics/[songId]").default;
+    mockWebViewProps.length = 0;
+    render(<LyricsScreen />);
+
+    await screen.findByTestId("lyrics-font-larger");
+    const last = () => mockWebViewProps[mockWebViewProps.length - 1];
+    expect((last().source as { uri: string }).uri).toBe("file:///offline/lyrics/m45.html");
+    const css = String(last().injectedJavaScript);
+    expect(css).toContain("font-size: 19px");
+    expect(css).toContain("rt { font-size: 0.6em");
+    expect(css).toContain("line-height: 1.8");
+
+    fireEvent.press(screen.getByTestId("lyrics-font-larger"));
+    expect(String(last().injectedJavaScript)).toContain("font-size: 21px");
+  });
+
+  it("starts the song from its lyrics page, as 歌 or ピアノ", async () => {
+    const LyricsScreen = require("../app/(tabs)/lyrics/[songId]").default;
+    mockCurrentSongId = null;
+    mockPlaySongWithQueue.mockClear();
+    render(<LyricsScreen />);
+
+    fireEvent.press(await screen.findByTestId("lyrics-play-piano"));
+    expect(mockPlaySongWithQueue).toHaveBeenCalledWith(
+      [expect.objectContaining({ id: "m45" })],
+      expect.objectContaining({ id: "m45" }),
+      "piano",
+      false
+    );
+  });
+
+  it("hides the play buttons when this song is already in the player", async () => {
+    const LyricsScreen = require("../app/(tabs)/lyrics/[songId]").default;
+    mockCurrentSongId = "m45";
+    render(<LyricsScreen />);
+
+    await screen.findByTestId("lyrics-font-larger");
+    expect(screen.queryByTestId("lyrics-play-bar")).toBeNull();
+    mockCurrentSongId = null;
+  });
+
+  it("shows floating zoom controls for an offline score", async () => {
+    const ScoreScreen = require("../app/(tabs)/score/[songId]").default;
+    render(<ScoreScreen />);
+
+    await screen.findByText("100%");
+    fireEvent.press(screen.getByTestId("score-zoom-in"));
+    expect(screen.getByText("125%")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("score-zoom-reset"));
+    expect(screen.getByText("100%")).toBeTruthy();
   });
 });

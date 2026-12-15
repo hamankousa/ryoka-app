@@ -1,79 +1,83 @@
-import { Animated, ScrollView, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { Text } from "../../src/ui/fonts/Text";
 
 import { useAppSettings } from "../../src/features/settings/SettingsContext";
-import { useScreenEntranceMotion } from "../../src/ui/motion/useScreenEntranceMotion";
-import { SwipeBackContainer } from "../../src/ui/navigation/SwipeBackContainer";
+import { GroupedSection } from "../../src/ui/ios/GroupedSection";
+import { Screen } from "../../src/ui/ios/Screen";
+import { PAGE_INSET, type } from "../../src/ui/ios/typography";
+
+const SECTIONS = [
+  {
+    header: "プライバシーポリシー（要約）",
+    items: [
+      "このアプリは、名前やメールアドレスなどの個人情報を集めていません。",
+      "設定やダウンロードした曲のデータは、お使いの端末の中にだけ保存されます。",
+      "くわしい内容は、あとで追記します。",
+    ],
+  },
+  {
+    header: "著作権・利用上の注意（要約）",
+    items: [
+      "歌詞・楽譜・音源などの権利は、それぞれの権利者にあります。",
+      "個人で楽しむためのアプリです。無断での転載や再配布はしないでください。",
+      "くわしい条件は、あとで追記します。",
+    ],
+  },
+] as const;
+
+function Bullets({ items }: { items: readonly string[] }) {
+  const { palette } = useAppSettings();
+  return (
+    <View style={styles.card}>
+      {items.map((item) => (
+        <View key={item} style={styles.bulletRow}>
+          <Text style={[styles.bullet, { color: palette.textSecondary }]}>・</Text>
+          <Text style={[styles.body, { color: palette.textPrimary }]}>{item}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
 
 export default function LegalScreen() {
   const { palette } = useAppSettings();
-  const entranceStyle = useScreenEntranceMotion();
 
   return (
-    <SwipeBackContainer backgroundColor={palette.screenBackground}>
-      <Animated.View style={[styles.motionLayer, entranceStyle]}>
-        <ScrollView style={[styles.screen, { backgroundColor: palette.screenBackground }]} contentContainerStyle={styles.container}>
-        <View style={[styles.card, { backgroundColor: palette.surfaceBackground, borderColor: palette.border }]}>
-          <Text style={[styles.title, { color: palette.textPrimary }]}>法務情報（暫定）</Text>
-          <Text style={[styles.description, { color: palette.textSecondary }]}>
-            ここに表示している内容はドラフト版です。後で正式版に差し替えます。
+    <Screen title="法務情報" showBack>
+      <GroupedSection footer="ここに表示している内容は下書きです。正式な内容ができしだい差し替えます。">
+        <View style={styles.card}>
+          <Text style={[styles.body, { color: palette.textPrimary }]}>
+            このアプリでの個人情報の扱いと、歌詞・楽譜・音源を使うときの注意をまとめています。
           </Text>
         </View>
+      </GroupedSection>
 
-        <View style={[styles.card, { backgroundColor: palette.surfaceBackground, borderColor: palette.border }]}>
-          <Text style={[styles.sectionTitle, { color: palette.textPrimary }]}>プライバシーポリシー（要約）</Text>
-          <Text style={[styles.body, { color: palette.textSecondary }]}>
-            - 現時点で個人情報をアプリ内で直接収集しません。
-            {"\n"}- 設定値やダウンロードデータは端末内に保存されます。
-            {"\n"}- 詳細は後日追記します。
-          </Text>
-        </View>
-
-        <View style={[styles.card, { backgroundColor: palette.surfaceBackground, borderColor: palette.border }]}>
-          <Text style={[styles.sectionTitle, { color: palette.textPrimary }]}>著作権・利用上の注意（要約）</Text>
-          <Text style={[styles.body, { color: palette.textSecondary }]}>
-            - 歌詞・楽譜・音源などの権利は各権利者に帰属します。
-            {"\n"}- 個人利用を想定し、無断転載・再配布は行わないでください。
-            {"\n"}- 詳細な条件は後日追記します。
-          </Text>
-        </View>
-        </ScrollView>
-      </Animated.View>
-    </SwipeBackContainer>
+      {SECTIONS.map((section) => (
+        <GroupedSection key={section.header} header={section.header}>
+          <Bullets items={section.items} />
+        </GroupedSection>
+      ))}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-  },
-  motionLayer: {
-    flex: 1,
-  },
-  container: {
-    gap: 12,
-    padding: 14,
-    paddingBottom: 88,
-  },
   card: {
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 8,
-    padding: 12,
+    gap: 10,
+    paddingHorizontal: PAGE_INSET,
+    paddingVertical: 14,
   },
-  title: {
-    fontSize: 20,
-    fontWeight: "800",
+  bulletRow: {
+    flexDirection: "row",
   },
-  description: {
-    fontSize: 13,
-    lineHeight: 20,
-  },
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: "800",
+  bullet: {
+    ...type.body,
+    lineHeight: 26,
+    width: 18,
   },
   body: {
-    fontSize: 13,
-    lineHeight: 20,
+    ...type.body,
+    flex: 1,
+    lineHeight: 26,
   },
 });

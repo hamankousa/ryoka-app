@@ -1,35 +1,37 @@
-import { useRouter } from "expo-router";
+import * as ExpoRouter from "expo-router";
 import { useEffect, useState } from "react";
-import {
-  Animated,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { StyleSheet, View } from "react-native";
+import { Text, TextInput } from "../../src/ui/fonts/Text";
 
 import { Playlist } from "../../src/domain/playlist";
 import { playlistRepository } from "../../src/features/playlists/playlistRepository";
 import { decodePlaylistFromYaml, resolveImportedPlaylistName } from "../../src/features/playlists/playlistShareCodec";
 import { useAppSettings } from "../../src/features/settings/SettingsContext";
+import { IconifyIcon } from "../../src/ui/icons/IconifyIcon";
+import { ActionSheet } from "../../src/ui/ios/ActionSheet";
+import { GroupedSection } from "../../src/ui/ios/GroupedSection";
+import { ICON_ROW_SEPARATOR_INSET, ListRow } from "../../src/ui/ios/ListRow";
+import { HeaderButton, Screen } from "../../src/ui/ios/Screen";
+import { Tappable } from "../../src/ui/ios/Tappable";
+import { MIN_TOUCH, PAGE_INSET, type } from "../../src/ui/ios/typography";
 import { LoadingPulse } from "../../src/ui/loading/LoadingPulse";
-import { useScreenEntranceMotion } from "../../src/ui/motion/useScreenEntranceMotion";
-import { SwipeBackContainer } from "../../src/ui/navigation/SwipeBackContainer";
+
+/** Reads the router lazily so the screen still renders in tests that mock expo-router. */
+function navigate(href: string) {
+  (ExpoRouter as { router?: typeof ExpoRouter.router }).router?.push(href as never);
+}
 
 export default function PlaylistsScreen() {
-  const router = useRouter();
   const { palette } = useAppSettings();
-  const entranceStyle = useScreenEntranceMotion();
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
-  const [importModalVisible, setImportModalVisible] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Playlist | null>(null);
 
   const refresh = async () => {
     const next = await playlistRepository.listPlaylists();
@@ -69,7 +71,7 @@ export default function PlaylistsScreen() {
       const name = newName.trim().length > 0 ? newName : "新しいプレイリスト";
       await playlistRepository.createPlaylist(name);
       setNewName("");
-      setMessage("プレイリストを作成しました。");
+      setMessage(`プレイリスト「${name.trim()}」を作りました。`);
       setErrorMessage(null);
       await refresh();
     } catch (error) {
@@ -101,255 +103,233 @@ export default function PlaylistsScreen() {
         await playlistRepository.addSongToPlaylist(created.id, songId);
       }
       setImportText("");
-      setImportModalVisible(false);
+      setImportOpen(false);
       setMessage(`プレイリスト「${uniqueName}」を取り込みました。`);
       setErrorMessage(null);
       await refresh();
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "YAML取り込みに失敗しました。");
+      setErrorMessage(error instanceof Error ? error.message : "取り込みに失敗しました。");
     }
   };
 
   return (
-    <SwipeBackContainer backgroundColor={palette.screenBackground}>
-      <Animated.View style={[styles.container, { backgroundColor: palette.screenBackground }, entranceStyle]}>
-        <Text style={[styles.title, { color: palette.textPrimary }]}>プレイリスト</Text>
-        <Text style={[styles.subtitle, { color: palette.textSecondary }]}>
-          複数の再生キューを作成して共有できます。
+    <Screen
+      title="プレイリスト"
+      subtitle="好きな曲をまとめて、順番に再生できます"
+      showBack
+      headerRight={
+        playlists.length > 0 ? (
+          <HeaderButton
+            testID="playlist-edit-toggle"
+            label={editing ? "完了" : "編集"}
+            accessibilityLabel={editing ? "編集を終える" : "プレイリストを編集"}
+            onPress={() => setEditing((value) => !value)}
+          />
+        ) : null
+      }
+    >
+      {isLoading ? (
+        <LoadingPulse
+          label="プレイリストを読み込み中..."
+          accentColor={palette.accent}
+          textColor={palette.textPrimary}
+          hintColor={palette.textSecondary}
+        />
+      ) : null}
+      {errorMessage ? (
+        <Text style={[styles.message, { color: palette.danger }]} accessibilityLiveRegion="polite">
+          {errorMessage}
         </Text>
+      ) : null}
+      {message && !errorMessage ? (
+        <Text style={[styles.message, { color: palette.textSecondary }]} accessibilityLiveRegion="polite">
+          {message}
+        </Text>
+      ) : null}
 
-        <View style={[styles.card, { backgroundColor: palette.surfaceBackground, borderColor: palette.border }]}>
+      {!isLoading ? (
+        playlists.length > 0 ? (
+          <GroupedSection
+            header="マイプレイリスト"
+            footer={editing ? "「削除」を押すと確認が出ます。" : "右上の「編集」から削除できます。"}
+            separatorInset={ICON_ROW_SEPARATOR_INSET}
+          >
+            {playlists.map((playlist) => (
+              <ListRow
+                key={playlist.id}
+                testID={`playlist-open-${playlist.id}`}
+                title={playlist.name}
+                subtitle={`${playlist.items.length}曲`}
+                icon="playlist"
+                iconBackground={palette.accent}
+                accessory={
+                  editing ? (
+                    <Tappable
+                      testID={`playlist-delete-${playlist.id}`}
+                      accessibilityLabel={`${playlist.name}を削除`}
+                      style={styles.inlineButton}
+                      onPress={() => setDeleteTarget(playlist)}
+                    >
+                      <Text style={[styles.inlineButtonLabel, { color: palette.danger }]}>削除</Text>
+                    </Tappable>
+                  ) : (
+                    "chevron"
+                  )
+                }
+                onPress={() => navigate(`/playlist/${playlist.id}`)}
+              />
+            ))}
+          </GroupedSection>
+        ) : (
+          <View style={styles.empty}>
+            <IconifyIcon name="playlist" size={40} color={palette.textTertiary} />
+            <Text style={[styles.emptyTitle, { color: palette.textPrimary }]}>まだプレイリストがありません</Text>
+            <Text style={[styles.emptyBody, { color: palette.textSecondary }]}>
+              下で名前を付けて作ってから、「一覧」や「検索」で曲の「…」→「プレイリストに追加」で曲を入れられます。
+            </Text>
+          </View>
+        )
+      ) : null}
+
+      <GroupedSection header="新しいプレイリスト">
+        <View style={styles.inputRow}>
           <TextInput
             testID="playlist-create-name-input"
             value={newName}
             onChangeText={setNewName}
-            placeholder="新規プレイリスト名"
-            placeholderTextColor={palette.textSecondary}
-            style={[styles.input, { borderColor: palette.border, color: palette.textPrimary }]}
+            placeholder="名前（例: 応援練習用）"
+            placeholderTextColor={palette.textTertiary}
+            returnKeyType="done"
+            onSubmitEditing={() => void createPlaylist()}
+            accessibilityLabel="新しいプレイリストの名前"
+            style={[styles.input, { color: palette.textPrimary }]}
           />
-          <View style={styles.rowButtons}>
-            <Pressable
-              testID="playlist-create-submit"
-              style={[styles.primaryButton, { backgroundColor: palette.accent }]}
-              onPress={() => {
-                void createPlaylist();
-              }}
-            >
-              <Text style={styles.primaryButtonText}>作成</Text>
-            </Pressable>
-            <Pressable
-              testID="playlist-import-open"
-              style={[styles.secondaryButton, { borderColor: palette.border }]}
-              onPress={() => setImportModalVisible(true)}
-            >
-              <Text style={[styles.secondaryButtonText, { color: palette.textPrimary }]}>YAML取込</Text>
-            </Pressable>
-          </View>
         </View>
+        <ListRow
+          testID="playlist-create-submit"
+          title="作成"
+          icon="plus"
+          tinted
+          onPress={() => void createPlaylist()}
+        />
+      </GroupedSection>
 
-        {isLoading && (
-          <LoadingPulse
-            label="プレイリストを読み込み中..."
-            accentColor={palette.accent}
-            textColor={palette.textPrimary}
-            hintColor={palette.textSecondary}
-          />
-        )}
-        {message ? <Text style={[styles.message, { color: "#0F766E" }]}>{message}</Text> : null}
-        {errorMessage ? <Text style={[styles.message, { color: palette.danger }]}>{errorMessage}</Text> : null}
-
-        {!isLoading && (
-          <ScrollView contentContainerStyle={styles.list}>
-            {playlists.map((playlist) => (
-              <View
-                key={playlist.id}
-                style={[styles.listCard, { backgroundColor: palette.surfaceBackground, borderColor: palette.border }]}
-              >
-                <Pressable
-                  testID={`playlist-open-${playlist.id}`}
-                  onPress={() => {
-                    router.push(`/playlist/${playlist.id}`);
-                  }}
-                >
-                  <Text style={[styles.listTitle, { color: palette.textPrimary }]}>{playlist.name}</Text>
-                  <Text style={[styles.listMeta, { color: palette.textSecondary }]}>
-                    {playlist.items.length}曲 / 更新 {playlist.updatedAt}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  testID={`playlist-delete-${playlist.id}`}
-                  style={styles.deleteButton}
-                  onPress={() => {
-                    void deletePlaylist(playlist.id);
-                  }}
-                >
-                  <Text style={styles.deleteButtonText}>削除</Text>
-                </Pressable>
-              </View>
-            ))}
-            {playlists.length < 1 && (
-              <Text style={[styles.emptyText, { color: palette.textSecondary }]}>
-                まだプレイリストがありません。
-              </Text>
-            )}
-          </ScrollView>
-        )}
-
-        <Modal
-          transparent
-          animationType="fade"
-          visible={importModalVisible}
-          onRequestClose={() => setImportModalVisible(false)}
-        >
-          <View style={styles.modalBackdrop}>
-            <View style={[styles.modalSheet, { backgroundColor: palette.surfaceBackground, borderColor: palette.border }]}>
-              <Text style={[styles.modalTitle, { color: palette.textPrimary }]}>YAMLを貼り付け</Text>
-              <TextInput
-                testID="playlist-import-input"
-                value={importText}
-                onChangeText={setImportText}
-                multiline
-                textAlignVertical="top"
-                placeholder="schema: ryoka-playlist/v1 ..."
-                placeholderTextColor={palette.textSecondary}
-                style={[styles.modalInput, { borderColor: palette.border, color: palette.textPrimary }]}
-              />
-              <View style={styles.rowButtons}>
-                <Pressable
-                  testID="playlist-import-submit"
-                  style={[styles.primaryButton, { backgroundColor: palette.accent }]}
-                  onPress={() => {
-                    void importYaml();
-                  }}
-                >
-                  <Text style={styles.primaryButtonText}>取り込み</Text>
-                </Pressable>
-                <Pressable
-                  style={[styles.secondaryButton, { borderColor: palette.border }]}
-                  onPress={() => setImportModalVisible(false)}
-                >
-                  <Text style={[styles.secondaryButtonText, { color: palette.textPrimary }]}>閉じる</Text>
-                </Pressable>
-              </View>
-            </View>
+      <GroupedSection
+        header="もらったプレイリストを取り込む"
+        footer="ほかの人が「共有」で送ってくれた文字を、そのまま貼り付けてください。"
+      >
+        <ListRow
+          testID="playlist-import-open"
+          title={importOpen ? "取り込みをやめる" : "共有された文字から取り込む"}
+          icon={importOpen ? "close" : "importDoc"}
+          tinted
+          onPress={() => {
+            setImportOpen((value) => !value);
+            setErrorMessage(null);
+          }}
+        />
+        {importOpen ? (
+          <View style={styles.inputRow}>
+            <TextInput
+              testID="playlist-import-input"
+              value={importText}
+              onChangeText={setImportText}
+              multiline
+              autoCapitalize="none"
+              autoCorrect={false}
+              textAlignVertical="top"
+              placeholder={"schema: ryoka-playlist/v1\nname: …"}
+              placeholderTextColor={palette.textTertiary}
+              accessibilityLabel="共有された文字"
+              style={[styles.multiline, { color: palette.textPrimary }]}
+            />
           </View>
-        </Modal>
-      </Animated.View>
-    </SwipeBackContainer>
+        ) : null}
+        {importOpen ? (
+          <ListRow
+            testID="playlist-import-submit"
+            title="取り込む"
+            icon="check"
+            tinted
+            disabled={importText.trim().length === 0}
+            onPress={() => void importYaml()}
+          />
+        ) : null}
+      </GroupedSection>
+
+      <ActionSheet
+        visible={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        testID="playlist-delete-sheet"
+        title={deleteTarget ? `「${deleteTarget.name}」を削除しますか？` : undefined}
+        subtitle="プレイリストだけが消えます。曲やダウンロードはそのまま残ります。"
+        groups={[
+          [
+            {
+              key: "delete",
+              label: "プレイリストを削除",
+              icon: "delete",
+              destructive: true,
+              testID: "playlist-delete-confirm",
+              onPress: () => {
+                if (deleteTarget) {
+                  void deletePlaylist(deleteTarget.id);
+                }
+              },
+            },
+          ],
+        ]}
+      />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingTop: 14,
+  message: {
+    ...type.subheadline,
+    marginHorizontal: PAGE_INSET + 4,
+    marginTop: 12,
   },
-  title: {
-    fontSize: 24,
-    fontWeight: "800",
-  },
-  subtitle: {
-    fontSize: 13,
-  },
-  card: {
-    borderRadius: 10,
-    borderWidth: 1,
-    gap: 8,
-    padding: 10,
+  inputRow: {
+    justifyContent: "center",
+    minHeight: MIN_TOUCH + 6,
+    paddingHorizontal: PAGE_INSET,
   },
   input: {
-    borderRadius: 8,
-    borderWidth: 1,
-    fontSize: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  rowButtons: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  primaryButton: {
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  primaryButtonText: {
-    color: "#FFFFFF",
-    fontSize: 12,
-    fontWeight: "800",
-  },
-  secondaryButton: {
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  secondaryButtonText: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  message: {
-    fontSize: 12,
-  },
-  list: {
-    gap: 8,
-    paddingBottom: 86,
-  },
-  listCard: {
-    borderRadius: 10,
-    borderWidth: 1,
-    gap: 8,
-    padding: 10,
-  },
-  listTitle: {
-    fontSize: 15,
-    fontWeight: "800",
-  },
-  listMeta: {
-    fontSize: 12,
-  },
-  deleteButton: {
-    alignSelf: "flex-start",
-    backgroundColor: "#FEE2E2",
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  deleteButtonText: {
-    color: "#B91C1C",
-    fontSize: 11,
-    fontWeight: "800",
-  },
-  emptyText: {
-    fontSize: 13,
-    paddingVertical: 6,
-  },
-  modalBackdrop: {
+    ...type.body,
+    minHeight: MIN_TOUCH + 6,
+    outlineStyle: "none",
+  } as never,
+  multiline: {
+    ...type.callout,
+    minHeight: 140,
+    outlineStyle: "none",
+    paddingVertical: 12,
+  } as never,
+  inlineButton: {
     alignItems: "center",
-    backgroundColor: "rgba(2, 6, 23, 0.54)",
-    flex: 1,
     justifyContent: "center",
-    padding: 16,
+    marginRight: -8,
+    minHeight: MIN_TOUCH,
+    minWidth: MIN_TOUCH + 12,
+    paddingHorizontal: 8,
   },
-  modalSheet: {
-    borderRadius: 10,
-    borderWidth: 1,
+  inlineButtonLabel: {
+    ...type.body,
+    fontWeight: "600",
+  },
+  empty: {
+    alignItems: "center",
     gap: 8,
-    padding: 12,
-    width: "100%",
+    paddingHorizontal: PAGE_INSET * 2,
+    paddingTop: 28,
   },
-  modalTitle: {
-    fontSize: 14,
-    fontWeight: "800",
+  emptyTitle: {
+    ...type.headline,
+    textAlign: "center",
   },
-  modalInput: {
-    borderRadius: 8,
-    borderWidth: 1,
-    fontSize: 12,
-    height: 180,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+  emptyBody: {
+    ...type.subheadline,
+    textAlign: "center",
   },
 });

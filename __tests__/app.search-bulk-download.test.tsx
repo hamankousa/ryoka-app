@@ -109,6 +109,7 @@ describe("SearchTabScreen bulk download", () => {
       expect(screen.getByText("都ぞ弥生")).toBeTruthy();
     });
 
+    fireEvent.press(screen.getByTestId("search-bulk-menu"));
     fireEvent.press(screen.getByTestId("search-bulk-download"));
     expect(downloadService.downloadSongsBulk).toHaveBeenCalledTimes(1);
   });

@@ -1,3 +1,4 @@
+import type { AudioSource } from "../player/playerStore";
 import { SongManifestItem } from "../../domain/manifest";
 import { Playlist } from "../../domain/playlist";
 import { playSongWithQueue } from "../player/globalPlayer";
@@ -5,7 +6,8 @@ import { playSongWithQueue } from "../player/globalPlayer";
 export function resolvePlaylistPlayback(
   playlist: Playlist,
   index: number,
-  manifestSongs: SongManifestItem[]
+  manifestSongs: SongManifestItem[],
+  source?: AudioSource
 ) {
   if (!Number.isInteger(index) || index < 0 || index >= playlist.items.length) {
     throw new Error("playlist index out of range");
@@ -27,7 +29,8 @@ export function resolvePlaylistPlayback(
 export async function playPlaylistFromIndex(
   playlist: Playlist,
   index: number,
-  manifestSongs: SongManifestItem[]
+  manifestSongs: SongManifestItem[],
+  source?: AudioSource
 ) {
   const { playableQueue, selectedSong } = resolvePlaylistPlayback(playlist, index, manifestSongs);
   if (playableQueue.length < 1) {
@@ -37,5 +40,5 @@ export async function playPlaylistFromIndex(
     throw new Error("Unknown song");
   }
 
-  await playSongWithQueue(playableQueue, selectedSong, selectedSong.audio.defaultSource, true);
+  await playSongWithQueue(playableQueue, selectedSong, source ?? selectedSong.audio.defaultSource, true);
 }

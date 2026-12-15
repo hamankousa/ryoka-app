@@ -56,6 +56,36 @@ jest.mock("../src/features/playlists/playlistRepository", () => ({
   },
 }));
 
+const mockToggleShuffle = jest.fn();
+const mockPlaySongWithQueue = jest.fn(async () => {});
+let mockShuffleEnabled = false;
+
+jest.mock("../src/features/player/audioEngine", () => ({
+  audioEngine: {
+    getSnapshot: () => ({ isPlaying: false }),
+    subscribe: () => () => {},
+  },
+}));
+
+jest.mock("../src/features/player/globalPlayer", () => ({
+  playSongWithQueue: mockPlaySongWithQueue,
+  getGlobalPlayerState: () => ({ shuffleEnabled: mockShuffleEnabled }),
+  toggleShuffleGlobal: () => {
+    mockShuffleEnabled = !mockShuffleEnabled;
+    mockToggleShuffle();
+  },
+}));
+
+jest.mock("../src/features/download/downloadService", () => ({
+  downloadService: {
+    getSnapshot: jest.fn(() => ({ activeCount: 0, jobs: [] })),
+    subscribe: jest.fn(() => () => {}),
+    getJobBySongId: jest.fn(() => null),
+    listOfflineEntries: jest.fn(async () => []),
+    listDownloadMetas: jest.fn(async () => []),
+  },
+}));
+
 jest.mock("../src/features/playlists/playlistPlayback", () => ({
   playPlaylistFromIndex: mockPlayPlaylistFromIndex,
 }));
@@ -92,6 +122,8 @@ describe("playlist screens", () => {
     mockAddSongToPlaylist.mockReset();
     mockRemoveSongAt.mockReset();
     mockMoveSong.mockReset();
+    mockToggleShuffle.mockReset();
+    mockShuffleEnabled = false;
   });
 
   it("creates/imports/deletes playlists on list screen", async () => {
@@ -136,7 +168,11 @@ describe("playlist screens", () => {
       expect(mockAddSongToPlaylist).toHaveBeenCalledWith("pl-2", "x99");
     });
 
+    fireEvent.press(screen.getByTestId("playlist-edit-toggle"));
     fireEvent.press(screen.getByTestId("playlist-delete-pl-1"));
+    // Deleting asks first.
+    expect(mockDeletePlaylist).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId("playlist-delete-confirm"));
     await waitFor(() => {
       expect(mockDeletePlaylist).toHaveBeenCalledWith("pl-1");
     });
@@ -176,11 +212,55 @@ describe("playlist screens", () => {
     });
 
     fireEvent.press(screen.getByTestId("playlist-play-row-0"));
-    expect(mockPlayPlaylistFromIndex).toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId("play-choice-piano"));
+    expect(mockPlayPlaylistFromIndex).toHaveBeenCalledWith(expect.objectContaining({ id: "pl-1" }), 0, expect.any(Array), "piano");
 
+    fireEvent.press(screen.getByTestId("playlist-row-more-1"));
     fireEvent.press(screen.getByTestId("playlist-remove-row-1"));
     await waitFor(() => {
       expect(mockRemoveSongAt).toHaveBeenCalledWith("pl-1", 1);
+    });
+  });
+
+  it("plays all, shuffles, and reorders from the song menu on detail screen", async () => {
+    const playlist = {
+      id: "pl-1",
+      name: "通学",
+      items: [
+        { songId: "m45", addedAt: "2026-02-20T00:00:00Z" },
+        { songId: "x99", addedAt: "2026-02-20T00:00:01Z" },
+      ],
+      createdAt: "2026-02-20T00:00:00Z",
+      updatedAt: "2026-02-20T00:00:00Z",
+    };
+    mockGetPlaylist.mockResolvedValue(playlist);
+    mockMoveSong.mockResolvedValue({ ...playlist, items: [playlist.items[1], playlist.items[0]] });
+
+    const PlaylistDetailScreen = require("../app/(tabs)/playlist/[playlistId]").default;
+    render(<PlaylistDetailScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText("1曲目")).toBeTruthy();
+    });
+
+    fireEvent.press(screen.getByTestId("playlist-shuffle-start"));
+    fireEvent.press(screen.getByTestId("play-choice-vocal"));
+    await waitFor(() => {
+      expect(mockPlayPlaylistFromIndex).toHaveBeenCalledWith(expect.objectContaining({ id: "pl-1" }), 0, expect.any(Array), "vocal");
+    });
+    expect(mockShuffleEnabled).toBe(true);
+
+    fireEvent.press(screen.getByTestId("playlist-play-start"));
+    fireEvent.press(screen.getByTestId("play-choice-vocal"));
+    await waitFor(() => {
+      expect(mockPlayPlaylistFromIndex).toHaveBeenCalledTimes(2);
+    });
+    expect(mockShuffleEnabled).toBe(false);
+
+    fireEvent.press(screen.getByTestId("playlist-play-row-0-more"));
+    fireEvent.press(screen.getByTestId("playlist-move-down-0"));
+    await waitFor(() => {
+      expect(mockMoveSong).toHaveBeenCalledWith("pl-1", 0, 1);
     });
   });
 });

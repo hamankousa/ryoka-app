@@ -2,11 +2,13 @@ import { ReactNode, createContext, useContext, useEffect, useMemo, useState } fr
 import { useColorScheme } from "react-native";
 
 import {
+  AppFontKey,
   AppSettings,
   AppThemeMode,
   defaultAppSettings,
   MidiGuideLookAheadSec,
   resolveThemeMode,
+  TextSize,
 } from "../../domain/appSettings";
 import { getThemePalette } from "../../domain/themePalette";
 import { loadAppSettings, saveAppSettings } from "./settingsRepository";
@@ -20,6 +22,9 @@ type SettingsContextValue = {
   setLiquidGlassEnabled: (enabled: boolean) => void;
   setFilterAutoCollapseEnabled: (enabled: boolean) => void;
   setMidiGuideLookAheadSec: (seconds: MidiGuideLookAheadSec) => void;
+  setAppFont: (font: AppFontKey) => void;
+  setLyricsFont: (font: AppFontKey) => void;
+  setTextSize: (size: TextSize) => void;
 };
 
 const noop = () => {};
@@ -34,6 +39,9 @@ const defaultContextValue: SettingsContextValue = {
   setLiquidGlassEnabled: noop,
   setFilterAutoCollapseEnabled: noop,
   setMidiGuideLookAheadSec: noop,
+  setAppFont: noop,
+  setLyricsFont: noop,
+  setTextSize: noop,
 };
 
 const SettingsContext = createContext<SettingsContextValue>(defaultContextValue);
@@ -78,6 +86,9 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       setLiquidGlassEnabled: (enabled) => updateSettings({ liquidGlassEnabled: enabled }),
       setFilterAutoCollapseEnabled: (enabled) => updateSettings({ filterAutoCollapseEnabled: enabled }),
       setMidiGuideLookAheadSec: (seconds) => updateSettings({ midiGuideLookAheadSec: seconds }),
+      setAppFont: (font) => updateSettings({ appFont: font }),
+      setLyricsFont: (font) => updateSettings({ lyricsFont: font }),
+      setTextSize: (size) => updateSettings({ textSize: size }),
     }),
     [loaded, resolvedTheme, settings]
   );

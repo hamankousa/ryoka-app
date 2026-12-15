@@ -12,6 +12,9 @@ type GlobalPlayerState = {
   sourceLabel: string;
   loopMode: LoopMode;
   shuffleEnabled: boolean;
+  /** The songs the player is working through, and where it is in them. */
+  queue: SongManifestItem[];
+  queueIndex: number;
 };
 
 const playerStore = createPlayerStore();
@@ -22,6 +25,8 @@ let state: GlobalPlayerState = {
   sourceLabel: "Vocal",
   loopMode: "off",
   shuffleEnabled: false,
+  queue: [],
+  queueIndex: -1,
 };
 const listeners = new Set<(snapshot: GlobalPlayerState) => void>();
 let lastAudioSnapshot = audioEngine.getSnapshot();
@@ -43,6 +48,8 @@ function syncStateFromStore() {
     currentSong: store.currentSong ?? null,
     source: store.source,
     sourceLabel: store.source === "piano" ? "Piano" : "Vocal",
+    queue: store.queue,
+    queueIndex: store.currentIndex,
   };
   emit();
 }
@@ -224,4 +231,15 @@ export function toggleShuffleGlobal() {
     shuffleEnabled: !state.shuffleEnabled,
   };
   emit();
+}
+
+/** Jump to a song already in the queue ("次に再生" list), keeping the queue as it is. */
+export async function playQueueIndexGlobal(index: number) {
+  const store = playerStore.getState();
+  if (index < 0 || index >= store.queue.length) {
+    return;
+  }
+  playerStore.setQueue(store.queue, index);
+  playerStore.setSource(store.source);
+  await playCurrentFromStore(false);
 }

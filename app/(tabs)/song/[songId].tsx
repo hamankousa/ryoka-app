@@ -1,21 +1,31 @@
-import { Link, useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
-import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import * as ExpoRouter from "expo-router";
+import { useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Platform, StyleSheet, View } from "react-native";
+import { Text } from "../../../src/ui/fonts/Text";
 
 import { SongManifestItem } from "../../../src/domain/manifest";
 import { downloadService, SongDownloadMeta } from "../../../src/features/download/downloadService";
 import { getSongDownloadState } from "../../../src/features/download/downloadState";
 import { OfflineEntry } from "../../../src/features/offline/offlineRepo";
+import { playSongWithQueue } from "../../../src/features/player/globalPlayer";
+import { AudioSource } from "../../../src/features/player/playerStore";
+import { useAppSettings } from "../../../src/features/settings/SettingsContext";
 import { loadSongs } from "../../../src/features/songs/loadSongs";
 import { createManifestRepository } from "../../../src/infra/manifestRepository";
-import { useAppSettings } from "../../../src/features/settings/SettingsContext";
 import { IconifyIcon } from "../../../src/ui/icons/IconifyIcon";
+import { IconifyIconName } from "../../../src/ui/icons/iconifyXml";
+import { GroupedSection } from "../../../src/ui/ios/GroupedSection";
+import { ICON_ROW_SEPARATOR_INSET, ListRow } from "../../../src/ui/ios/ListRow";
+import { Screen } from "../../../src/ui/ios/Screen";
+import { Tappable } from "../../../src/ui/ios/Tappable";
+import { PAGE_INSET, type } from "../../../src/ui/ios/typography";
 import { LoadingPulse } from "../../../src/ui/loading/LoadingPulse";
-import { useScreenEntranceMotion } from "../../../src/ui/motion/useScreenEntranceMotion";
-import { SwipeBackContainer } from "../../../src/ui/navigation/SwipeBackContainer";
-import { AddSongToPlaylistButton } from "../../../src/ui/playlists/AddSongToPlaylistButton";
+import { SongActionSheet } from "../../../src/ui/songs/SongActionSheet";
+import { SongArtwork } from "../../../src/ui/songs/SongArtwork";
 
 const manifestRepository = createManifestRepository({});
+const ARTWORK_SIZE = 200;
 
 function formatBytes(value: number) {
   if (!Number.isFinite(value) || value <= 0) {
@@ -37,17 +47,51 @@ function sumEntrySize(entry: OfflineEntry | null) {
   return Object.values(entry.sizes).reduce((total, value) => total + (value ?? 0), 0);
 }
 
+function navigate(href: string) {
+  const router = (ExpoRouter as { router?: typeof ExpoRouter.router }).router;
+  router?.push(href as never);
+}
+
+type PlayButtonProps = {
+  label: string;
+  accessibilityLabel: string;
+  icon: IconifyIconName;
+  filled: boolean;
+  onPress: () => void;
+  testID: string;
+};
+
+/** Wide 50pt button pair under the artwork, like Apple Music's 再生 / シャッフル. */
+function PlayButton({ label, accessibilityLabel, icon, filled, onPress, testID }: PlayButtonProps) {
+  const { palette } = useAppSettings();
+  const foreground = filled ? palette.onAccent ?? "#FFFFFF" : palette.accent;
+  return (
+    <Tappable
+      testID={testID}
+      accessibilityLabel={accessibilityLabel}
+      feedback="scale"
+      style={[styles.playButton, { backgroundColor: filled ? palette.accent : palette.surfaceStrong }]}
+      onPress={onPress}
+    >
+      <IconifyIcon name={icon} size={20} color={foreground} />
+      <Text style={[styles.playButtonLabel, { color: foreground }]}>{label}</Text>
+    </Tappable>
+  );
+}
+
 export default function SongDetailScreen() {
   const { palette } = useAppSettings();
-  const entranceStyle = useScreenEntranceMotion();
   const params = useLocalSearchParams<{ songId?: string }>();
   const songId = typeof params.songId === "string" ? params.songId : "";
+  const [songs, setSongs] = useState<SongManifestItem[]>([]);
   const [song, setSong] = useState<SongManifestItem | null>(null);
   const [offlineEntry, setOfflineEntry] = useState<OfflineEntry | null>(null);
   const [meta, setMeta] = useState<SongDownloadMeta | null>(null);
   const [downloadSnapshot, setDownloadSnapshot] = useState(downloadService.getSnapshot());
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [playlistSheetOpen, setPlaylistSheetOpen] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -64,6 +108,7 @@ export default function SongDetailScreen() {
         if (!mounted) {
           return;
         }
+        setSongs(result.songs);
         setSong(target);
         setOfflineEntry(nextOffline);
         setMeta(nextMeta);
@@ -109,223 +154,238 @@ export default function SongDetailScreen() {
     () => (song ? getSongDownloadState(song, offlineEntry, activeJob, meta) : null),
     [activeJob, meta, offlineEntry, song]
   );
-  const savedSizeText = useMemo(() => formatBytes(sumEntrySize(offlineEntry)), [offlineEntry]);
+  const savedSize = useMemo(() => sumEntrySize(offlineEntry), [offlineEntry]);
+
+  const playSong = useCallback(
+    async (target: SongManifestItem, source: AudioSource) => {
+      try {
+        const queue = songs.some((item) => item.id === target.id) ? songs : [target];
+        // Always start the song (no pause toggle): this is the "再生" button of the page.
+        await playSongWithQueue(queue, target, source, false);
+        setPlaybackError(null);
+      } catch (error) {
+        setPlaybackError(error instanceof Error ? error.message : "再生に失敗しました。");
+      }
+    },
+    [songs]
+  );
 
   if (isLoading) {
     return (
-      <SwipeBackContainer backgroundColor={palette.screenBackground}>
-        <Animated.View style={[styles.center, { backgroundColor: palette.screenBackground }, entranceStyle]}>
+      <Screen title="曲の詳細" showBack largeTitle={false}>
+        <View style={styles.centered}>
           <LoadingPulse
             label="曲情報を読み込み中..."
             accentColor={palette.accent}
             textColor={palette.textPrimary}
             hintColor={palette.textSecondary}
           />
-        </Animated.View>
-      </SwipeBackContainer>
+        </View>
+      </Screen>
     );
   }
 
   if (errorMessage || !song || !downloadState) {
     return (
-      <SwipeBackContainer backgroundColor={palette.screenBackground}>
-        <Animated.View style={[styles.center, { backgroundColor: palette.screenBackground }, entranceStyle]}>
+      <Screen title="曲の詳細" showBack largeTitle={false}>
+        <View style={styles.centered}>
           <Text style={[styles.error, { color: palette.danger }]}>{errorMessage ?? "曲が見つかりません。"}</Text>
-        </Animated.View>
-      </SwipeBackContainer>
+        </View>
+      </Screen>
     );
   }
 
+  const credits = song.credits && song.credits.length > 0 ? song.credits.join(" / ") : null;
+  const isWeb = Platform.OS === "web";
+
   return (
-    <SwipeBackContainer backgroundColor={palette.screenBackground}>
-      <Animated.View style={[styles.motionLayer, entranceStyle]}>
-        <ScrollView style={{ backgroundColor: palette.screenBackground }} contentContainerStyle={styles.container}>
-        <View style={[styles.card, { backgroundColor: palette.surfaceBackground, borderColor: palette.border }]}>
-          <Text style={[styles.title, { color: palette.textPrimary }]}>{song.title}</Text>
-          <Text style={[styles.meta, { color: palette.textSecondary }]}>ID: {song.id}</Text>
-          <Text style={[styles.meta, { color: palette.textSecondary }]}>年度: {song.yearLabel ?? "-"}</Text>
-          <Text style={[styles.meta, { color: palette.textSecondary }]}>
-            作歌・作曲: {song.credits && song.credits.length > 0 ? song.credits.join(" / ") : "-"}
-          </Text>
+    <Screen title="曲の詳細" showBack largeTitle={false}>
+      <View style={styles.header}>
+        <View style={styles.artworkShadow}>
+          <SongArtwork songId={song.id} size={ARTWORK_SIZE} large />
         </View>
-
-      <View style={[styles.card, { backgroundColor: palette.surfaceBackground, borderColor: palette.border }]}>
-        <Text style={[styles.sectionTitle, { color: palette.textPrimary }]}>ダウンロード状態</Text>
-        <Text style={[styles.meta, { color: palette.textSecondary }]}>状態: {downloadState.badge}</Text>
-        <Text style={[styles.meta, { color: palette.textSecondary }]}>保存容量: {savedSizeText}</Text>
-        {meta?.error ? <Text style={[styles.meta, { color: palette.danger }]}>エラー: {meta.error}</Text> : null}
-
-        {Platform.OS !== "web" ? (
-          <View style={styles.actions}>
-            {downloadState.canDownload && (
-              <Pressable
-                style={styles.downloadButton}
-              onPress={() => {
-                void downloadService.downloadSong(song);
-              }}
-            >
-              <View style={styles.buttonContent}>
-                  <IconifyIcon name="download" size={13} color="#FFFFFF" />
-                  <Text style={styles.actionText}>ダウンロード</Text>
-                </View>
-              </Pressable>
-            )}
-            {downloadState.canRetry && (
-              <Pressable
-                style={styles.retryButton}
-              onPress={() => {
-                void downloadService.retrySongDownload(song);
-              }}
-            >
-              <View style={styles.buttonContent}>
-                  <IconifyIcon name="refresh" size={13} color="#FFFFFF" />
-                  <Text style={styles.actionText}>再試行</Text>
-                </View>
-              </Pressable>
-            )}
-            {downloadState.canCancel && (
-              <Pressable
-                style={styles.cancelButton}
-              onPress={() => {
-                downloadService.cancelSongDownload(song.id);
-              }}
-            >
-              <View style={styles.buttonContent}>
-                  <IconifyIcon name="cancel" size={13} color="#FFFFFF" />
-                  <Text style={styles.actionText}>中止</Text>
-                </View>
-              </Pressable>
-            )}
-            {downloadState.canDelete && (
-              <Pressable
-                style={styles.deleteButton}
-              onPress={() => {
-                void downloadService.deleteSong(song.id);
-              }}
-            >
-              <View style={styles.buttonContent}>
-                  <IconifyIcon name="delete" size={13} color="#FFFFFF" />
-                  <Text style={styles.actionText}>削除</Text>
-                </View>
-              </Pressable>
-            )}
-          </View>
-        ) : (
-          <Text style={[styles.meta, { color: palette.textSecondary }]}>Webではダウンロード操作は表示しません。</Text>
-        )}
+        <Text accessibilityRole="header" style={[styles.title, { color: palette.textPrimary }]}>
+          {song.title}
+        </Text>
+        {song.yearLabel ? (
+          <Text style={[styles.subline, { color: palette.textSecondary }]}>{song.yearLabel}</Text>
+        ) : null}
+        {credits ? <Text style={[styles.subline, { color: palette.textSecondary }]}>{credits}</Text> : null}
       </View>
 
-        <View style={[styles.card, { backgroundColor: palette.surfaceBackground, borderColor: palette.border }]}>
-          <Text style={[styles.sectionTitle, { color: palette.textPrimary }]}>閲覧</Text>
-          <View style={styles.links}>
-            <Link href={`/lyrics/${song.id}`} style={styles.linkLyrics}>
-              歌詞を開く
-            </Link>
-            <Link href={`/score/${song.id}`} style={styles.linkScore}>
-              楽譜を開く
-            </Link>
-          </View>
-          <View style={styles.playlistAddArea}>
-            <AddSongToPlaylistButton songId={song.id} />
-          </View>
-        </View>
-        </ScrollView>
-      </Animated.View>
-    </SwipeBackContainer>
+      <View style={styles.playRow}>
+        <PlayButton
+          testID="song-detail-play-vocal"
+          label="再生"
+          accessibilityLabel="歌で再生"
+          icon="play"
+          filled
+          onPress={() => void playSong(song, "vocal")}
+        />
+        <PlayButton
+          testID="song-detail-play-piano"
+          label="ピアノ"
+          accessibilityLabel="ピアノで再生"
+          icon="sourcePiano"
+          filled={false}
+          onPress={() => void playSong(song, "piano")}
+        />
+      </View>
+      {playbackError ? (
+        <Text style={[styles.inlineError, { color: palette.danger }]}>再生できませんでした: {playbackError}</Text>
+      ) : null}
+
+      <GroupedSection separatorInset={ICON_ROW_SEPARATOR_INSET}>
+        <ListRow
+          title="歌詞を見る"
+          icon="lyrics"
+          accessory="chevron"
+          testID="song-detail-lyrics"
+          onPress={() => navigate(`/lyrics/${song.id}`)}
+        />
+        <ListRow
+          title="楽譜を見る"
+          icon="score"
+          accessory="chevron"
+          testID="song-detail-score"
+          onPress={() => navigate(`/score/${song.id}`)}
+        />
+      </GroupedSection>
+
+      <GroupedSection>
+        <ListRow
+          title="プレイリストに追加"
+          icon="addToList"
+          tinted
+          testID="song-detail-add-to-playlist"
+          onPress={() => setPlaylistSheetOpen(true)}
+        />
+      </GroupedSection>
+
+      <GroupedSection
+        header="ダウンロード"
+        footer={
+          isWeb
+            ? "ダウンロードはスマホのアプリでだけ使えます。"
+            : "ダウンロードしておくと、電波がない場所でも再生・歌詞・楽譜が使えます。"
+        }
+      >
+        {!isWeb ? <ListRow title="状態" value={downloadState.badge} testID="song-detail-download-state" /> : null}
+        {!isWeb && savedSize > 0 ? <ListRow title="保存している容量" value={formatBytes(savedSize)} /> : null}
+        {!isWeb && meta?.error ? <ListRow title="エラー" subtitle={meta.error} subtitleLines={4} /> : null}
+        {!isWeb && downloadState.canDownload ? (
+          <ListRow
+            title={downloadState.badge === "更新あり" ? "最新版をダウンロード" : "ダウンロード"}
+            icon="download"
+            tinted
+            testID="song-detail-download"
+            onPress={() => void downloadService.downloadSong(song)}
+          />
+        ) : null}
+        {!isWeb && downloadState.canRetry ? (
+          <ListRow
+            title="再試行"
+            icon="refresh"
+            tinted
+            testID="song-detail-retry"
+            accessibilityLabel="ダウンロードを再試行"
+            onPress={() => void downloadService.retrySongDownload(song)}
+          />
+        ) : null}
+        {!isWeb && downloadState.canCancel ? (
+          <ListRow
+            title="中止"
+            icon="cancel"
+            tinted
+            testID="song-detail-cancel"
+            accessibilityLabel="ダウンロードを中止"
+            onPress={() => downloadService.cancelSongDownload(song.id)}
+          />
+        ) : null}
+        {!isWeb && downloadState.canDelete ? (
+          <ListRow
+            title="削除"
+            icon="delete"
+            destructive
+            testID="song-detail-delete"
+            accessibilityLabel="ダウンロードを削除"
+            onPress={() => void downloadService.deleteSong(song.id)}
+          />
+        ) : null}
+      </GroupedSection>
+
+      <GroupedSection header="情報">
+        <ListRow title="ID" value={song.id} />
+        <ListRow title="年度" value={song.yearLabel ?? "-"} />
+        <ListRow title="作歌・作曲" subtitle={credits ?? "-"} subtitleLines={4} />
+      </GroupedSection>
+
+      <SongActionSheet
+        song={playlistSheetOpen ? song : null}
+        onClose={() => setPlaylistSheetOpen(false)}
+        onPlay={(target, source) => void playSong(target, source)}
+        downloadState={downloadState}
+        hideDetail
+        initialMode="playlists"
+      />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  center: {
+  centered: {
     alignItems: "center",
-    flex: 1,
-    justifyContent: "center",
-  },
-  motionLayer: {
-    flex: 1,
-  },
-  container: {
-    gap: 12,
-    padding: 14,
-    paddingBottom: 90,
-  },
-  card: {
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 4,
-    padding: 12,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: "800",
-    marginBottom: 4,
-  },
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: "800",
-    marginBottom: 4,
-  },
-  meta: {
-    fontSize: 12,
+    paddingHorizontal: PAGE_INSET + 4,
+    paddingTop: 48,
   },
   error: {
-    fontSize: 14,
+    ...type.body,
+    textAlign: "center",
   },
-  actions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginTop: 8,
-  },
-  actionText: {
-    color: "#FFFFFF",
-    fontSize: 12,
-    fontWeight: "800",
-  },
-  buttonContent: {
+  header: {
     alignItems: "center",
-    flexDirection: "row",
-    gap: 4,
+    paddingHorizontal: PAGE_INSET + 4,
+    paddingTop: 16,
   },
-  downloadButton: {
-    backgroundColor: "#0369A1",
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+  artworkShadow: {
+    borderRadius: 16,
+    elevation: 8,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 18,
   },
-  retryButton: {
-    backgroundColor: "#0F766E",
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+  title: {
+    ...type.title2,
+    marginTop: 20,
+    textAlign: "center",
   },
-  cancelButton: {
-    backgroundColor: "#B45309",
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+  subline: {
+    ...type.subheadline,
+    marginTop: 4,
+    textAlign: "center",
   },
-  deleteButton: {
-    backgroundColor: "#B91C1C",
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  links: {
+  playRow: {
     flexDirection: "row",
     gap: 12,
+    marginHorizontal: PAGE_INSET,
+    marginTop: 20,
   },
-  linkLyrics: {
-    color: "#0F766E",
-    fontSize: 13,
-    fontWeight: "700",
+  playButton: {
+    alignItems: "center",
+    borderRadius: 12,
+    flex: 1,
+    flexDirection: "row",
+    gap: 8,
+    height: 50,
+    justifyContent: "center",
   },
-  linkScore: {
-    color: "#1D4ED8",
-    fontSize: 13,
-    fontWeight: "700",
+  playButtonLabel: {
+    ...type.headline,
   },
-  playlistAddArea: {
-    marginTop: 8,
+  inlineError: {
+    ...type.subheadline,
+    marginHorizontal: PAGE_INSET + 4,
+    marginTop: 10,
   },
 });

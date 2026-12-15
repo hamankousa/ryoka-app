@@ -1,6 +1,7 @@
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
-import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ReactNode, createElement, useEffect, useMemo, useState } from "react";
+import { Linking, Platform, StyleSheet, View } from "react-native";
+import { Text } from "../../../src/ui/fonts/Text";
 import { WebView } from "react-native-webview";
 
 import { SongManifestItem } from "../../../src/domain/manifest";
@@ -9,7 +10,6 @@ import { loadSongs } from "../../../src/features/songs/loadSongs";
 import { resolveScoreSource } from "../../../src/features/score/resolveScoreSource";
 import {
   buildNativeScoreViewerUrl,
-  buildScoreViewerHtml,
   buildScoreZoomUrl,
   clampScoreZoom,
   SCORE_ZOOM_DEFAULT,
@@ -19,19 +19,37 @@ import {
 } from "../../../src/features/score/scoreZoom";
 import { createManifestRepository } from "../../../src/infra/manifestRepository";
 import { useAppSettings } from "../../../src/features/settings/SettingsContext";
+import { IconifyIcon } from "../../../src/ui/icons/IconifyIcon";
+import { useBottomChromeInset } from "../../../src/ui/ios/BottomChrome";
+import { Material } from "../../../src/ui/ios/Material";
+import { HeaderButton, Screen } from "../../../src/ui/ios/Screen";
+import { Tappable } from "../../../src/ui/ios/Tappable";
+import { MIN_TOUCH, PAGE_INSET, type } from "../../../src/ui/ios/typography";
 import { LoadingPulse } from "../../../src/ui/loading/LoadingPulse";
-import { useScreenEntranceMotion } from "../../../src/ui/motion/useScreenEntranceMotion";
-import { SwipeBackContainer } from "../../../src/ui/navigation/SwipeBackContainer";
 
 const manifestRepository = createManifestRepository({});
 
-function ScoreFrameOnWeb({ html }: { html: string }) {
-  return <div style={{ flex: 1 }} dangerouslySetInnerHTML={{ __html: html }} />;
+/** Web: let the browser's own PDF viewer show the score (the native WebView path is blank on web). */
+function ScorePdfFrameOnWeb({ uri }: { uri: string }) {
+  return createElement("iframe", {
+    key: uri,
+    src: uri,
+    title: "楽譜",
+    style: { border: 0, display: "block", flex: 1, height: "100%", width: "100%" },
+  });
+}
+
+function openInBrowser(uri: string) {
+  if (Platform.OS === "web" && typeof window !== "undefined" && typeof window.open === "function") {
+    window.open(uri, "_blank", "noopener");
+    return;
+  }
+  void Linking.openURL(uri).catch(() => {});
 }
 
 export default function ScoreScreen() {
   const { palette } = useAppSettings();
-  const entranceStyle = useScreenEntranceMotion();
+  const bottomInset = useBottomChromeInset();
   const params = useLocalSearchParams<{ songId?: string }>();
   const [song, setSong] = useState<SongManifestItem | null>(null);
   const [offlineScorePath, setOfflineScorePath] = useState<string | undefined>(undefined);
@@ -82,22 +100,17 @@ export default function ScoreScreen() {
     return buildScoreZoomUrl(sourceUri, zoomPercent);
   }, [sourceUri, zoomPercent]);
 
-  const webViewerHtml = useMemo(() => {
-    if (!sourceUri) {
-      return null;
-    }
-    return buildScoreViewerHtml(sourceUri, zoomPercent);
-  }, [sourceUri, zoomPercent]);
+  const isRemote = sourceUri ? /^https?:\/\//i.test(sourceUri) : false;
 
   const nativeViewerUri = useMemo(() => {
     if (!sourceUri) {
       return null;
     }
-    if (/^https?:\/\//i.test(sourceUri)) {
+    if (isRemote) {
       return buildNativeScoreViewerUrl(sourceUri);
     }
     return zoomedUri;
-  }, [sourceUri, zoomedUri]);
+  }, [isRemote, sourceUri, zoomedUri]);
 
   const zoomOut = () => setZoomPercent((prev) => clampScoreZoom(prev - SCORE_ZOOM_STEP));
   const zoomIn = () => setZoomPercent((prev) => clampScoreZoom(prev + SCORE_ZOOM_STEP));
@@ -105,110 +118,177 @@ export default function ScoreScreen() {
 
   if (errorMessage) {
     return (
-      <SwipeBackContainer backgroundColor={palette.screenBackground}>
-        <Animated.View style={[styles.centered, { backgroundColor: palette.screenBackground }, entranceStyle]}>
+      <Screen title="楽譜" showBack largeTitle={false}>
+        <View style={styles.centered}>
           <Text style={[styles.error, { color: palette.danger }]}>{errorMessage}</Text>
-        </Animated.View>
-      </SwipeBackContainer>
+        </View>
+      </Screen>
     );
   }
 
-  if (!zoomedUri) {
+  if (!zoomedUri || !sourceUri) {
     return (
-      <SwipeBackContainer backgroundColor={palette.screenBackground}>
-        <Animated.View style={[styles.centered, { backgroundColor: palette.screenBackground }, entranceStyle]}>
+      <Screen title="楽譜" showBack largeTitle={false}>
+        <View style={styles.centered}>
           <LoadingPulse
             label="楽譜を読み込み中..."
             accentColor={palette.accent}
             textColor={palette.textPrimary}
             hintColor={palette.textSecondary}
           />
-        </Animated.View>
-      </SwipeBackContainer>
+        </View>
+      </Screen>
     );
   }
 
+  const isWeb = Platform.OS === "web";
+  // The zoom buttons only work where the viewer honors "#zoom=" (browser PDF viewer, local files).
+  // The online viewer used on phones ignores it, so there the reader pinches to zoom instead.
+  const showZoom = isWeb || !isRemote;
+
+  const headerRight = isWeb ? (
+    <HeaderButton
+      icon="share"
+      accessibilityLabel="楽譜を新しいタブで開く"
+      testID="score-open-in-browser"
+      onPress={() => openInBrowser(sourceUri)}
+    />
+  ) : undefined;
+
+  const capsuleButton = (
+    testID: string,
+    accessibilityLabel: string,
+    onPress: () => void,
+    content: ReactNode,
+    disabled = false,
+    wide = false
+  ) => (
+    <Tappable
+      testID={testID}
+      accessibilityLabel={accessibilityLabel}
+      disabled={disabled}
+      style={[styles.capsuleButton, wide && styles.capsuleButtonWide, disabled && styles.disabled]}
+      onPress={onPress}
+    >
+      {content}
+    </Tappable>
+  );
+
   return (
-    <SwipeBackContainer backgroundColor={palette.screenBackground}>
-      <Animated.View style={[styles.screen, { backgroundColor: palette.screenBackground }, entranceStyle]}>
-        <View style={[styles.zoomBar, { backgroundColor: palette.surfaceBackground, borderColor: palette.border }]}>
-          <Pressable
-            testID="score-zoom-out"
-            style={[styles.zoomButton, { borderColor: palette.border }]}
-            onPress={zoomOut}
-            disabled={zoomPercent <= SCORE_ZOOM_MIN}
-          >
-            <Text style={[styles.zoomButtonText, { color: palette.textPrimary }]}>−</Text>
-          </Pressable>
-          <Pressable
-            testID="score-zoom-reset"
-            style={[styles.zoomButton, { borderColor: palette.border }]}
-            onPress={resetZoom}
-          >
-            <Text style={[styles.zoomButtonText, { color: palette.textPrimary }]}>{zoomPercent}%</Text>
-          </Pressable>
-          <Pressable
-            testID="score-zoom-in"
-            style={[styles.zoomButton, { borderColor: palette.border }]}
-            onPress={zoomIn}
-            disabled={zoomPercent >= SCORE_ZOOM_MAX}
-          >
-            <Text style={[styles.zoomButtonText, { color: palette.textPrimary }]}>＋</Text>
-          </Pressable>
-        </View>
-        {Platform.OS === "web" ? (
-          <ScoreFrameOnWeb html={webViewerHtml ?? ""} />
+    <Screen title="楽譜" showBack largeTitle={false} scroll={false} headerRight={headerRight}>
+      <View
+        style={[
+          styles.viewer,
+          // Keep the end of the score reachable above the floating tab bar (iOS uses contentInset instead).
+          { backgroundColor: palette.screenBackground, paddingBottom: Platform.OS === "ios" ? 0 : bottomInset },
+        ]}
+      >
+        {isWeb ? (
+          <ScorePdfFrameOnWeb uri={zoomedUri} />
         ) : (
           <WebView
             source={{ uri: nativeViewerUri ?? zoomedUri }}
             style={styles.webview}
+            contentInset={{ bottom: bottomInset }}
+            automaticallyAdjustContentInsets={false}
             scalesPageToFit
             setBuiltInZoomControls
-            setDisplayZoomControls
+            setDisplayZoomControls={false}
           />
         )}
-      </Animated.View>
-    </SwipeBackContainer>
+      </View>
+
+      {showZoom ? (
+        <View pointerEvents="box-none" style={[styles.capsuleWrap, { bottom: bottomInset + 12 }]}>
+          <View style={styles.capsuleShadow}>
+          <Material style={[styles.capsule, { borderColor: palette.separator }]}>
+            <View style={styles.capsuleRow}>
+              {capsuleButton(
+                "score-zoom-out",
+                "縮小",
+                zoomOut,
+                <IconifyIcon name="zoomOut" size={22} color={palette.accent} />,
+                zoomPercent <= SCORE_ZOOM_MIN
+              )}
+              {capsuleButton(
+                "score-zoom-reset",
+                `表示倍率 ${zoomPercent}%。押すと100%に戻します`,
+                resetZoom,
+                <Text style={[styles.zoomLabel, { color: palette.textPrimary }]}>{zoomPercent}%</Text>,
+                false,
+                true
+              )}
+              {capsuleButton(
+                "score-zoom-in",
+                "拡大",
+                zoomIn,
+                <IconifyIcon name="zoomIn" size={22} color={palette.accent} />,
+                zoomPercent >= SCORE_ZOOM_MAX
+              )}
+            </View>
+          </Material>
+          </View>
+        </View>
+      ) : null}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-  },
   centered: {
     alignItems: "center",
-    flex: 1,
-    justifyContent: "center",
-    paddingHorizontal: 20,
+    paddingHorizontal: PAGE_INSET + 4,
+    paddingTop: 48,
   },
   error: {
-    color: "#B91C1C",
-    fontSize: 14,
+    ...type.body,
+    textAlign: "center",
   },
-  zoomBar: {
-    alignItems: "center",
-    borderBottomWidth: 1,
-    borderTopWidth: 1,
-    flexDirection: "row",
-    gap: 8,
-    justifyContent: "center",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  zoomButton: {
-    alignItems: "center",
-    borderRadius: 8,
-    borderWidth: 1,
-    minWidth: 56,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  zoomButtonText: {
-    fontSize: 14,
-    fontWeight: "700",
+  viewer: {
+    flex: 1,
   },
   webview: {
     flex: 1,
+  },
+  capsuleWrap: {
+    alignItems: "center",
+    left: 0,
+    position: "absolute",
+    right: 0,
+  },
+  capsule: {
+    borderRadius: 26,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  capsuleShadow: {
+    borderRadius: 26,
+    elevation: 6,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+  },
+  capsuleRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    paddingHorizontal: 4,
+    paddingVertical: 4,
+  },
+  capsuleButton: {
+    alignItems: "center",
+    height: MIN_TOUCH,
+    justifyContent: "center",
+    minWidth: MIN_TOUCH,
+  },
+  capsuleButtonWide: {
+    minWidth: 72,
+  },
+  disabled: {
+    opacity: 0.35,
+  },
+  zoomLabel: {
+    ...type.subheadline,
+    fontVariant: ["tabular-nums"],
+    fontWeight: "600",
   },
 });

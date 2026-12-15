@@ -1,0 +1,67 @@
+import { fireEvent, render, screen } from "@testing-library/react-native";
+
+jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
+
+jest.mock("../../src/features/settings/SettingsContext", () => ({
+  useAppSettings: () => ({
+    palette: {
+      screenBackground: "#F2F2F7",
+      surfaceBackground: "#FFFFFF",
+      surfaceStrong: "#EEE",
+      border: "#C6C6C8",
+      separator: "#C6C6C8",
+      textPrimary: "#000",
+      textSecondary: "#666",
+      textTertiary: "#999",
+      accent: "#007AFF",
+      danger: "#FF3B30",
+      scrim: "rgba(0,0,0,0.4)",
+      pressedBackground: "#DDD",
+    },
+  }),
+}));
+
+jest.mock("../../src/features/playlists/playlistRepository", () => ({
+  playlistRepository: { listPlaylists: jest.fn(async () => []) },
+}));
+
+jest.mock("../../src/features/download/downloadService", () => ({
+  downloadService: { deleteSong: jest.fn(async () => {}) },
+}));
+
+jest.mock("react-native/Libraries/Utilities/Platform", () => {
+  const platform = jest.requireActual("react-native/Libraries/Utilities/Platform");
+  return { ...platform, OS: "ios", select: (o: Record<string, unknown>) => o.ios ?? o.default };
+});
+
+import { downloadService } from "../../src/features/download/downloadService";
+import { SongActionSheet } from "../../src/ui/songs/SongActionSheet";
+
+const song = {
+  id: "m45",
+  title: "都ぞ弥生",
+  updatedAt: "2026-02-17T00:00:00Z",
+  audio: { vocalMp3Url: "v.mp3", pianoMp3Url: "p.mid", defaultSource: "vocal" as const },
+  lyrics: { htmlUrl: "l.html" },
+  score: { pdfUrl: "s.pdf" },
+};
+
+describe("SongActionSheet", () => {
+  it("asks before deleting a downloaded song", () => {
+    render(
+      <SongActionSheet
+        song={song}
+        onClose={jest.fn()}
+        onPlay={jest.fn()}
+        downloadState={{ badge: "保存済み", canDownload: false, canRetry: false, canCancel: false, canDelete: true }}
+      />
+    );
+
+    fireEvent.press(screen.getByTestId("song-action-delete-download"));
+    expect(downloadService.deleteSong).not.toHaveBeenCalled();
+    expect(screen.getByText("ダウンロードを削除しますか？")).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId("song-action-delete-download-confirm"));
+    expect(downloadService.deleteSong).toHaveBeenCalledWith("m45");
+  });
+});

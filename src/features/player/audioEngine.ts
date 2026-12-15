@@ -11,6 +11,7 @@ import {
 import { buildMidiSchedule } from "./midiParser";
 import { MidiTimbre, WebMidiEngine } from "./webMidiEngine";
 import { prepareWebPlaybackSession } from "./webPlaybackSession";
+import { DEFAULT_DRUM_MODE, DrumMode, melodyNotesOnly } from "../../domain/midiPercussion";
 
 type BackendType = "expo" | "web-midi" | "native-midi";
 
@@ -31,6 +32,10 @@ export type PlaybackSnapshot = {
   canControlTempo: boolean;
   canControlTimbre: boolean;
   canControlOctave: boolean;
+  /** Drum part handling (web MIDI only for now). */
+  drumMode: DrumMode;
+  hasDrums: boolean;
+  canControlDrums: boolean;
 };
 
 export class AudioEngine {
@@ -50,6 +55,9 @@ export class AudioEngine {
     canControlTempo: false,
     canControlTimbre: false,
     canControlOctave: false,
+    drumMode: DEFAULT_DRUM_MODE,
+    hasDrums: false,
+    canControlDrums: false,
   };
   private listeners = new Set<(snapshot: PlaybackSnapshot) => void>();
   private webMidi: WebMidiEngine;
@@ -75,6 +83,9 @@ export class AudioEngine {
       this.snapshot = {
         ...this.snapshot,
         backend: "web-midi",
+        drumMode: snapshot.drumMode,
+        hasDrums: snapshot.hasDrums,
+        canControlDrums: true,
         isPlaying: snapshot.isPlaying,
         uri: snapshot.uri,
         error: snapshot.error,
@@ -101,6 +112,7 @@ export class AudioEngine {
       this.snapshot = {
         ...this.snapshot,
         backend: "native-midi",
+        canControlDrums: false,
         isPlaying: snapshot.isPlaying,
         uri: snapshot.uri,
         error: snapshot.error,
@@ -150,6 +162,7 @@ export class AudioEngine {
       canControlTempo: false,
       canControlTimbre: false,
       canControlOctave: false,
+      canControlDrums: false,
     };
     this.emit();
   };
@@ -184,7 +197,7 @@ export class AudioEngine {
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     const schedule = buildMidiSchedule(bytes);
-    return schedule.notes.map((note) => ({
+    return melodyNotesOnly(schedule.notes).map((note) => ({
       noteNumber: note.noteNumber,
       startSec: note.startSec,
       endSec: note.endSec,
@@ -430,6 +443,12 @@ export class AudioEngine {
     }
     if (this.activeBackend === "native-midi") {
       await this.nativeMidi.setTimbre(timbre);
+    }
+  }
+
+  async setDrumMode(drumMode: DrumMode) {
+    if (this.activeBackend === "web-midi") {
+      await this.webMidi.setDrumMode(drumMode);
     }
   }
 

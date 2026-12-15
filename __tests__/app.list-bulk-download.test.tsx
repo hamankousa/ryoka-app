@@ -108,6 +108,7 @@ describe("ListTabScreen bulk download", () => {
       expect(screen.getByText("都ぞ弥生")).toBeTruthy();
     });
 
+    fireEvent.press(screen.getByTestId("list-bulk-menu"));
     fireEvent.press(screen.getByTestId("list-bulk-download"));
     expect(downloadService.downloadSongsBulk).toHaveBeenCalledTimes(1);
   });

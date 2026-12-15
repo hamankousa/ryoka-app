@@ -30,6 +30,8 @@ function createWebMidiStub() {
     timbre: "triangle",
     octaveShift: 0,
     loopEnabled: false,
+    drumMode: "taiko",
+    hasDrums: false,
   };
   return {
     play: jest.fn(async () => {}),

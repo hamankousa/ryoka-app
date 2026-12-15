@@ -109,7 +109,56 @@ describe("SearchTabScreen download", () => {
       expect(screen.getByText("都ぞ弥生")).toBeTruthy();
     });
 
-    fireEvent.press(screen.getByText("DL"));
+    fireEvent.press(screen.getByTestId("song-more-m45"));
+    fireEvent.press(screen.getByTestId("song-action-download"));
     expect(downloadService.downloadSong).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SearchTabScreen filters", () => {
+  it("filters by keyword and era, shows an empty state, and clears the filters", async () => {
+    const SearchTabScreen = require("../app/(tabs)/search").default;
+    render(<SearchTabScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText("都ぞ弥生")).toBeTruthy();
+    });
+    expect(screen.getByTestId("search-result-count").props.children).toBe("全1曲");
+
+    fireEvent.changeText(screen.getByTestId("search-input"), "存在しない曲");
+    expect(screen.queryByText("都ぞ弥生")).toBeNull();
+    expect(screen.getByText("見つかりませんでした")).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId("search-clear-filters"));
+    expect(screen.getByText("都ぞ弥生")).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId("search-era-t"));
+    expect(screen.queryByText("都ぞ弥生")).toBeNull();
+
+    fireEvent.press(screen.getByTestId("search-era-m"));
+    expect(screen.getByText("都ぞ弥生")).toBeTruthy();
+    expect(screen.getByTestId("search-result-count").props.children).toBe("1曲");
+    fireEvent.press(screen.getByTestId("search-year-m45"));
+    expect(screen.getByText("都ぞ弥生")).toBeTruthy();
+  });
+
+  it("plays with the visible results as the queue", async () => {
+    const SearchTabScreen = require("../app/(tabs)/search").default;
+    const { playSongWithQueue } = require("../src/features/player/globalPlayer");
+    render(<SearchTabScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText("都ぞ弥生")).toBeTruthy();
+    });
+    fireEvent.press(screen.getByTestId("song-row-m45"));
+    fireEvent.press(screen.getByTestId("play-choice-vocal"));
+    await waitFor(() => {
+      expect(playSongWithQueue).toHaveBeenCalledWith(
+        [expect.objectContaining({ id: "m45" })],
+        expect.objectContaining({ id: "m45" }),
+        "vocal",
+        true
+      );
+    });
   });
 });

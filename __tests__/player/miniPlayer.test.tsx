@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 import { StyleSheet } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -65,30 +65,26 @@ describe("MiniPlayer", () => {
     expect(resolveSheetDragOffset(-10, -50)).toBe(0);
   });
 
-  it("dismisses sheet gesture when distance or velocity threshold is exceeded", () => {
+  it("dismisses the sheet from where a flick would land, not where the finger let go", () => {
+    // dragged past half of the sheet
     expect(
-      shouldDismissSheetGesture({
-        translationY: 160,
-        velocityY: 0,
-        translationX: 0,
-        velocityX: 0,
-      })
+      shouldDismissSheetGesture({ translationY: 400, velocityY: 0, translationX: 0, velocityX: 0, extent: 700 })
     ).toBe(true);
+    // short but fast flick down (1.2 px/ms) is projected past half way
     expect(
-      shouldDismissSheetGesture({
-        translationY: 0,
-        velocityY: 0,
-        translationX: 120,
-        velocityX: 0.2,
-      })
+      shouldDismissSheetGesture({ translationY: 60, velocityY: 1.2, translationX: 0, velocityX: 0, extent: 700 })
     ).toBe(true);
+    // edge swipe to the right still closes
     expect(
-      shouldDismissSheetGesture({
-        translationY: 20,
-        velocityY: 0.3,
-        translationX: 20,
-        velocityX: 0.2,
-      })
+      shouldDismissSheetGesture({ translationY: 0, velocityY: 0, translationX: 120, velocityX: 0.2, extent: 700 })
+    ).toBe(true);
+    // small, slow movement springs back
+    expect(
+      shouldDismissSheetGesture({ translationY: 20, velocityY: 0.3, translationX: 20, velocityX: 0.2, extent: 700 })
+    ).toBe(false);
+    // long drag followed by an upward flick cancels
+    expect(
+      shouldDismissSheetGesture({ translationY: 300, velocityY: -1.5, translationX: 0, velocityX: 0, extent: 700 })
     ).toBe(false);
   });
 
@@ -100,21 +96,76 @@ describe("MiniPlayer", () => {
     expect(props.onExpand).toHaveBeenCalledTimes(1);
   });
 
-  it("calls onCollapse from expanded modal", () => {
+  it("calls onCollapse from expanded modal once the sheet has moved away", async () => {
     const props = baseProps();
     renderPlayer(<MiniPlayer {...props} isExpanded />);
 
     fireEvent.press(screen.getByTestId("mini-player-collapse-touch"));
-    expect(props.onCollapse).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(props.onCollapse).toHaveBeenCalledTimes(1));
   });
 
   it("renders scroll container in expanded modal", () => {
     const props = baseProps();
-    renderPlayer(<MiniPlayer {...props} isExpanded />);
+    renderPlayer(<MiniPlayer {...props} songId="m45" isExpanded />);
 
     expect(screen.getByTestId("mini-player-expanded-scroll")).toBeTruthy();
     expect(screen.getByTestId("mini-player-drag-handle-touch")).toBeTruthy();
-    expect(screen.getByTestId("mini-player-lyrics-resize-handle")).toBeTruthy();
+    expect(screen.getByTestId("mini-player-lyrics-panel")).toBeTruthy();
+    expect(screen.getByTestId("mini-player-queue-toggle")).toBeTruthy();
+  });
+
+  it("shows the lyrics straight away, without cover art, and changes their size", () => {
+    const props = baseProps();
+    renderPlayer(<MiniPlayer {...props} songId="m45" isExpanded />);
+
+    expect(screen.getByTestId("mini-player-lyrics-panel")).toBeTruthy();
+    expect(screen.queryByTestId("mini-player-artwork")).toBeNull();
+    expect(screen.getByText("文字 中")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("mini-player-lyrics-size"));
+    expect(screen.getByText("文字 大")).toBeTruthy();
+  });
+
+  it("opens the lyrics from the collapsed player's lyrics button", () => {
+    const props = baseProps();
+    renderPlayer(<MiniPlayer {...props} isExpanded={false} />);
+
+    fireEvent.press(screen.getByTestId("mini-player-collapsed-lyrics"));
+    expect(props.onExpand).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows what plays next and jumps to a queued song", () => {
+    const props = baseProps();
+    const onPlayQueueIndex = jest.fn();
+    renderPlayer(
+      <MiniPlayer
+        {...props}
+        songId="m45"
+        isExpanded
+        queue={[
+          { song: { id: "t2", title: "時潮の歌", yearLabel: "大正二年寮歌" }, index: 3 },
+          { song: { id: "s5", title: "瓔珞みがく", yearLabel: "昭和五年寮歌" }, index: 4 },
+        ]}
+        onPlayQueueIndex={onPlayQueueIndex}
+      />
+    );
+
+    fireEvent.press(screen.getByTestId("mini-player-queue-toggle"));
+    expect(screen.getByTestId("mini-player-queue-panel")).toBeTruthy();
+    expect(screen.getByText("瓔珞みがく")).toBeTruthy();
+    fireEvent.press(screen.getByTestId("mini-player-queue-4"));
+    expect(onPlayQueueIndex).toHaveBeenCalledWith(4);
+
+    fireEvent.press(screen.getByTestId("mini-player-queue-toggle"));
+    expect(screen.getByTestId("mini-player-lyrics-panel")).toBeTruthy();
+  });
+
+  it("opens the song menu from the Now Playing screen", () => {
+    const props = baseProps();
+    const onMore = jest.fn();
+    renderPlayer(<MiniPlayer {...props} isExpanded onMore={onMore} />);
+
+    fireEvent.press(screen.getByTestId("mini-player-more"));
+    expect(onMore).toHaveBeenCalledTimes(1);
   });
 
   it("keeps top safe-area padding on expanded sheet", () => {
@@ -141,11 +192,21 @@ describe("MiniPlayer", () => {
     expect(props.onOctaveShiftChange).toHaveBeenCalledWith(1);
   });
 
-  it("seeks from collapsed seek bar", () => {
+  it("plays and pauses from the collapsed player", () => {
     const props = baseProps();
     renderPlayer(<MiniPlayer {...props} isExpanded={false} />);
 
-    const track = screen.getByTestId("mini-player-collapsed-seek-track");
+    fireEvent.press(screen.getByTestId("mini-player-collapsed-play"));
+    expect(props.onPlayPause).toHaveBeenCalledTimes(1);
+    fireEvent.press(screen.getByTestId("mini-player-collapsed-next"));
+    expect(props.onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("seeks by tapping the expanded scrubber", () => {
+    const props = baseProps();
+    renderPlayer(<MiniPlayer {...props} isExpanded />);
+
+    const track = screen.getByTestId("mini-player-seek-track");
     fireEvent(track, "layout", { nativeEvent: { layout: { width: 200 } } });
     fireEvent.press(track, { nativeEvent: { locationX: 50 } });
 
@@ -154,39 +215,24 @@ describe("MiniPlayer", () => {
 
   it("does not seek when touch event has no locationX", () => {
     const props = baseProps();
-    renderPlayer(<MiniPlayer {...props} isExpanded={false} />);
+    renderPlayer(<MiniPlayer {...props} isExpanded />);
 
-    const track = screen.getByTestId("mini-player-collapsed-seek-track");
+    const track = screen.getByTestId("mini-player-seek-track");
     fireEvent(track, "layout", { nativeEvent: { layout: { width: 200 } } });
     fireEvent.press(track, { nativeEvent: {} });
 
     expect(props.onSeek).not.toHaveBeenCalled();
   });
 
-  it("positions transport controls by center-relative anchors", () => {
+  it("gives every transport control at least a 44pt touch target", () => {
     const props = baseProps();
     renderPlayer(<MiniPlayer {...props} isExpanded />);
 
-    const shuffleStyle = StyleSheet.flatten(screen.getByTestId("mini-player-shuffle").props.style);
-    const prevStyle = StyleSheet.flatten(screen.getByTestId("mini-player-prev").props.style);
-    const playStyle = StyleSheet.flatten(screen.getByTestId("mini-player-play-pause").props.style);
-    const nextStyle = StyleSheet.flatten(screen.getByTestId("mini-player-next").props.style);
-    const loopStyle = StyleSheet.flatten(screen.getByTestId("mini-player-loop").props.style);
-
-    expect(playStyle.left).toBe("50%");
-    expect(playStyle.marginLeft).toBe(-36);
-
-    expect(prevStyle.left).toBe("50%");
-    expect(nextStyle.left).toBe("50%");
-    const prevCenterOffset = prevStyle.marginLeft + 26;
-    const nextCenterOffset = nextStyle.marginLeft + 26;
-    expect(prevCenterOffset).toBe(-nextCenterOffset);
-
-    expect(shuffleStyle.left).toBe("50%");
-    expect(shuffleStyle.marginLeft).toBeLessThan(prevStyle.marginLeft);
-
-    expect(loopStyle.left).toBe("50%");
-    expect(loopStyle.marginLeft).toBeGreaterThan(nextStyle.marginLeft);
+    for (const id of ["mini-player-shuffle", "mini-player-prev", "mini-player-play-pause", "mini-player-next", "mini-player-loop"]) {
+      const style = StyleSheet.flatten(screen.getByTestId(id).props.style);
+      expect(style.width).toBeGreaterThanOrEqual(44);
+      expect(style.height).toBeGreaterThanOrEqual(44);
+    }
   });
 
   it("toggles shuffle from expanded controls", () => {
@@ -214,5 +260,22 @@ describe("MiniPlayer", () => {
     renderPlayer(<MiniPlayer {...props} isExpanded />);
 
     expect(screen.queryByTestId("mini-player-midi-pitch-guide")).toBeNull();
+  });
+
+  it("offers the drum sound choice only for songs with a drum part", () => {
+    const props = baseProps();
+    const onDrumModeChange = jest.fn();
+    const { rerender } = renderPlayer(<MiniPlayer {...props} isExpanded canControlDrums hasDrums={false} />);
+    expect(screen.queryByTestId("mini-player-drum-setting")).toBeNull();
+
+    rerender(
+      <SafeAreaProvider
+        initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 44, right: 0, bottom: 34, left: 0 } }}
+      >
+        <MiniPlayer {...props} isExpanded canControlDrums hasDrums drumMode="taiko" onDrumModeChange={onDrumModeChange} />
+      </SafeAreaProvider>
+    );
+    fireEvent.press(screen.getByTestId("drum-option-off"));
+    expect(onDrumModeChange).toHaveBeenCalledWith("off");
   });
 });

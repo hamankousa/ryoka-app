@@ -24,6 +24,23 @@ jest.mock("../src/features/settings/SettingsContext", () => ({
   }),
 }));
 
+jest.mock("../src/features/player/audioEngine", () => ({
+  audioEngine: {
+    getSnapshot: () => ({ isPlaying: false }),
+    subscribe: () => () => {},
+  },
+}));
+
+jest.mock("../src/features/player/globalPlayer", () => ({
+  playSongWithQueue: jest.fn(async () => {}),
+}));
+
+jest.mock("../src/features/playlists/playlistRepository", () => ({
+  playlistRepository: {
+    listPlaylists: jest.fn(async () => [{ id: "pl-1", name: "通学", items: [] }]),
+  },
+}));
+
 jest.mock("../src/features/songs/loadSongs", () => ({
   loadSongs: jest.fn(async () => ({
     version: "1",

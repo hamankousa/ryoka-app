@@ -1,57 +1,33 @@
-import { useRouter } from "expo-router";
-import Constants from "expo-constants";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Easing, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import * as ExpoRouter from "expo-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { StyleSheet, View } from "react-native";
 
+import { SongManifestItem } from "../../src/domain/manifest";
+import * as globalPlayer from "../../src/features/player/globalPlayer";
+import { AudioSource } from "../../src/features/player/playerStore";
 import { useAppSettings } from "../../src/features/settings/SettingsContext";
+import { pickSongOfTheDay } from "../../src/features/songs/dailyPick";
+import { loadSongs } from "../../src/features/songs/loadSongs";
+import { useSongLibraryState } from "../../src/features/songs/useSongLibraryState";
+import { getEraKey, getEraLabel } from "../../src/features/songs/yearFilters";
 import { createManifestRepository } from "../../src/infra/manifestRepository";
-import { ScreenAtmosphere } from "../../src/ui/layout/ScreenAtmosphere";
-
-const QUICK_ACTIONS = [
-  { href: "/search", title: "検索", subtitle: "曲名・作歌作曲・年度から探す", accent: "#0284C7" },
-  { href: "/list", title: "一覧", subtitle: "元号ごとに寮歌をたどる", accent: "#2563EB" },
-  { href: "/library", title: "ライブラリ", subtitle: "ダウンロード済みの曲を管理", accent: "#0E7490" },
-  { href: "/playlists", title: "プレイリスト", subtitle: "再生キューを作成・共有", accent: "#0F766E" },
-  { href: "/settings", title: "設定", subtitle: "表示・再生・検索挙動をカスタマイズ", accent: "#0EA5E9" },
-  { href: "/legal", title: "法務", subtitle: "プライバシーと著作権の案内", accent: "#0891B2" },
-] as const;
-
-const TECH_SPECS = [
-  { label: "アーキテクチャ", value: "Expo Router + Domain/Feature/Infra/UI 分割" },
-  { label: "対象", value: "iOS / Android / Web" },
-  { label: "主要技術", value: "Expo SDK 54, React Native, TypeScript" },
-  { label: "音声", value: "expo-av + Web MIDI(ブラウザ音源)" },
-  { label: "データ配信", value: "ryoka-content(manifest/audio/lyrics/score)" },
-] as const;
-
-const REPOSITORIES = [
-  {
-    name: "ryoka-app",
-    subtitle: "アプリ本体（UI/再生/検索/設定）",
-    url: "https://github.com/hamankousa/ryoka-app",
-    accent: "#0284C7",
-  },
-  {
-    name: "ryoka-content",
-    subtitle: "コンテンツ（音源/歌詞/楽譜/manifest）",
-    url: "https://github.com/hamankousa/ryoka-content",
-    accent: "#0E7490",
-  },
-] as const;
+import { Text } from "../../src/ui/fonts/Text";
+import { IconifyIcon } from "../../src/ui/icons/IconifyIcon";
+import { GroupedSection } from "../../src/ui/ios/GroupedSection";
+import { ICON_ROW_SEPARATOR_INSET, ListRow } from "../../src/ui/ios/ListRow";
+import { Screen } from "../../src/ui/ios/Screen";
+import { Tappable } from "../../src/ui/ios/Tappable";
+import { MIN_TOUCH, PAGE_INSET, type } from "../../src/ui/ios/typography";
+import { ERA_COLORS, SongArtwork } from "../../src/ui/songs/SongArtwork";
+import { SongActionSheet } from "../../src/ui/songs/SongActionSheet";
+import { usePlayChoice } from "../../src/ui/songs/PlayChoice";
+import { SongCard } from "../../src/ui/songs/SongCard";
+import { SHELF_GAP, Shelf } from "../../src/ui/ios/Shelf";
+import { useRecentlyPlayed } from "../../src/features/history/useRecentlyPlayed";
+import { buildEraShelves, resolveSongIds } from "../../src/features/songs/shelves";
 
 const manifestRepository = createManifestRepository({});
-
-const appConfig = (Constants.expoConfig?.extra ?? {}) as {
-  appUpdatedAt?: string;
-};
-const APP_UPDATED_AT = appConfig.appUpdatedAt ?? null;
-const APP_VERSION = Constants.expoConfig?.version ?? "-";
-
-type UpdateInfo = {
-  contentVersion: string;
-  contentUpdatedAt: string | null;
-  errorMessage: string | null;
-};
+const CARD_SIZE = 148;
 
 const isTestEnv = (() => {
   const withProcess = globalThis as typeof globalThis & {
@@ -60,363 +36,289 @@ const isTestEnv = (() => {
   return withProcess.process?.env?.NODE_ENV === "test";
 })();
 
-function toTime(value: string | null) {
-  if (!value) {
-    return Number.NaN;
-  }
-  return new Date(value).getTime();
-}
-
-function resolveLatestContentUpdatedAt(values: string[]) {
-  let latest: string | null = null;
-  for (const value of values) {
-    if (Number.isNaN(toTime(value))) {
-      continue;
-    }
-    if (!latest || toTime(value) > toTime(latest)) {
-      latest = value;
-    }
-  }
-  return latest;
-}
-
-function formatUpdatedAtLabel(value: string | null) {
-  if (!value) {
-    return "未設定";
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  return new Intl.DateTimeFormat("ja-JP", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+function navigate(href: string) {
+  const router = (ExpoRouter as { router?: typeof ExpoRouter.router }).router;
+  router?.push(href as never);
 }
 
 export default function HomeTabScreen() {
-  const router = useRouter();
   const { palette } = useAppSettings();
-  const heroAnim = useRef(new Animated.Value(0)).current;
-  const actionAnims = useRef(QUICK_ACTIONS.map(() => new Animated.Value(0))).current;
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(
-    isTestEnv
-      ? {
-          contentVersion: "-",
-          contentUpdatedAt: null,
-          errorMessage: null,
-        }
-      : null
-  );
-
-  useEffect(() => {
-    heroAnim.setValue(0);
-    for (const value of actionAnims) {
-      value.setValue(0);
-    }
-    Animated.sequence([
-      Animated.timing(heroAnim, {
-        toValue: 1,
-        duration: 260,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.stagger(
-        70,
-        actionAnims.map((value) =>
-          Animated.timing(value, {
-            toValue: 1,
-            duration: 220,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-          })
-        )
-      ),
-    ]).start();
-  }, [actionAnims, heroAnim]);
+  const library = useSongLibraryState();
+  const playChoice = usePlayChoice();
+  const [songs, setSongs] = useState<SongManifestItem[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [menuSong, setMenuSong] = useState<SongManifestItem | null>(null);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isTestEnv) {
       return;
     }
-    let active = true;
-    const load = async () => {
-      try {
-        const manifest = await manifestRepository.getManifest();
-        if (!active) {
-          return;
+    let mounted = true;
+    loadSongs(manifestRepository)
+      .then((result) => {
+        if (mounted) {
+          setSongs(result.songs);
         }
-        setUpdateInfo({
-          contentVersion: manifest.version,
-          contentUpdatedAt: resolveLatestContentUpdatedAt(manifest.songs.map((song) => song.updatedAt)),
-          errorMessage: null,
-        });
-      } catch (error) {
-        if (!active) {
-          return;
+      })
+      .catch((error) => {
+        if (mounted) {
+          setLoadError(error instanceof Error ? error.message : "曲の読み込みに失敗しました。");
         }
-        setUpdateInfo({
-          contentVersion: "-",
-          contentUpdatedAt: null,
-          errorMessage: error instanceof Error ? error.message : "更新情報の取得に失敗しました。",
-        });
-      }
-    };
-    void load();
+      });
     return () => {
-      active = false;
+      mounted = false;
     };
   }, []);
 
-  const heroAnimatedStyle = {
-    opacity: heroAnim,
-    transform: [
-      {
-        translateY: heroAnim.interpolate({
-          inputRange: [0, 1],
-          outputRange: [16, 0],
-        }),
-      },
-    ],
-  } as const;
+  const songOfTheDay = useMemo(() => pickSongOfTheDay(songs, new Date()), [songs]);
+  const recentIds = useRecentlyPlayed(!isTestEnv);
+  const recentlyPlayed = useMemo(() => resolveSongIds(recentIds, songs).slice(0, 15), [recentIds, songs]);
+  const eraShelves = useMemo(() => buildEraShelves(songs), [songs]);
 
-  const dynamicStyles = useMemo(
-    () =>
-      StyleSheet.create({
-        actionCard: {
-          backgroundColor: palette.surfaceBackground,
-          borderColor: palette.border,
-        },
-        actionSubtitle: {
-          color: palette.textSecondary,
-        },
-        actionTitle: {
-          color: palette.textPrimary,
-        },
-        container: {
-          backgroundColor: palette.screenBackground,
-        },
-        eyebrow: {
-          color: palette.accent,
-        },
-        hero: {
-          backgroundColor: palette.surfaceBackground,
-          borderColor: palette.border,
-        },
-        subtitle: {
-          color: palette.textSecondary,
-        },
-        infoCard: {
-          backgroundColor: palette.surfaceBackground,
-          borderColor: palette.border,
-        },
-        infoHeading: {
-          color: palette.textPrimary,
-        },
-        infoLabel: {
-          color: palette.textSecondary,
-        },
-        infoValue: {
-          color: palette.textPrimary,
-        },
-        linkSubtitle: {
-          color: palette.textSecondary,
-        },
-        linkTitle: {
-          color: palette.textPrimary,
-        },
-      }),
-    [palette]
+  const renderCards = (items: SongManifestItem[], prefix: string) =>
+    items.map((song) => (
+      <SongCard
+        key={song.id}
+        testID={`${prefix}-${song.id}`}
+        song={song}
+        size={CARD_SIZE}
+        isCurrent={library.currentSongId === song.id}
+        isPlaying={library.isPlaying}
+        onPress={() =>
+          playChoice.ask({ title: song.title, songId: song.id }, (source) => void play(song, source, items))
+        }
+        onMore={() => setMenuSong(song)}
+      />
+    ));
+
+  const play = useCallback(
+    async (song: SongManifestItem, source: AudioSource = "vocal", queue: SongManifestItem[] = songs) => {
+      try {
+        await globalPlayer.playSongWithQueue(queue.length > 0 ? queue : [song], song, source, true);
+        setPlaybackError(null);
+      } catch (error) {
+        setPlaybackError(error instanceof Error ? error.message : "再生に失敗しました。");
+      }
+    },
+    [songs],
   );
 
   return (
-    <ScrollView
-      style={[styles.container, dynamicStyles.container]}
-      contentContainerStyle={styles.containerContent}
-      showsVerticalScrollIndicator={false}
-    >
-      <ScreenAtmosphere palette={palette} />
-      <View style={styles.inner}>
-        <Animated.View style={[styles.hero, dynamicStyles.hero, heroAnimatedStyle]}>
-          <Text style={[styles.eyebrow, dynamicStyles.eyebrow]}>KEITEKI RYOKA</Text>
-          <Text style={[styles.subtitle, dynamicStyles.subtitle]}>
-            ホームから各機能へ移動できます。設定画面で表示や再生挙動を切り替え可能です。
+    <Screen title="恵迪寮 寮歌" subtitle={songs.length > 0 ? `${songs.length}曲を収録` : undefined}>
+      {songOfTheDay ? (
+        <View style={styles.sectionWrap}>
+          <Text accessibilityRole="header" style={[styles.sectionHeader, { color: palette.textSecondary }]}>
+            今日の一曲
           </Text>
-        </Animated.View>
-
-        <View style={styles.actions}>
-          {QUICK_ACTIONS.map((action, index) => {
-            const value = actionAnims[index];
-            return (
-              <Animated.View
-                key={action.href}
-                style={{
-                  opacity: value,
-                  transform: [
-                    {
-                      translateY: value.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [14, 0],
-                      }),
-                    },
-                  ],
-                }}
-              >
-                <Pressable
-                  style={[styles.actionCard, dynamicStyles.actionCard, { borderColor: action.accent }]}
-                  onPress={() => router.push(action.href)}
-                >
-                  <Text style={[styles.actionTitle, dynamicStyles.actionTitle]}>{action.title}</Text>
-                  <Text style={[styles.actionSubtitle, dynamicStyles.actionSubtitle]}>{action.subtitle}</Text>
-                </Pressable>
-              </Animated.View>
-            );
-          })}
-        </View>
-
-        <View style={[styles.infoCard, dynamicStyles.infoCard]}>
-          <Text style={[styles.infoHeading, dynamicStyles.infoHeading]}>技術仕様</Text>
-          {TECH_SPECS.map((item) => (
-            <View key={item.label} style={styles.infoRow}>
-              <Text style={[styles.infoLabel, dynamicStyles.infoLabel]}>{item.label}</Text>
-              <Text style={[styles.infoValue, dynamicStyles.infoValue]}>{item.value}</Text>
+          <View style={[styles.featured, { backgroundColor: ERA_COLORS[getEraKey(songOfTheDay.id)] }]}>
+            <View style={styles.featuredArt}>
+              <SongArtwork songId={songOfTheDay.id} size={96} />
             </View>
-          ))}
+            <View style={styles.featuredTexts}>
+              <Text style={styles.featuredEra}>{getEraLabel(getEraKey(songOfTheDay.id))}</Text>
+              <Text style={styles.featuredTitle} numberOfLines={2}>
+                {songOfTheDay.title}
+              </Text>
+              <Text style={styles.featuredSub} numberOfLines={1}>
+                {songOfTheDay.yearLabel ?? ""}
+              </Text>
+              <View style={styles.featuredActions}>
+                <Tappable
+                  testID="home-song-of-the-day"
+                  accessibilityLabel={`今日の一曲「${songOfTheDay.title}」を再生`}
+                  feedback="scale"
+                  style={styles.featuredLyricsTouch}
+                  onPress={() =>
+                    playChoice.ask(
+                      { title: songOfTheDay.title, songId: songOfTheDay.id },
+                      (source) => void play(songOfTheDay, source),
+                    )
+                  }
+                >
+                  <View style={styles.featuredPlay}>
+                    <IconifyIcon name="play" size={16} color="#000000" />
+                    <Text style={styles.featuredPlayLabel}>再生</Text>
+                  </View>
+                </Tappable>
+                <Tappable
+                  testID="home-song-of-the-day-lyrics"
+                  accessibilityLabel={`${songOfTheDay.title}の歌詞を見る`}
+                  feedback="scale"
+                  style={styles.featuredLyricsTouch}
+                  onPress={() => navigate(`/lyrics/${songOfTheDay.id}`)}
+                >
+                  <View style={styles.featuredLyrics}>
+                    <IconifyIcon name="lyrics" size={16} color="#FFFFFF" />
+                    <Text style={styles.featuredLyricsLabel}>歌詞</Text>
+                  </View>
+                </Tappable>
+              </View>
+            </View>
+          </View>
         </View>
+      ) : null}
 
-        <View style={[styles.infoCard, dynamicStyles.infoCard]}>
-          <Text style={[styles.infoHeading, dynamicStyles.infoHeading]}>更新情報</Text>
-          <View style={styles.infoRow}>
-            <Text style={[styles.infoLabel, dynamicStyles.infoLabel]}>アプリバージョン</Text>
-            <Text style={[styles.infoValue, dynamicStyles.infoValue]}>{APP_VERSION}</Text>
-          </View>
-          <View style={styles.infoRow}>
-            <Text style={[styles.infoLabel, dynamicStyles.infoLabel]}>アプリ更新日時</Text>
-            <Text style={[styles.infoValue, dynamicStyles.infoValue]}>{formatUpdatedAtLabel(APP_UPDATED_AT)}</Text>
-          </View>
-          <View style={styles.infoRow}>
-            <Text style={[styles.infoLabel, dynamicStyles.infoLabel]}>コンテンツバージョン</Text>
-            <Text style={[styles.infoValue, dynamicStyles.infoValue]}>{updateInfo?.contentVersion ?? "読込中..."}</Text>
-          </View>
-          <View style={styles.infoRow}>
-            <Text style={[styles.infoLabel, dynamicStyles.infoLabel]}>コンテンツ更新日時</Text>
-            <Text style={[styles.infoValue, dynamicStyles.infoValue]}>
-              {updateInfo ? formatUpdatedAtLabel(updateInfo.contentUpdatedAt) : "読込中..."}
-            </Text>
-          </View>
-          {updateInfo?.errorMessage ? (
-            <Text style={[styles.infoValue, dynamicStyles.infoLabel]}>{updateInfo.errorMessage}</Text>
-          ) : null}
-        </View>
+      {loadError ? <Text style={[styles.message, { color: palette.danger }]}>{loadError}</Text> : null}
+      {playbackError ? (
+        <Text style={[styles.message, { color: palette.danger }]}>再生できませんでした: {playbackError}</Text>
+      ) : null}
 
-        <View style={[styles.infoCard, dynamicStyles.infoCard]}>
-          <Text style={[styles.infoHeading, dynamicStyles.infoHeading]}>GitHub</Text>
-          {REPOSITORIES.map((repo) => (
-            <Pressable
-              key={repo.name}
-              style={[styles.linkCard, { borderColor: repo.accent }]}
-              onPress={() => {
-                void Linking.openURL(repo.url);
-              }}
-            >
-              <Text style={[styles.linkTitle, dynamicStyles.linkTitle]}>{repo.name}</Text>
-              <Text style={[styles.linkSubtitle, dynamicStyles.linkSubtitle]}>{repo.subtitle}</Text>
-              <Text style={[styles.linkUrl, { color: repo.accent }]}>{repo.url}</Text>
-            </Pressable>
-          ))}
-        </View>
-      </View>
-    </ScrollView>
+      {recentlyPlayed.length > 0 ? (
+        <Shelf title="最近再生した曲" testID="home-shelf-recent" snapInterval={CARD_SIZE + SHELF_GAP}>
+          {renderCards(recentlyPlayed, "home-recent")}
+        </Shelf>
+      ) : null}
+
+      {eraShelves.map((shelf) => (
+        <Shelf
+          key={shelf.era}
+          title={shelf.title}
+          subtitle={`${shelf.songs.length}曲`}
+          testID={`home-shelf-era-${shelf.era}`}
+          seeAllTestID={`home-shelf-era-${shelf.era}-all`}
+          onSeeAll={() => navigate(`/list?era=${shelf.era}`)}
+          snapInterval={CARD_SIZE + SHELF_GAP}
+        >
+          {renderCards(shelf.songs, `home-era-${shelf.era}`)}
+        </Shelf>
+      ))}
+
+      <GroupedSection header="その他" separatorInset={ICON_ROW_SEPARATOR_INSET}>
+        <ListRow
+          title="曲を検索"
+          subtitle="曲名・作歌者・作曲者・年度で探す"
+          icon="tabSearch"
+          iconBackground="#007AFF"
+          accessory="chevron"
+          testID="home-link-search"
+          onPress={() => navigate("/search")}
+        />
+        <ListRow
+          title="曲一覧"
+          subtitle="元号ごとにすべての寮歌"
+          icon="tabList"
+          iconBackground="#5856D6"
+          accessory="chevron"
+          testID="home-link-list"
+          onPress={() => navigate("/list")}
+        />
+        <ListRow
+          title="プレイリスト"
+          subtitle="自分で並べた曲を続けて再生"
+          icon="playlist"
+          iconBackground="#FF2D55"
+          accessory="chevron"
+          testID="home-link-playlists"
+          onPress={() => navigate("/playlists")}
+        />
+        <ListRow
+          title="設定"
+          subtitle="表示・文字・再生"
+          icon="settings"
+          iconBackground="#8E8E93"
+          accessory="chevron"
+          testID="home-link-settings"
+          onPress={() => navigate("/settings")}
+        />
+      </GroupedSection>
+
+      {playChoice.sheet}
+      <SongActionSheet
+        song={menuSong}
+        onClose={() => setMenuSong(null)}
+        onPlay={(song, source) => void play(song, source)}
+        downloadState={menuSong ? library.getDownloadState(menuSong) : null}
+      />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  actionCard: {
-    borderRadius: 14,
-    borderWidth: 1,
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
+  sectionWrap: {
+    marginHorizontal: PAGE_INSET,
+    marginTop: 22,
   },
-  actions: {
-    gap: 10,
+  sectionHeader: {
+    ...type.footnote,
+    paddingBottom: 7,
+    paddingHorizontal: PAGE_INSET,
   },
-  actionSubtitle: {
-    fontSize: 13,
+  featured: {
+    alignItems: "center",
+    borderRadius: 22,
+    flexDirection: "row",
+    gap: 16,
+    padding: 16,
   },
-  actionTitle: {
-    fontSize: 17,
-    fontWeight: "700",
+  featuredArt: {
+    borderColor: "rgba(255,255,255,0.45)",
+    borderRadius: 18,
+    borderWidth: 1.5,
+    overflow: "hidden",
   },
-  container: {
+  featuredTexts: {
     flex: 1,
-    position: "relative",
-  },
-  containerContent: {
-    paddingBottom: 22,
-  },
-  inner: {
-    gap: 18,
-    paddingHorizontal: 18,
-    paddingTop: 20,
-  },
-  eyebrow: {
-    fontSize: 12,
-    fontWeight: "700",
-    letterSpacing: 1.5,
-  },
-  hero: {
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 18,
-  },
-  subtitle: {
-    fontSize: 14,
-    lineHeight: 21,
-  },
-  infoCard: {
-    borderRadius: 14,
-    borderWidth: 1,
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-  },
-  infoHeading: {
-    fontSize: 16,
-    fontWeight: "800",
-  },
-  infoRow: {
     gap: 2,
+    minWidth: 0,
   },
-  infoLabel: {
-    fontSize: 12,
-    fontWeight: "700",
+  featuredEra: {
+    ...type.footnote,
+    color: "rgba(255,255,255,0.85)",
+    fontWeight: "600",
   },
-  infoValue: {
-    fontSize: 13,
-    lineHeight: 18,
+  featuredTitle: {
+    ...type.title2,
+    color: "#FFFFFF",
   },
-  linkCard: {
-    borderRadius: 10,
-    borderWidth: 1,
+  featuredSub: {
+    ...type.subheadline,
+    color: "rgba(255,255,255,0.9)",
+  },
+  featuredActions: {
+    alignItems: "center",
+    columnGap: 8,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    marginTop: 8,
+  },
+  featuredLyricsTouch: {
+    justifyContent: "center",
+    minHeight: MIN_TOUCH,
+  },
+  featuredLyrics: {
+    alignItems: "center",
+    backgroundColor: "rgba(255,255,255,0.22)",
+    borderRadius: 18,
+    flexDirection: "row",
     gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    height: 36,
+    paddingHorizontal: 14,
   },
-  linkTitle: {
-    fontSize: 14,
-    fontWeight: "800",
-  },
-  linkSubtitle: {
-    fontSize: 12,
-  },
-  linkUrl: {
-    fontSize: 12,
+  featuredLyricsLabel: {
+    ...type.subheadline,
+    color: "#FFFFFF",
     fontWeight: "700",
+  },
+  featuredPlay: {
+    alignItems: "center",
+    alignSelf: "flex-start",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 18,
+    flexDirection: "row",
+    gap: 4,
+    height: 36,
+    justifyContent: "center",
+    paddingHorizontal: 16,
+  },
+  featuredPlayLabel: {
+    ...type.subheadline,
+    color: "#000000",
+    fontWeight: "700",
+  },
+  message: {
+    ...type.subheadline,
+    marginHorizontal: PAGE_INSET + 4,
+    marginTop: 12,
   },
 });

@@ -24,6 +24,23 @@ jest.mock("../src/features/settings/SettingsContext", () => ({
   }),
 }));
 
+jest.mock("../src/features/player/audioEngine", () => ({
+  audioEngine: {
+    getSnapshot: () => ({ isPlaying: false }),
+    subscribe: () => () => {},
+  },
+}));
+
+jest.mock("../src/features/player/globalPlayer", () => ({
+  playSongWithQueue: jest.fn(async () => {}),
+}));
+
+jest.mock("../src/features/playlists/playlistRepository", () => ({
+  playlistRepository: {
+    listPlaylists: jest.fn(async () => [{ id: "pl-1", name: "通学", items: [] }]),
+  },
+}));
+
 jest.mock("../src/features/songs/loadSongs", () => ({
   loadSongs: jest.fn(async () => ({
     version: "1",
@@ -93,5 +110,51 @@ describe("LibraryTabScreen download management", () => {
 
     fireEvent.press(screen.getByText("再試行"));
     expect(downloadService.retrySongDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists saved songs, plays them, and shows the playlist count", async () => {
+    const LibraryTabScreen = require("../app/(tabs)/library").default;
+    const { downloadService } = require("../src/features/download/downloadService");
+    const { playSongWithQueue } = require("../src/features/player/globalPlayer");
+    const entry = {
+      songId: "m45",
+      updatedAt: "2026-02-17T00:00:00Z",
+      downloadedAt: "2026-02-17T00:00:00Z",
+      files: {},
+      sizes: { vocal: 2 * 1024 * 1024 },
+    };
+    downloadService.listOfflineEntries.mockResolvedValue([entry]);
+    downloadService.listDownloadMetas.mockResolvedValue([]);
+    render(<LibraryTabScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText("ダウンロード済み（1曲）")).toBeTruthy();
+    });
+    expect(screen.getByText("1")).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId("song-row-m45"));
+    // every time: choose 歌 or ピアノ
+    expect(playSongWithQueue).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId("play-choice-piano"));
+    await waitFor(() => {
+      expect(playSongWithQueue).toHaveBeenCalledWith(
+        [expect.objectContaining({ id: "m45" })],
+        expect.objectContaining({ id: "m45" }),
+        "piano",
+        true
+      );
+    });
+  });
+
+  it("explains how to download when nothing is saved", async () => {
+    const LibraryTabScreen = require("../app/(tabs)/library").default;
+    const { downloadService } = require("../src/features/download/downloadService");
+    downloadService.listOfflineEntries.mockResolvedValue([]);
+    downloadService.listDownloadMetas.mockResolvedValue([]);
+    render(<LibraryTabScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("library-empty")).toBeTruthy();
+    });
   });
 });

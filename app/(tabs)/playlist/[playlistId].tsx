@@ -1,35 +1,53 @@
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import {
-  Animated,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  Share,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Platform, Share, StyleSheet, View } from "react-native";
+import { Text, TextInput } from "../../../src/ui/fonts/Text";
 
-import { Playlist } from "../../../src/domain/playlist";
 import { SongManifestItem } from "../../../src/domain/manifest";
+import { Playlist } from "../../../src/domain/playlist";
+import {
+  getGlobalPlayerState,
+  playSongWithQueue,
+  toggleShuffleGlobal,
+} from "../../../src/features/player/globalPlayer";
+import { AudioSource } from "../../../src/features/player/playerStore";
 import { playPlaylistFromIndex } from "../../../src/features/playlists/playlistPlayback";
 import { playlistRepository } from "../../../src/features/playlists/playlistRepository";
 import { encodePlaylistToYaml } from "../../../src/features/playlists/playlistShareCodec";
-import { loadSongs } from "../../../src/features/songs/loadSongs";
-import { createManifestRepository } from "../../../src/infra/manifestRepository";
 import { useAppSettings } from "../../../src/features/settings/SettingsContext";
+import { loadSongs } from "../../../src/features/songs/loadSongs";
+import { useSongLibraryState } from "../../../src/features/songs/useSongLibraryState";
+import { createManifestRepository } from "../../../src/infra/manifestRepository";
+import { IconifyIcon } from "../../../src/ui/icons/IconifyIcon";
+import { IconifyIconName } from "../../../src/ui/icons/iconifyXml";
+import { ActionSheet, SheetAction } from "../../../src/ui/ios/ActionSheet";
+import { GroupedSection } from "../../../src/ui/ios/GroupedSection";
+import { ListRow } from "../../../src/ui/ios/ListRow";
+import { HeaderButton, Screen } from "../../../src/ui/ios/Screen";
+import { Tappable } from "../../../src/ui/ios/Tappable";
+import { MIN_TOUCH, PAGE_INSET, type } from "../../../src/ui/ios/typography";
 import { LoadingPulse } from "../../../src/ui/loading/LoadingPulse";
-import { useScreenEntranceMotion } from "../../../src/ui/motion/useScreenEntranceMotion";
-import { SwipeBackContainer } from "../../../src/ui/navigation/SwipeBackContainer";
+import { SongActionSheet } from "../../../src/ui/songs/SongActionSheet";
+import { usePlayChoice } from "../../../src/ui/songs/PlayChoice";
+import { SONG_ROW_SEPARATOR_INSET, SongRow } from "../../../src/ui/songs/SongRow";
 
 const manifestRepository = createManifestRepository({});
 
+type NavigatorWithShare = Navigator & {
+  share?: (data: { text?: string; title?: string }) => Promise<void>;
+};
+
+function canUseSystemShare() {
+  if (Platform.OS !== "web") {
+    return true;
+  }
+  return typeof (globalThis.navigator as NavigatorWithShare | undefined)?.share === "function";
+}
+
 export default function PlaylistDetailScreen() {
+  const playChoice = usePlayChoice();
   const { palette } = useAppSettings();
-  const entranceStyle = useScreenEntranceMotion();
+  const library = useSongLibraryState();
   const params = useLocalSearchParams<{ playlistId?: string }>();
   const playlistId = typeof params.playlistId === "string" ? params.playlistId : "";
   const [playlist, setPlaylist] = useState<Playlist | null>(null);
@@ -38,9 +56,18 @@ export default function PlaylistDetailScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [shareText, setShareText] = useState<string | null>(null);
+  const [menuIndex, setMenuIndex] = useState<number | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [showShareText, setShowShareText] = useState(false);
 
   const songsById = useMemo(() => new Map(songs.map((song) => [song.id, song] as const)), [songs]);
+  const playableSongs = useMemo(
+    () =>
+      (playlist?.items ?? [])
+        .map((item) => songsById.get(item.songId) ?? null)
+        .filter((song): song is SongManifestItem => Boolean(song)),
+    [playlist, songsById],
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -80,14 +107,6 @@ export default function PlaylistDetailScreen() {
     };
   }, [playlistId]);
 
-  const refreshPlaylist = async () => {
-    const next = await playlistRepository.getPlaylist(playlistId);
-    setPlaylist(next);
-    if (next) {
-      setNameInput(next.name);
-    }
-  };
-
   const rename = async () => {
     if (!playlist) {
       return;
@@ -95,10 +114,11 @@ export default function PlaylistDetailScreen() {
     try {
       const renamed = await playlistRepository.renamePlaylist(playlist.id, nameInput);
       setPlaylist(renamed);
-      setMessage("プレイリスト名を変更しました。");
+      setNameInput(renamed.name);
+      setMessage("名前を変えました。");
       setErrorMessage(null);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "名前変更に失敗しました。");
+      setErrorMessage(error instanceof Error ? error.message : "名前の変更に失敗しました。");
     }
   };
 
@@ -109,7 +129,7 @@ export default function PlaylistDetailScreen() {
     try {
       const next = await playlistRepository.removeSongAt(playlist.id, index);
       setPlaylist(next);
-      setMessage("曲を削除しました。");
+      setMessage("プレイリストから外しました。");
       setErrorMessage(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "削除に失敗しました。");
@@ -123,21 +143,64 @@ export default function PlaylistDetailScreen() {
     try {
       const next = await playlistRepository.moveSong(playlist.id, fromIndex, toIndex);
       setPlaylist(next);
-      setMessage("曲順を変更しました。");
+      setMessage("曲の順番を変えました。");
       setErrorMessage(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "並び替えに失敗しました。");
     }
   };
 
-  const playAt = async (index: number) => {
+  const setShuffle = (enabled: boolean) => {
+    if (Boolean(getGlobalPlayerState()?.shuffleEnabled) !== enabled) {
+      toggleShuffleGlobal();
+    }
+  };
+
+  const playAt = async (index: number, source?: AudioSource) => {
     if (!playlist) {
       return;
     }
     try {
-      await playPlaylistFromIndex(playlist, index, songs);
+      await playPlaylistFromIndex(playlist, index, songs, source);
       setErrorMessage(null);
-      setMessage("再生を開始しました。");
+      setMessage(null);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "再生に失敗しました。");
+    }
+  };
+
+  const playAll = async (source: AudioSource) => {
+    if (!playlist) {
+      return;
+    }
+    const first = playlist.items.findIndex((item) => songsById.has(item.songId));
+    if (first < 0) {
+      setErrorMessage("再生できる曲がありません。");
+      return;
+    }
+    setShuffle(false);
+    await playAt(first, source);
+  };
+
+  const playShuffled = async (source: AudioSource) => {
+    if (!playlist) {
+      return;
+    }
+    const playable = playlist.items
+      .map((item, index) => (songsById.has(item.songId) ? index : -1))
+      .filter((index) => index >= 0);
+    if (playable.length === 0) {
+      setErrorMessage("再生できる曲がありません。");
+      return;
+    }
+    setShuffle(true);
+    await playAt(playable[Math.floor(Math.random() * playable.length)], source);
+  };
+
+  const playFromSheet = async (song: SongManifestItem, source: AudioSource) => {
+    try {
+      await playSongWithQueue(playableSongs, song, source, true);
+      setErrorMessage(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "再生に失敗しました。");
     }
@@ -148,298 +211,390 @@ export default function PlaylistDetailScreen() {
       return;
     }
     const yamlText = encodePlaylistToYaml(playlist);
-    if (Platform.OS === "web") {
-      const navigatorWithShare = globalThis.navigator as Navigator & {
-        share?: (data: { text?: string; title?: string }) => Promise<void>;
-      };
-      if (typeof navigatorWithShare?.share === "function") {
-        await navigatorWithShare.share({ title: playlist.name, text: yamlText });
+    try {
+      if (Platform.OS === "web") {
+        const navigatorWithShare = globalThis.navigator as NavigatorWithShare;
+        if (typeof navigatorWithShare?.share === "function") {
+          await navigatorWithShare.share({
+            title: playlist.name,
+            text: yamlText,
+          });
+          return;
+        }
+        setShowShareText(true);
+        setShareOpen(true);
         return;
       }
-      setShareText(yamlText);
-      return;
+      await Share.share({
+        title: playlist.name,
+        message: yamlText,
+      });
+    } catch {
+      // The person closed the share sheet: nothing to do.
     }
-    await Share.share({
-      title: playlist.name,
-      message: yamlText,
-    });
   };
 
-  if (isLoading) {
+  const rowActions = (index: number): SheetAction[] => {
+    const count = playlist?.items.length ?? 0;
+    const actions: SheetAction[] = [];
+    if (index > 0) {
+      actions.push({
+        key: "move-up",
+        label: "1つ上へ移動",
+        testID: `playlist-move-up-${index}`,
+        onPress: () => void move(index, index - 1),
+      });
+    }
+    if (index < count - 1) {
+      actions.push({
+        key: "move-down",
+        label: "1つ下へ移動",
+        testID: `playlist-move-down-${index}`,
+        onPress: () => void move(index, index + 1),
+      });
+    }
+    actions.push({
+      key: "remove",
+      label: "このプレイリストから外す",
+      icon: "delete",
+      destructive: true,
+      testID: `playlist-remove-row-${index}`,
+      onPress: () => void removeAt(index),
+    });
+    return actions;
+  };
+
+  if (isLoading || !playlist || errorMessage === "プレイリストが見つかりません。") {
     return (
-      <SwipeBackContainer backgroundColor={palette.screenBackground}>
-        <Animated.View style={[styles.centered, { backgroundColor: palette.screenBackground }, entranceStyle]}>
+      <Screen title="プレイリスト" showBack>
+        {isLoading ? (
           <LoadingPulse
             label="プレイリストを読み込み中..."
             accentColor={palette.accent}
             textColor={palette.textPrimary}
             hintColor={palette.textSecondary}
           />
-        </Animated.View>
-      </SwipeBackContainer>
+        ) : (
+          <Text style={[styles.message, { color: palette.danger }]}>
+            {errorMessage ?? "プレイリストが見つかりません。"}
+          </Text>
+        )}
+      </Screen>
     );
   }
 
-  if (!playlist || errorMessage === "プレイリストが見つかりません。") {
-    return (
-      <SwipeBackContainer backgroundColor={palette.screenBackground}>
-        <Animated.View style={[styles.centered, { backgroundColor: palette.screenBackground }, entranceStyle]}>
-          <Text style={[styles.error, { color: palette.danger }]}>{errorMessage ?? "プレイリストが見つかりません。"}</Text>
-        </Animated.View>
-      </SwipeBackContainer>
-    );
-  }
+  const menuItem = menuIndex !== null ? (playlist.items[menuIndex] ?? null) : null;
+  const menuSong = menuItem ? (songsById.get(menuItem.songId) ?? null) : null;
+  const shareText = showShareText ? encodePlaylistToYaml(playlist) : null;
+  const systemShare = canUseSystemShare();
+  const hasPlayable = playableSongs.length > 0;
+  const nameChanged = nameInput.trim().length > 0 && nameInput.trim() !== playlist.name;
 
   return (
-    <SwipeBackContainer backgroundColor={palette.screenBackground}>
-      <Animated.View style={[styles.container, { backgroundColor: palette.screenBackground }, entranceStyle]}>
-        <Text style={[styles.title, { color: palette.textPrimary }]}>プレイリスト詳細</Text>
-        <View style={[styles.card, { backgroundColor: palette.surfaceBackground, borderColor: palette.border }]}>
+    <Screen
+      title={playlist.name}
+      subtitle={`${playlist.items.length}曲`}
+      showBack
+      headerRight={
+        <HeaderButton
+          testID="playlist-share-open"
+          icon="share"
+          accessibilityLabel="このプレイリストを共有"
+          onPress={() => {
+            setShowShareText(!systemShare);
+            setShareOpen(true);
+          }}
+        />
+      }
+    >
+      <View style={styles.playButtons}>
+        <PlayButton
+          testID="playlist-play-start"
+          icon="play"
+          label="再生"
+          disabled={!hasPlayable}
+          onPress={() =>
+            playChoice.ask(
+              {
+                title: playlist?.name ?? "プレイリスト",
+                subtitle: "最初から再生します。どちらで聴きますか？",
+              },
+              (source) => void playAll(source),
+            )
+          }
+        />
+        <PlayButton
+          testID="playlist-shuffle-start"
+          icon="shuffle"
+          label="シャッフル"
+          disabled={!hasPlayable}
+          onPress={() =>
+            playChoice.ask(
+              {
+                title: playlist?.name ?? "プレイリスト",
+                subtitle: "シャッフルで再生します。どちらで聴きますか？",
+              },
+              (source) => void playShuffled(source),
+            )
+          }
+        />
+      </View>
+
+      {errorMessage ? (
+        <Text style={[styles.message, { color: palette.danger }]} accessibilityLiveRegion="polite">
+          {errorMessage}
+        </Text>
+      ) : null}
+      {message && !errorMessage ? (
+        <Text style={[styles.message, { color: palette.textSecondary }]} accessibilityLiveRegion="polite">
+          {message}
+        </Text>
+      ) : null}
+
+      {playlist.items.length > 0 ? (
+        <GroupedSection
+          header="曲"
+          footer="曲を押すとそこから再生します。順番の入れ替えや削除は「…」から。"
+          separatorInset={SONG_ROW_SEPARATOR_INSET}
+        >
+          {playlist.items.map((item, index) => {
+            const song = songsById.get(item.songId) ?? null;
+            const key = `${item.songId}:${index}`;
+            if (!song) {
+              return (
+                <ListRow
+                  key={key}
+                  title={`不明曲: ${item.songId}`}
+                  subtitle={`${index + 1}曲目 · この曲は見つかりません`}
+                  accessory={
+                    <Tappable
+                      testID={`playlist-row-more-${index}`}
+                      accessibilityLabel={`${index + 1}曲目のその他の操作`}
+                      style={styles.moreButton}
+                      onPress={() => setMenuIndex(index)}
+                    >
+                      <IconifyIcon name="more" size={22} color={palette.textSecondary} />
+                    </Tappable>
+                  }
+                />
+              );
+            }
+            return (
+              <SongRow
+                key={key}
+                testID={`playlist-play-row-${index}`}
+                song={song}
+                subtitle={[`${index + 1}曲目`, song.yearLabel].filter(Boolean).join(" · ")}
+                isCurrent={library.currentSongId === song.id}
+                isPlaying={library.isPlaying}
+                downloadMark={library.getDownloadMark(song)}
+                onPress={() =>
+                  playChoice.ask({ title: song.title, songId: song.id }, (source) => void playAt(index, source))
+                }
+                onMore={() => setMenuIndex(index)}
+              />
+            );
+          })}
+        </GroupedSection>
+      ) : (
+        <View style={styles.empty}>
+          <IconifyIcon name="musicNote" size={40} color={palette.textTertiary} />
+          <Text style={[styles.emptyTitle, { color: palette.textPrimary }]}>まだ曲が入っていません</Text>
+          <Text style={[styles.emptyBody, { color: palette.textSecondary }]}>
+            「一覧」や「検索」で曲の右にある「…」を押し、「プレイリストに追加」を選んでください。
+          </Text>
+        </View>
+      )}
+
+      <GroupedSection header="名前を変更">
+        <View style={styles.inputRow}>
           <TextInput
             testID="playlist-rename-input"
             value={nameInput}
             onChangeText={setNameInput}
-            style={[styles.input, { borderColor: palette.border, color: palette.textPrimary }]}
+            returnKeyType="done"
+            onSubmitEditing={() => {
+              if (nameChanged) {
+                void rename();
+              }
+            }}
+            placeholder="プレイリストの名前"
+            placeholderTextColor={palette.textTertiary}
+            accessibilityLabel="プレイリストの名前"
+            style={[styles.input, { color: palette.textPrimary }]}
           />
-          <View style={styles.buttonRow}>
-            <Pressable testID="playlist-rename-submit" style={styles.secondaryButton} onPress={() => void rename()}>
-              <Text style={styles.secondaryButtonText}>改名</Text>
-            </Pressable>
-            <Pressable testID="playlist-play-start" style={styles.primaryButton} onPress={() => void playAt(0)}>
-              <Text style={styles.primaryButtonText}>先頭から再生</Text>
-            </Pressable>
-            <Pressable testID="playlist-share-submit" style={styles.secondaryButton} onPress={() => void sharePlaylist()}>
-              <Text style={styles.secondaryButtonText}>共有</Text>
-            </Pressable>
-          </View>
         </View>
+        <ListRow
+          testID="playlist-rename-submit"
+          title="名前を保存"
+          tinted
+          disabled={!nameChanged}
+          onPress={() => void rename()}
+        />
+      </GroupedSection>
 
-        {message ? <Text style={[styles.message, { color: "#0F766E" }]}>{message}</Text> : null}
-        {errorMessage && errorMessage !== "プレイリストが見つかりません。" ? (
-          <Text style={[styles.message, { color: palette.danger }]}>{errorMessage}</Text>
-        ) : null}
+      {/* "…" for a song in the manifest: every song action + playlist-specific ones. */}
+      {playChoice.sheet}
+      <SongActionSheet
+        song={menuSong}
+        onClose={() => setMenuIndex(null)}
+        onPlay={(song, source) => void playFromSheet(song, source)}
+        downloadState={menuSong ? library.getDownloadState(menuSong) : null}
+        extraActions={menuIndex !== null && menuSong ? rowActions(menuIndex) : undefined}
+      />
 
-        <ScrollView contentContainerStyle={styles.list}>
-          {playlist.items.map((item, index) => {
-            const song = songsById.get(item.songId) ?? null;
-            const isUnknown = !song;
-            return (
-              <View
-                key={`${item.songId}:${index}`}
-                style={[styles.row, { backgroundColor: palette.surfaceBackground, borderColor: palette.border }]}
-              >
-                <Text style={[styles.rowTitle, { color: palette.textPrimary }]}>
-                  {song ? song.title : `不明曲: ${item.songId}`}
-                </Text>
-                <Text style={[styles.rowMeta, { color: palette.textSecondary }]}>ID: {item.songId}</Text>
-                <View style={styles.rowButtons}>
-                  {!isUnknown && (
-                    <Pressable
-                      testID={`playlist-play-row-${index}`}
-                      style={styles.playButton}
-                      onPress={() => {
-                        void playAt(index);
-                      }}
-                    >
-                      <Text style={styles.playButtonText}>再生</Text>
-                    </Pressable>
-                  )}
-                  <Pressable
-                    testID={`playlist-move-up-${index}`}
-                    style={styles.smallButton}
-                    disabled={index === 0}
-                    onPress={() => {
-                      void move(index, index - 1);
-                    }}
-                  >
-                    <Text style={styles.smallButtonText}>↑</Text>
-                  </Pressable>
-                  <Pressable
-                    testID={`playlist-move-down-${index}`}
-                    style={styles.smallButton}
-                    disabled={index >= playlist.items.length - 1}
-                    onPress={() => {
-                      void move(index, index + 1);
-                    }}
-                  >
-                    <Text style={styles.smallButtonText}>↓</Text>
-                  </Pressable>
-                  <Pressable
-                    testID={`playlist-remove-row-${index}`}
-                    style={styles.removeButton}
-                    onPress={() => {
-                      void removeAt(index);
-                    }}
-                  >
-                    <Text style={styles.removeButtonText}>削除</Text>
-                  </Pressable>
-                </View>
-              </View>
-            );
-          })}
-          {playlist.items.length < 1 && (
-            <Text style={[styles.rowMeta, { color: palette.textSecondary }]}>このプレイリストは空です。</Text>
-          )}
-        </ScrollView>
+      {/* "…" for a song that is no longer in the song list. */}
+      <ActionSheet
+        visible={menuIndex !== null && menuItem !== null && !menuSong}
+        onClose={() => setMenuIndex(null)}
+        testID="playlist-row-sheet"
+        title={menuItem ? `不明曲: ${menuItem.songId}` : undefined}
+        subtitle="曲の一覧に見つからないため再生できません。"
+        groups={menuIndex !== null ? [rowActions(menuIndex)] : []}
+      />
 
-        <Modal visible={shareText !== null} transparent animationType="fade" onRequestClose={() => setShareText(null)}>
-          <View style={styles.modalBackdrop}>
-            <View style={[styles.modalSheet, { backgroundColor: palette.surfaceBackground, borderColor: palette.border }]}>
-              <Text style={[styles.modalTitle, { color: palette.textPrimary }]}>共有テキスト</Text>
-              <Text selectable style={[styles.shareText, { color: palette.textPrimary }]}>
-                {shareText ?? ""}
-              </Text>
-              <Pressable style={styles.secondaryButton} onPress={() => setShareText(null)}>
-                <Text style={styles.secondaryButtonText}>閉じる</Text>
-              </Pressable>
-            </View>
+      <ActionSheet
+        visible={shareOpen}
+        onClose={() => setShareOpen(false)}
+        testID="playlist-share-sheet"
+        title="プレイリストを共有"
+        subtitle="受け取った人は「プレイリスト」画面の「取り込む」に貼り付けると、同じプレイリストを作れます。"
+        groups={[
+          [
+            ...(systemShare
+              ? [
+                  {
+                    key: "share",
+                    label: "ほかのアプリで送る",
+                    icon: "share" as const,
+                    testID: "playlist-share-submit",
+                    onPress: () => void sharePlaylist(),
+                  },
+                ]
+              : []),
+            {
+              key: "text",
+              label: showShareText ? "共有用の文字を隠す" : "共有用の文字を表示",
+              keepOpen: true,
+              testID: "playlist-share-show-text",
+              onPress: () => setShowShareText((value) => !value),
+            },
+          ],
+        ]}
+      >
+        {shareText ? (
+          <View style={[styles.shareCard, { backgroundColor: palette.surfaceBackground }]}>
+            <Text style={[styles.shareHint, { color: palette.textSecondary }]}>長押しで選んでコピーできます。</Text>
+            <Text selectable testID="playlist-share-text" style={[styles.shareText, { color: palette.textPrimary }]}>
+              {shareText}
+            </Text>
           </View>
-        </Modal>
-      </Animated.View>
-    </SwipeBackContainer>
+        ) : null}
+      </ActionSheet>
+    </Screen>
+  );
+}
+
+type PlayButtonProps = {
+  testID: string;
+  icon: IconifyIconName;
+  label: string;
+  disabled?: boolean;
+  onPress: () => void;
+};
+
+/** Wide 50pt button under the title (Apple Music's "再生" / "シャッフル"). */
+function PlayButton({ testID, icon, label, disabled = false, onPress }: PlayButtonProps) {
+  const { palette } = useAppSettings();
+  return (
+    <Tappable
+      testID={testID}
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      feedback="highlight"
+      highlightColor={palette.pressedBackground}
+      style={[styles.playButton, { backgroundColor: palette.surfaceBackground }, disabled && styles.disabled]}
+      onPress={onPress}
+    >
+      <IconifyIcon name={icon} size={20} color={palette.accent} />
+      <Text style={[styles.playButtonLabel, { color: palette.accent }]}>{label}</Text>
+    </Tappable>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingTop: 14,
-  },
-  centered: {
-    alignItems: "center",
-    flex: 1,
-    justifyContent: "center",
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: "800",
-  },
-  card: {
-    borderRadius: 10,
-    borderWidth: 1,
-    gap: 8,
-    padding: 10,
-  },
-  input: {
-    borderRadius: 8,
-    borderWidth: 1,
-    fontSize: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  buttonRow: {
+  playButtons: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  primaryButton: {
-    backgroundColor: "#1D4ED8",
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  primaryButtonText: {
-    color: "#FFFFFF",
-    fontSize: 12,
-    fontWeight: "800",
-  },
-  secondaryButton: {
-    backgroundColor: "#E2E8F0",
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  secondaryButtonText: {
-    color: "#0F172A",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  message: {
-    fontSize: 12,
-  },
-  list: {
-    gap: 8,
-    paddingBottom: 86,
-  },
-  row: {
-    borderRadius: 10,
-    borderWidth: 1,
-    gap: 4,
-    padding: 10,
-  },
-  rowTitle: {
-    fontSize: 14,
-    fontWeight: "800",
-  },
-  rowMeta: {
-    fontSize: 12,
-  },
-  rowButtons: {
-    alignItems: "center",
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-    marginTop: 4,
+    gap: 12,
+    marginTop: 12,
+    paddingHorizontal: PAGE_INSET,
   },
   playButton: {
-    backgroundColor: "#0F766E",
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    alignItems: "center",
+    borderRadius: 12,
+    flex: 1,
+    flexDirection: "row",
+    gap: 8,
+    height: 50,
+    justifyContent: "center",
   },
-  playButtonText: {
-    color: "#FFFFFF",
-    fontSize: 11,
-    fontWeight: "800",
+  playButtonLabel: {
+    ...type.headline,
   },
-  smallButton: {
-    backgroundColor: "#E2E8F0",
-    borderRadius: 999,
-    minWidth: 30,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+  disabled: {
+    opacity: 0.4,
   },
-  smallButtonText: {
-    color: "#0F172A",
-    fontSize: 11,
-    fontWeight: "800",
+  message: {
+    ...type.subheadline,
+    marginHorizontal: PAGE_INSET + 4,
+    marginTop: 12,
+  },
+  moreButton: {
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: -PAGE_INSET,
+    minHeight: MIN_TOUCH,
+    width: MIN_TOUCH + 8,
+  },
+  inputRow: {
+    justifyContent: "center",
+    minHeight: MIN_TOUCH + 6,
+    paddingHorizontal: PAGE_INSET,
+  },
+  input: {
+    ...type.body,
+    minHeight: MIN_TOUCH + 6,
+    outlineStyle: "none",
+  } as never,
+  empty: {
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: PAGE_INSET * 2,
+    paddingVertical: 32,
+  },
+  emptyTitle: {
+    ...type.headline,
     textAlign: "center",
   },
-  removeButton: {
-    backgroundColor: "#FEE2E2",
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+  emptyBody: {
+    ...type.subheadline,
+    textAlign: "center",
   },
-  removeButtonText: {
-    color: "#B91C1C",
-    fontSize: 11,
-    fontWeight: "800",
+  shareCard: {
+    borderRadius: 16,
+    gap: 6,
+    padding: PAGE_INSET,
   },
-  error: {
-    fontSize: 13,
-  },
-  modalBackdrop: {
-    alignItems: "center",
-    backgroundColor: "rgba(2, 6, 23, 0.54)",
-    flex: 1,
-    justifyContent: "center",
-    padding: 16,
-  },
-  modalSheet: {
-    borderRadius: 10,
-    borderWidth: 1,
-    gap: 8,
-    padding: 12,
-    width: "100%",
-  },
-  modalTitle: {
-    fontSize: 14,
-    fontWeight: "800",
+  shareHint: {
+    ...type.footnote,
   },
   shareText: {
-    fontSize: 11,
+    ...type.footnote,
+    fontFamily: Platform.select({
+      ios: "Menlo",
+      android: "monospace",
+      default: "ui-monospace, monospace",
+    }),
   },
 });

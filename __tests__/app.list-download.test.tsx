@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { ReactNode } from "react";
 
+const mockPush = jest.fn();
 jest.mock("expo-router", () => ({
   Link: ({ children }: { children: ReactNode }) => children,
+  router: { push: (href: string) => mockPush(href) },
 }));
 
 jest.mock("../src/features/settings/SettingsContext", () => ({
@@ -108,7 +110,18 @@ describe("ListTabScreen download", () => {
       expect(screen.getByText("都ぞ弥生")).toBeTruthy();
     });
 
-    fireEvent.press(screen.getByText("DL"));
+    fireEvent.press(screen.getByTestId("song-more-m45"));
+    fireEvent.press(screen.getByTestId("song-action-download"));
     expect(downloadService.downloadSong).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the lyrics in one tap from the list, without playing", async () => {
+    const ListTabScreen = require("../app/(tabs)/list").default;
+    const { playSongWithQueue } = require("../src/features/player/globalPlayer");
+    render(<ListTabScreen />);
+
+    fireEvent.press(await screen.findByTestId("song-lyrics-m45"));
+    expect(mockPush).toHaveBeenCalledWith("/lyrics/m45");
+    expect(playSongWithQueue).not.toHaveBeenCalled();
   });
 });

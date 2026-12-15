@@ -1,7 +1,6 @@
-import { useRouter } from "expo-router";
 import { PropsWithChildren, useMemo } from "react";
 import { PanResponder, Platform, StyleSheet, View } from "react-native";
-import { goBackWithFallback } from "./backNavigation";
+import { goBack } from "./goBack";
 
 type Props = PropsWithChildren<{
   enabled?: boolean;
@@ -18,8 +17,6 @@ export function SwipeBackContainer({
   edgeWidth = 28,
   backgroundColor,
 }: Props) {
-  const router = useRouter();
-
   const responder = useMemo(
     () =>
       PanResponder.create({
@@ -40,15 +37,10 @@ export function SwipeBackContainer({
           if (!shouldGoBack) {
             return;
           }
-          goBackWithFallback({
-            back: () => router.back(),
-            canGoBack: () => (typeof router.canGoBack === "function" ? router.canGoBack() : true),
-            dismissTo: (href) => router.dismissTo(href),
-            replace: (href) => router.replace(href),
-          });
+          goBack();
         },
       }),
-    [enabled, router]
+    [enabled]
   );
 
   return (

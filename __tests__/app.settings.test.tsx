@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { Linking } from "react-native";
 
 import SettingsScreen from "../app/(tabs)/settings";
 
@@ -6,10 +7,20 @@ const setThemeMode = jest.fn();
 const setLiquidGlassEnabled = jest.fn();
 const setFilterAutoCollapseEnabled = jest.fn();
 const setMidiGuideLookAheadSec = jest.fn();
+const setAppFont = jest.fn();
+const setLyricsFont = jest.fn();
+const setTextSize = jest.fn();
 const mockUseAppSettings = jest.fn();
 
 jest.mock("../src/features/settings/SettingsContext", () => ({
   useAppSettings: () => mockUseAppSettings(),
+}));
+
+jest.mock("../src/features/songs/loadSongs", () => ({
+  loadSongs: jest.fn(async () => ({
+    version: "2026.02.17",
+    songs: [{ id: "m45", title: "都ぞ弥生", updatedAt: "2026-02-17T00:00:00Z" }],
+  })),
 }));
 
 function baseContext(loaded = true) {
@@ -19,6 +30,9 @@ function baseContext(loaded = true) {
       liquidGlassEnabled: false,
       filterAutoCollapseEnabled: false,
       midiGuideLookAheadSec: 5 as const,
+      appFont: "biz-gothic" as const,
+      lyricsFont: "biz-mincho" as const,
+      textSize: "auto" as const,
     },
     resolvedTheme: "light" as const,
     palette: {
@@ -40,6 +54,9 @@ function baseContext(loaded = true) {
     setLiquidGlassEnabled,
     setFilterAutoCollapseEnabled,
     setMidiGuideLookAheadSec,
+    setAppFont,
+    setLyricsFont,
+    setTextSize,
   };
 }
 
@@ -52,25 +69,64 @@ describe("SettingsScreen", () => {
     mockUseAppSettings.mockReturnValue(baseContext(true));
   });
 
-  it("shows loading state until settings are available", () => {
+  it("shows loading state until settings are available", async () => {
     mockUseAppSettings.mockReturnValue(baseContext(false));
     render(<SettingsScreen />);
     expect(screen.getByText("設定を読み込み中...")).toBeTruthy();
+    await waitFor(() => expect(require("../src/features/songs/loadSongs").loadSongs).toHaveBeenCalled());
   });
 
-  it("updates settings via controls", () => {
+  it("updates settings via controls", async () => {
     render(<SettingsScreen />);
 
     fireEvent.press(screen.getByTestId("settings-theme-dark"));
     expect(setThemeMode).toHaveBeenCalledWith("dark");
 
+    fireEvent.press(screen.getByTestId("settings-text-size-small"));
+    expect(setTextSize).toHaveBeenCalledWith("small");
+
     fireEvent(screen.getByTestId("settings-liquid-glass-switch"), "valueChange", true);
     expect(setLiquidGlassEnabled).toHaveBeenCalledWith(true);
 
-    fireEvent(screen.getByTestId("settings-filter-auto-collapse-switch"), "valueChange", true);
-    expect(setFilterAutoCollapseEnabled).toHaveBeenCalledWith(true);
-
     fireEvent.press(screen.getByTestId("settings-lookahead-8"));
     expect(setMidiGuideLookAheadSec).toHaveBeenCalledWith(8);
+    await screen.findByText("2026.02.17");
+  });
+
+  it("lets the user pick the app and lyrics fonts", async () => {
+    render(<SettingsScreen />);
+    expect(screen.getByText("BIZ UDPゴシック")).toBeTruthy();
+    expect(screen.getByText("BIZ UDP明朝")).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId("settings-app-font"));
+    fireEvent.press(screen.getByTestId("settings-font-option-system"));
+    expect(setAppFont).toHaveBeenCalledWith("system");
+
+    fireEvent.press(screen.getByTestId("settings-lyrics-font"));
+    fireEvent.press(screen.getByTestId("settings-font-option-zen-maru"));
+    expect(setLyricsFont).toHaveBeenCalledWith("zen-maru");
+    await waitFor(() => expect(require("../src/features/songs/loadSongs").loadSongs).toHaveBeenCalled());
+  });
+
+  it("no longer offers the filter auto-collapse switch (search has no pinned filter panel)", async () => {
+    render(<SettingsScreen />);
+    await screen.findByText("2026.02.17");
+    expect(screen.queryByTestId("settings-filter-auto-collapse-switch")).toBeNull();
+  });
+
+  it("shows app info and opens the GitHub repositories", async () => {
+    const openURL = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
+    render(<SettingsScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText("2026.02.17")).toBeTruthy();
+    });
+    expect(screen.getByText("このアプリについて")).toBeTruthy();
+    expect(screen.getByText("Expo Router + Domain/Feature/Infra/UI 分割")).toBeTruthy();
+    expect(screen.getByText("法務情報")).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId("settings-repo-ryoka-content"));
+    expect(openURL).toHaveBeenCalledWith("https://github.com/hamankousa/ryoka-content");
+    openURL.mockRestore();
   });
 });

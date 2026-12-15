@@ -8,6 +8,14 @@ import {
 import { MIDI_GUIDE_MAX_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
 import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
 import { prepareWebPlaybackSession } from "./webPlaybackSession";
+import {
+  DEFAULT_DRUM_MODE,
+  DrumMode,
+  hasPercussion,
+  isPercussionNote,
+  melodyNotesOnly,
+  taikoVoice,
+} from "../../domain/midiPercussion";
 
 export type MidiTimbre = "sine" | "triangle" | "square" | "sawtooth" | "piano";
 export const MIN_OCTAVE_SHIFT = -2;
@@ -24,10 +32,14 @@ export type MidiPlaybackSnapshot = {
   timbre: MidiTimbre;
   octaveShift: number;
   loopEnabled: boolean;
+  /** How the drum part (very low notes) sounds. */
+  drumMode: DrumMode;
+  /** The loaded song has a drum part (so the setting is worth showing). */
+  hasDrums: boolean;
 };
 
 type ActiveOscillator = {
-  oscillator: OscillatorNode;
+  oscillator: AudioScheduledSourceNode;
   gain: GainNode;
 };
 
@@ -60,7 +72,10 @@ export class WebMidiEngine {
     timbre: "triangle",
     octaveShift: 0,
     loopEnabled: false,
+    drumMode: DEFAULT_DRUM_MODE,
+    hasDrums: false,
   };
+  private noiseBuffer: AudioBuffer | null = null;
   private listeners = new Set<(snapshot: MidiPlaybackSnapshot) => void>();
   private schedule: MidiSchedule | null = null;
   private ticker: number | null = null;
@@ -163,6 +178,72 @@ export class WebMidiEngine {
     gain.gain.linearRampToValueAtTime(0.0001, noteEnd);
   }
 
+  private track(source: AudioScheduledSourceNode, gain: GainNode, extra: AudioNode[] = []) {
+    const active = { oscillator: source, gain };
+    this.active.add(active);
+    source.onended = () => {
+      this.active.delete(active);
+      try {
+        source.disconnect();
+        gain.disconnect();
+        for (const node of extra) {
+          node.disconnect();
+        }
+      } catch {
+        // ignore disconnect race
+      }
+    };
+  }
+
+  private getNoiseBuffer(context: AudioContext) {
+    if (!this.noiseBuffer) {
+      const length = Math.floor(context.sampleRate * 0.25);
+      const buffer = context.createBuffer(1, length, context.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let index = 0; index < length; index += 1) {
+        data[index] = Math.random() * 2 - 1;
+      }
+      this.noiseBuffer = buffer;
+    }
+    return this.noiseBuffer;
+  }
+
+  /** One drum hit: a falling sine (the body) plus a short noise burst (the stick). */
+  private scheduleTaikoHit(context: AudioContext, at: number, velocity: number) {
+    const voice = taikoVoice(velocity);
+
+    const body = context.createOscillator();
+    body.type = "sine";
+    body.frequency.setValueAtTime(voice.bodyStartHz, at);
+    body.frequency.exponentialRampToValueAtTime(voice.bodyEndHz, at + voice.bodySweepSec);
+    const bodyGain = context.createGain();
+    bodyGain.gain.setValueAtTime(0, at);
+    bodyGain.gain.linearRampToValueAtTime(voice.bodyPeak, at + 0.004);
+    bodyGain.gain.exponentialRampToValueAtTime(0.0001, at + voice.bodyDecaySec);
+    body.connect(bodyGain);
+    bodyGain.connect(context.destination);
+    body.start(at);
+    body.stop(at + voice.bodyDecaySec + 0.05);
+    this.track(body, bodyGain);
+
+    const noise = context.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(context);
+    const filter = context.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(voice.noiseHz, at);
+    filter.Q.setValueAtTime(0.9, at);
+    const noiseGain = context.createGain();
+    noiseGain.gain.setValueAtTime(0, at);
+    noiseGain.gain.linearRampToValueAtTime(voice.noisePeak, at + 0.002);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, at + voice.noiseDecaySec);
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(context.destination);
+    noise.start(at);
+    noise.stop(at + voice.noiseDecaySec + 0.03);
+    this.track(noise, noiseGain, [filter]);
+  }
+
   private scheduleFromPosition(positionSec: number) {
     if (!this.schedule || !this.context) {
       return;
@@ -177,6 +258,15 @@ export class WebMidiEngine {
 
     for (const note of this.schedule.notes) {
       if (note.endSec <= startScoreSec) {
+        continue;
+      }
+
+      if (isPercussionNote(note) && this.snapshot.drumMode !== "original") {
+        // a drum hit is a single moment: only play hits that are still ahead
+        if (this.snapshot.drumMode === "taiko" && note.startSec >= startScoreSec) {
+          const hitAt = toContextTime(note.startSec, startScoreSec, startContextSec, tempoRate);
+          this.scheduleTaikoHit(this.context, hitAt, note.velocity);
+        }
         continue;
       }
 
@@ -260,7 +350,8 @@ export class WebMidiEngine {
         isPlaying: true,
         positionSec: 0,
         durationSec: schedule.durationSec,
-        midiNotes: schedule.notes.map((note) => ({
+        hasDrums: hasPercussion(schedule.notes),
+        midiNotes: melodyNotesOnly(schedule.notes).map((note) => ({
           noteNumber: note.noteNumber,
           startSec: note.startSec,
           endSec: note.endSec,
@@ -391,6 +482,22 @@ export class WebMidiEngine {
       await this.pause();
     }
     this.snapshot = { ...this.snapshot, octaveShift: nextShift };
+    if (wasPlaying) {
+      await this.resume();
+      return;
+    }
+    this.emit();
+  }
+
+  async setDrumMode(drumMode: DrumMode) {
+    if (this.snapshot.drumMode === drumMode) {
+      return;
+    }
+    const wasPlaying = this.snapshot.isPlaying;
+    if (this.context && wasPlaying) {
+      await this.pause();
+    }
+    this.snapshot = { ...this.snapshot, drumMode };
     if (wasPlaying) {
       await this.resume();
       return;

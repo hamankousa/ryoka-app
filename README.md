@@ -2,7 +2,19 @@
 
 Expo + TypeScript + expo-router で作る、iOS / Android / Web 対応アプリです。
 
-## 現在の状態（2026-02-17）
+## 現在の状態（2026-12-16）
+
+- Apple風デザイン（apple-design 準拠）に全面改修。共通部品は `src/ui/ios/`（Screen / GroupedSection / ListRow / SegmentedControl / SearchField / Chip / ActionSheet / Material）
+- 曲の行を押すと再生、右端「…」でピアノ再生・歌詞・楽譜・詳細・プレイリスト追加・ダウンロード
+- 下部はすりガラスのタブバー＋（再生中のみ）ミニプレイヤー。展開プレイヤーは下に払って閉じる
+- 曲を押すと毎回「歌」「ピアノ」を選んで再生。再生画面は曲の色の背景で、開くとすぐ歌詞を大きく表示（「文字 小・中・大」「歌｜ピアノ」「次に再生」）。下の再生バーの歌詞ボタンからも開ける。テンポ等のピアノ設定は下にスクロール
+- ホームは「今日の一曲」＋「最近再生した曲」＋時代ごとの横スクロールの棚。ライブラリにも最近再生した曲を表示
+- 日本語フォントを同梱（BIZ UDPゴシック / BIZ UDP明朝 / Zen丸ゴシック、すべて SIL OFL）。設定でアプリ全体と歌詞を別々に選べる。「端末の標準」は iPhone=ヒラギノ / Windows=メイリオ UI / Android=Noto
+- 設定の「文字の大きさ」（既定は自動：ブラウザでは少し小さめ）
+- ブラウザのピアノ再生で、MIDI の太鼓のパート（10ch のとても低い音）を「太鼓の音」で鳴らす（「低い音のまま」「鳴らさない」も選べる。再生画面の下のピアノ設定）
+- 文字は `src/ui/fonts/Text` の `Text` / `TextInput` を使う（react-native の Text を直接使うと設定フォントが当たらない。`node scripts/use-app-text.mjs <file>` で置き換え可）
+
+## 以前の状態（2026-02-17）
 
 - 4タブ構成: `ホーム / 検索 / 一覧 / ライブラリ`
 - 全タブ共通の `GlobalMiniPlayer` を下部に常設
@@ -44,7 +56,9 @@ npm run start:go:tunnel
 npm run test
 ```
 
-## アイコン更新（Iconify）
+## アイコン更新（Iconify / Framework7 Icons）
+
+アイコンの一覧は `scripts/iconify-icons.json`。追加・変更したら次を実行すると `src/ui/icons/iconifyXml.ts` が作り直される（Windows / Linux / Mac 共通）。
 
 ```bash
 npm run icons:pull

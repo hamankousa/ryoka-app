@@ -1,3 +1,9 @@
+import { APP_FONT_KEYS, AppFontKey, isAppFontKey } from "./appFonts";
+import { DEFAULT_TEXT_SIZE, TextSize, isTextSize } from "./textScale";
+
+export { APP_FONT_KEYS };
+export type { AppFontKey, TextSize };
+
 export const APP_THEME_MODES = ["system", "light", "dark"] as const;
 export type AppThemeMode = (typeof APP_THEME_MODES)[number];
 export type ResolvedThemeMode = "light" | "dark";
@@ -10,6 +16,12 @@ export type AppSettings = {
   liquidGlassEnabled: boolean;
   filterAutoCollapseEnabled: boolean;
   midiGuideLookAheadSec: MidiGuideLookAheadSec;
+  /** Font for the whole app. */
+  appFont: AppFontKey;
+  /** Font for lyrics. */
+  lyricsFont: AppFontKey;
+  /** Text size; "auto" is a little smaller in a web browser. */
+  textSize: TextSize;
 };
 
 export const defaultAppSettings: AppSettings = {
@@ -17,6 +29,9 @@ export const defaultAppSettings: AppSettings = {
   liquidGlassEnabled: false,
   filterAutoCollapseEnabled: false,
   midiGuideLookAheadSec: 5,
+  appFont: "biz-gothic",
+  lyricsFont: "biz-mincho",
+  textSize: DEFAULT_TEXT_SIZE,
 };
 
 function isThemeMode(value: unknown): value is AppThemeMode {
@@ -42,6 +57,9 @@ export function normalizeAppSettings(input: unknown): AppSettings {
     midiGuideLookAheadSec: isLookAheadSec(record.midiGuideLookAheadSec)
       ? record.midiGuideLookAheadSec
       : defaultAppSettings.midiGuideLookAheadSec,
+    appFont: isAppFontKey(record.appFont) ? record.appFont : defaultAppSettings.appFont,
+    lyricsFont: isAppFontKey(record.lyricsFont) ? record.lyricsFont : defaultAppSettings.lyricsFont,
+    textSize: isTextSize(record.textSize) ? record.textSize : defaultAppSettings.textSize,
   };
 }
 

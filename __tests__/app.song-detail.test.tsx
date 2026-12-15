@@ -29,6 +29,18 @@ jest.mock("../src/features/settings/SettingsContext", () => ({
   }),
 }));
 
+jest.mock("../src/features/player/globalPlayer", () => ({
+  playSongWithQueue: jest.fn(async () => {}),
+}));
+
+jest.mock("../src/features/playlists/playlistRepository", () => ({
+  playlistRepository: {
+    listPlaylists: jest.fn(async () => [{ id: "p1", name: "お気に入り", items: [] }]),
+    addSongToPlaylist: jest.fn(async () => {}),
+    createPlaylist: jest.fn(async () => ({ id: "p2", name: "新しいプレイリスト", items: [] })),
+  },
+}));
+
 jest.mock("../src/features/songs/loadSongs", () => ({
   loadSongs: jest.fn(async () => ({
     version: "1",
@@ -84,5 +96,32 @@ describe("SongDetailScreen", () => {
 
     fireEvent.press(screen.getByText("再試行"));
     expect(downloadService.retrySongDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it("plays the song as vocal or piano from the header buttons", async () => {
+    const SongDetailScreen = require("../app/(tabs)/song/[songId]").default;
+    const { playSongWithQueue } = require("../src/features/player/globalPlayer");
+    render(<SongDetailScreen />);
+
+    await screen.findByText("都ぞ弥生");
+
+    fireEvent.press(screen.getByTestId("song-detail-play-vocal"));
+    fireEvent.press(screen.getByTestId("song-detail-play-piano"));
+    await waitFor(() => {
+      expect(playSongWithQueue).toHaveBeenCalledTimes(2);
+    });
+    expect(playSongWithQueue.mock.calls[0][1].id).toBe("m45");
+    expect(playSongWithQueue.mock.calls[0][2]).toBe("vocal");
+    expect(playSongWithQueue.mock.calls[1][2]).toBe("piano");
+  });
+
+  it("opens the playlist picker directly from the add-to-playlist row", async () => {
+    const SongDetailScreen = require("../app/(tabs)/song/[songId]").default;
+    render(<SongDetailScreen />);
+
+    await screen.findByText("都ぞ弥生");
+    fireEvent.press(screen.getByTestId("song-detail-add-to-playlist"));
+
+    expect(await screen.findByTestId("playlist-add-target-p1")).toBeTruthy();
   });
 });
