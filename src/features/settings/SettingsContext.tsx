@@ -75,7 +75,10 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  const resolvedTheme = resolveThemeMode(settings.themeMode, systemTheme);
+  const resolvedTheme = resolveThemeMode(
+    settings.themeMode,
+    systemTheme === "dark" || systemTheme === "light" ? systemTheme : null,
+  );
   const value = useMemo<SettingsContextValue>(
     () => ({
       settings,
@@ -90,7 +93,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       setLyricsFont: (font) => updateSettings({ lyricsFont: font }),
       setTextSize: (size) => updateSettings({ textSize: size }),
     }),
-    [loaded, resolvedTheme, settings]
+    [loaded, resolvedTheme, settings],
   );
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;

@@ -1,19 +1,30 @@
-jest.mock("expo-av", () => ({
-  Audio: {
-    setAudioModeAsync: jest.fn(async () => {}),
-    Sound: {
-      createAsync: jest.fn(async () => ({
-        sound: {
-          stopAsync: jest.fn(async () => {}),
-          unloadAsync: jest.fn(async () => {}),
-          pauseAsync: jest.fn(async () => {}),
-          playAsync: jest.fn(async () => {}),
-          setPositionAsync: jest.fn(async () => {}),
-          setIsLoopingAsync: jest.fn(async () => {}),
-        },
-      })),
-    },
-  },
+const mockPlayers: Array<{
+  play: jest.Mock;
+  pause: jest.Mock;
+  seekTo: jest.Mock;
+  remove: jest.Mock;
+  loop: boolean;
+  emit: (status: Record<string, unknown>) => void;
+}> = [];
+
+jest.mock("expo-audio", () => ({
+  setAudioModeAsync: jest.fn(async () => {}),
+  createAudioPlayer: jest.fn(() => {
+    let listener: ((status: Record<string, unknown>) => void) | undefined;
+    const player = {
+      play: jest.fn(),
+      pause: jest.fn(),
+      seekTo: jest.fn(async () => {}),
+      remove: jest.fn(),
+      loop: false,
+      addListener: jest.fn((_event: string, callback: (status: Record<string, unknown>) => void) => {
+        listener = callback;
+      }),
+      emit: (status: Record<string, unknown>) => listener?.(status),
+    };
+    mockPlayers.push(player);
+    return player;
+  }),
 }));
 
 import { AudioEngine } from "../../src/features/player/audioEngine";
@@ -51,18 +62,20 @@ function createWebMidiStub() {
 }
 
 function createNativeMidiStub({ supported }: { supported: boolean }) {
-  let listener: ((snapshot: {
-    isPlaying: boolean;
-    uri?: string;
-    error?: string;
-    positionSec: number;
-    durationSec: number;
-    midiNotes?: Array<{ noteNumber: number; startSec: number; endSec: number }>;
-    tempoRate: number;
-    timbre: "triangle" | "sine" | "square" | "sawtooth" | "piano";
-    octaveShift: number;
-    loopEnabled: boolean;
-  }) => void) | null = null;
+  let listener:
+    | ((snapshot: {
+        isPlaying: boolean;
+        uri?: string;
+        error?: string;
+        positionSec: number;
+        durationSec: number;
+        midiNotes?: Array<{ noteNumber: number; startSec: number; endSec: number }>;
+        tempoRate: number;
+        timbre: "triangle" | "sine" | "square" | "sawtooth" | "piano";
+        octaveShift: number;
+        loopEnabled: boolean;
+      }) => void)
+    | null = null;
   const emit = (patch: Record<string, unknown>) => {
     if (!listener) {
       return;
@@ -121,7 +134,7 @@ function createNativeMidiStub({ supported }: { supported: boolean }) {
           timbre: "triangle" | "sine" | "square" | "sawtooth" | "piano";
           octaveShift: number;
           loopEnabled: boolean;
-        }) => void
+        }) => void,
       ) => {
         listener = next;
         next({
@@ -136,7 +149,7 @@ function createNativeMidiStub({ supported }: { supported: boolean }) {
         return () => {
           listener = null;
         };
-      }
+      },
     ),
   };
 }
@@ -199,8 +212,34 @@ describe("AudioEngine native-midi backend", () => {
       nativeMidi: nativeMidi as any,
     });
 
-    await expect(engine.play("https://example.com/m45.midi")).rejects.toThrow(
-      NATIVE_MIDI_UNSUPPORTED_MESSAGE
-    );
+    await expect(engine.play("https://example.com/m45.midi")).rejects.toThrow(NATIVE_MIDI_UNSUPPORTED_MESSAGE);
+  });
+});
+
+describe("AudioEngine mp3 playback (expo-audio)", () => {
+  it("plays, reports progress, pauses, seeks, loops and releases the previous player", async () => {
+    const engine = new AudioEngine({
+      webMidi: createWebMidiStub() as any,
+      nativeMidi: createNativeMidiStub({ supported: true }) as any,
+    });
+
+    await engine.play("https://example.com/m45.mp3");
+    const first = mockPlayers[mockPlayers.length - 1];
+    expect(first.play).toHaveBeenCalled();
+    expect(engine.getSnapshot()).toMatchObject({ backend: "expo", isPlaying: true });
+
+    first.emit({ isLoaded: true, playing: true, currentTime: 12.5, duration: 180 });
+    expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, positionSec: 12.5, durationSec: 180 });
+
+    await engine.pause();
+    expect(first.pause).toHaveBeenCalled();
+    await engine.seek(30);
+    expect(first.seekTo).toHaveBeenCalledWith(30);
+    await engine.setLoopEnabled(true);
+    expect(first.loop).toBe(true);
+
+    await engine.play("https://example.com/t02.mp3");
+    expect(first.remove).toHaveBeenCalled();
+    expect(mockPlayers[mockPlayers.length - 1].loop).toBe(true);
   });
 });

@@ -1,13 +1,9 @@
-import { Audio, AVPlaybackStatus, AVPlaybackStatusToSet } from "expo-av";
+import { AudioPlayer, AudioStatus, createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { Platform } from "react-native";
 
 import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
 import { isMidiUrl } from "./audioSource";
-import {
-  createNativeMidiEngine,
-  NativeMidiEngine,
-  NATIVE_MIDI_UNSUPPORTED_MESSAGE,
-} from "./nativeMidiEngine";
+import { createNativeMidiEngine, NativeMidiEngine, NATIVE_MIDI_UNSUPPORTED_MESSAGE } from "./nativeMidiEngine";
 import { buildMidiSchedule } from "./midiParser";
 import { MidiTimbre, WebMidiEngine } from "./webMidiEngine";
 import { prepareWebPlaybackSession } from "./webPlaybackSession";
@@ -39,7 +35,7 @@ export type PlaybackSnapshot = {
 };
 
 export class AudioEngine {
-  private sound: Audio.Sound | null = null;
+  private sound: AudioPlayer | null = null;
   private snapshot: PlaybackSnapshot = {
     backend: "expo",
     isPlaying: false,
@@ -139,23 +135,16 @@ export class AudioEngine {
     }
   }
 
-  private onStatusUpdate = (status: AVPlaybackStatus) => {
-    if (this.activeBackend !== "expo") {
-      return;
-    }
-    if (!status.isLoaded) {
-      if (status.error) {
-        this.snapshot = { ...this.snapshot, error: status.error, isPlaying: false };
-        this.emit();
-      }
+  private onStatusUpdate = (status: AudioStatus) => {
+    if (this.activeBackend !== "expo" || !status.isLoaded) {
       return;
     }
     this.snapshot = {
       ...this.snapshot,
       backend: "expo",
-      isPlaying: status.isPlaying,
-      positionSec: status.positionMillis / 1000,
-      durationSec: (status.durationMillis ?? 0) / 1000,
+      isPlaying: status.playing,
+      positionSec: status.currentTime,
+      durationSec: status.duration || 0,
       midiNotes: isMidiUrl(this.snapshot.uri ?? "") ? this.snapshot.midiNotes : undefined,
       canSeek: true,
       canLoop: true,
@@ -168,12 +157,13 @@ export class AudioEngine {
   };
 
   private async ensureAudioMode() {
-    await Audio.setAudioModeAsync({
-      allowsRecordingIOS: false,
-      staysActiveInBackground: false,
-      shouldDuckAndroid: true,
-      playsInSilentModeIOS: true,
-      playThroughEarpieceAndroid: false,
+    await setAudioModeAsync({
+      allowsRecording: false,
+      shouldPlayInBackground: false,
+      playsInSilentMode: true,
+      interruptionMode: "duckOthers",
+      interruptionModeAndroid: "duckOthers",
+      shouldRouteThroughEarpiece: false,
     });
   }
 
@@ -181,13 +171,14 @@ export class AudioEngine {
     if (!this.sound) {
       return;
     }
+    const sound = this.sound;
+    this.sound = null;
     try {
-      await this.sound.stopAsync();
+      sound.pause();
     } catch {
       // ignore stop errors when unloading
     }
-    await this.sound.unloadAsync();
-    this.sound = null;
+    sound.remove();
   }
 
   private async readMidiNotes(uri: string) {
@@ -226,11 +217,7 @@ export class AudioEngine {
     try {
       const midiNotes = await this.readMidiNotes(uri);
       this.midiNotesCache.set(uri, midiNotes);
-      if (
-        this.activeBackend === backend &&
-        this.playRequestId === requestId &&
-        this.snapshot.uri === uri
-      ) {
+      if (this.activeBackend === backend && this.playRequestId === requestId && this.snapshot.uri === uri) {
         this.snapshot = { ...this.snapshot, midiNotes };
         this.emit();
       }
@@ -279,23 +266,6 @@ export class AudioEngine {
     return true;
   }
 
-  private resolveInitialStatus(uri: string): AVPlaybackStatusToSet {
-    const base: AVPlaybackStatusToSet = {
-      shouldPlay: true,
-      isLooping: this.snapshot.loopEnabled,
-      progressUpdateIntervalMillis: 250,
-    };
-
-    if (Platform.OS === "android" && isMidiUrl(uri)) {
-      return {
-        ...base,
-        androidImplementation: "MediaPlayer",
-      };
-    }
-
-    return base;
-  }
-
   async play(uri: string) {
     const requestId = ++this.playRequestId;
     await prepareWebPlaybackSession();
@@ -316,12 +286,11 @@ export class AudioEngine {
       await this.nativeMidi.stop();
       await this.stopExpoSound();
 
-      const created = await Audio.Sound.createAsync(
-        { uri },
-        this.resolveInitialStatus(uri),
-        this.onStatusUpdate
-      );
-      this.sound = created.sound;
+      const sound = createAudioPlayer({ uri }, { updateInterval: 250 });
+      sound.loop = this.snapshot.loopEnabled;
+      sound.addListener("playbackStatusUpdate", this.onStatusUpdate);
+      sound.play();
+      this.sound = sound;
       this.snapshot = {
         ...this.snapshot,
         backend: "expo",
@@ -367,7 +336,7 @@ export class AudioEngine {
       return;
     }
 
-    await this.sound.pauseAsync();
+    this.sound.pause();
   }
 
   async resume() {
@@ -387,7 +356,7 @@ export class AudioEngine {
       return;
     }
 
-    await this.sound.playAsync();
+    this.sound.play();
   }
 
   async stop() {
@@ -405,7 +374,8 @@ export class AudioEngine {
       return;
     }
 
-    await this.sound.stopAsync();
+    this.sound.pause();
+    await this.sound.seekTo(0);
   }
 
   async seek(positionSec: number) {
@@ -423,7 +393,7 @@ export class AudioEngine {
     if (!this.sound) {
       return;
     }
-    await this.sound.setPositionAsync(Math.max(0, positionSec) * 1000);
+    await this.sound.seekTo(Math.max(0, positionSec));
   }
 
   async setTempo(rate: number) {
@@ -473,7 +443,7 @@ export class AudioEngine {
       return;
     }
     if (this.sound) {
-      await this.sound.setIsLoopingAsync(enabled);
+      this.sound.loop = enabled;
     }
     this.emit();
   }

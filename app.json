@@ -33,7 +33,9 @@
     },
     "plugins": [
       "expo-router",
-      "expo-font"
+      "expo-font",
+      "expo-asset",
+      "expo-audio"
     ],
     "extra": {
       "appUpdatedAt": "2026-12-16T00:00:00+09:00",
