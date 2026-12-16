@@ -16,8 +16,7 @@ if (mode === "tunnel") {
 
 if (mode === "tailscale") {
   // Serve to phones on the same tailnet. The QR code / exp:// URL uses this
-  // machine's Tailscale address. --offline skips the Expo account sign-in,
-  // which otherwise fails when no one is at the terminal to answer it.
+  // machine's Tailscale address.
   let host = process.env.REACT_NATIVE_PACKAGER_HOSTNAME;
   if (!host) {
     try {
@@ -28,8 +27,16 @@ if (mode === "tailscale") {
     }
   }
   childEnv.REACT_NATIVE_PACKAGER_HOSTNAME = host;
-  expoArgs = ["expo", "start", "--go", "--offline", "--port", process.env.EXPO_GO_PORT || "3002"];
-  console.log(`Expo Go URL: exp://${host}:${process.env.EXPO_GO_PORT || "3002"}`);
+  const port = process.env.EXPO_GO_PORT || "3002";
+  expoArgs = ["expo", "start", "--go", "--port", port];
+  if (!childEnv.EXPO_TOKEN) {
+    // Without an Expo sign-in, serve unsigned and without the account / EAS
+    // link (see app.config.js). Newer Expo Go builds may still refuse this;
+    // then set EXPO_TOKEN (an access token from expo.dev) or run npx expo login.
+    childEnv.EXPO_GO_ANONYMOUS = "1";
+    expoArgs.push("--offline");
+  }
+  console.log(`Expo Go URL: exp://${host}:${port}`);
 }
 
 const child = spawn(npxCommand, expoArgs, {

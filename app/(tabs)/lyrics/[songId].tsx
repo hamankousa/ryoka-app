@@ -290,7 +290,12 @@ export default function LyricsScreen() {
           ref={webViewRef}
           source={{ uri: source.uri }}
           style={[styles.webview, { backgroundColor: palette.screenBackground }]}
+          injectedJavaScriptBeforeContentLoaded={nativeInjection}
           injectedJavaScript={nativeInjection}
+          // The startup scripts alone did not apply on iOS (page stayed white, no room under
+          // the bottom bars), so apply the reader CSS again once each page has loaded.
+          onLoadEnd={() => webViewRef.current?.injectJavaScript?.(nativeInjection)}
+          onMessage={() => undefined}
           testID="lyrics-reader"
         />
       </Screen>

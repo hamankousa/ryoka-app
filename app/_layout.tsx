@@ -1,11 +1,17 @@
 import { Stack, useGlobalSearchParams, usePathname } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 import { BackHandler, Platform } from "react-native";
 
 import { AppSettingsProvider, useAppSettings } from "../src/features/settings/SettingsContext";
 import { FontProvider } from "../src/ui/fonts/FontProvider";
 import { goBack } from "../src/ui/navigation/goBack";
-import { buildRoutePath, getCurrentRoutePath, parentRoutePath, recordRoutePath } from "../src/ui/navigation/routeHistory";
+import {
+  buildRoutePath,
+  getCurrentRoutePath,
+  parentRoutePath,
+  recordRoutePath,
+} from "../src/ui/navigation/routeHistory";
 
 function RootNavigator() {
   const { palette, resolvedTheme } = useAppSettings();
@@ -16,8 +22,11 @@ function RootNavigator() {
     recordRoutePath(
       buildRoutePath(
         pathname,
-        globalSearchParams as Record<string, string | number | boolean | Array<string | number | boolean> | null | undefined>
-      )
+        globalSearchParams as Record<
+          string,
+          string | number | boolean | Array<string | number | boolean> | null | undefined
+        >,
+      ),
     );
   }, [globalSearchParams, pathname]);
 
@@ -39,21 +48,25 @@ function RootNavigator() {
   }, []);
 
   return (
-    <Stack
-      screenOptions={{
-        contentStyle: { backgroundColor: palette.screenBackground },
-        headerStyle: { backgroundColor: palette.surfaceBackground },
-        headerTintColor: palette.textPrimary,
-        headerTitleStyle: { fontWeight: "700" },
-        statusBarStyle: resolvedTheme === "dark" ? "light" : "dark",
-        animation: Platform.OS === "ios" ? "default" : "slide_from_right",
-        animationDuration: 230,
-        gestureEnabled: true,
-        fullScreenGestureEnabled: Platform.OS === "ios",
-      }}
-    >
-      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-    </Stack>
+    <>
+      {/* expo-status-bar works in Expo Go; the per-screen statusBarStyle option
+          needs UIViewControllerBasedStatusBarAppearance=YES and crashes there. */}
+      <StatusBar style={resolvedTheme === "dark" ? "light" : "dark"} />
+      <Stack
+        screenOptions={{
+          contentStyle: { backgroundColor: palette.screenBackground },
+          headerStyle: { backgroundColor: palette.surfaceBackground },
+          headerTintColor: palette.textPrimary,
+          headerTitleStyle: { fontWeight: "700" },
+          animation: Platform.OS === "ios" ? "default" : "slide_from_right",
+          animationDuration: 230,
+          gestureEnabled: true,
+          fullScreenGestureEnabled: Platform.OS === "ios",
+        }}
+      >
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      </Stack>
+    </>
   );
 }
 
