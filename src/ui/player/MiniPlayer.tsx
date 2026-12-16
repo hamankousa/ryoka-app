@@ -751,6 +751,9 @@ export function MiniPlayer({
                             html: `<meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;padding:8px 4px 40px;background:transparent">${inlineLyricsHtml}</body>`,
                           }}
                           style={[styles.flex, { backgroundColor: "transparent" }]}
+                          // Android: the lyrics sit inside the sheet's own ScrollView, which would
+                          // otherwise take every vertical drag and scroll the whole sheet instead.
+                          nestedScrollEnabled
                         />
                       )}
                     </View>
@@ -758,6 +761,7 @@ export function MiniPlayer({
                     <ScrollView
                       testID="mini-player-queue-panel"
                       style={styles.flex}
+                      nestedScrollEnabled
                       showsVerticalScrollIndicator={false}
                     >
                       <Text style={[styles.queueHeading, { color: NP.text }]}>次に再生</Text>

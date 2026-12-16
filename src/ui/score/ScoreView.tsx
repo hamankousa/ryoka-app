@@ -32,7 +32,14 @@ export function ScoreView({ pages, offlinePdfUri, testID }: ScoreViewProps) {
   if (offlinePdfUri && Platform.OS !== "web") {
     return (
       <View testID={testID} style={[styles.flex, styles.pdf]}>
-        <WebView source={{ uri: offlinePdfUri }} style={styles.flex} scalesPageToFit setBuiltInZoomControls />
+        <WebView
+          source={{ uri: offlinePdfUri }}
+          style={styles.flex}
+          scalesPageToFit
+          setBuiltInZoomControls
+          // Android: scroll here, not the now-playing sheet around it
+          nestedScrollEnabled
+        />
       </View>
     );
   }
@@ -146,6 +153,8 @@ function ZoomablePages({ pages, testID }: { pages: string[]; testID?: string }) 
           ref={verticalRef}
           style={styles.flex}
           scrollEnabled={!pinching}
+          // Android: inside the now-playing sheet's ScrollView a plain one never gets the drag
+          nestedScrollEnabled
           showsVerticalScrollIndicator={false}
           scrollEventThrottle={16}
           onScroll={(event) => {
