@@ -5,7 +5,7 @@ Expo + TypeScript + expo-router で作る、iOS / Android / Web 対応アプリ�
 - Web 版: https://ryoka-app.pages.dev
 - Android 版（APK・いつでも最新）: https://github.com/hamankousa/ryoka-app/releases/latest/download/ryoka-app.apk
 
-## 現在の状態（2026-12-16）
+## 現在の状態（2026-12-17）
 
 - Apple風デザイン（apple-design 準拠）に全面改修。共通部品は `src/ui/ios/`（Screen / GroupedSection / ListRow / SegmentedControl / SearchField / Chip / ActionSheet / Material）
 - 曲の行を押すと再生、右端「…」でピアノ再生・歌詞・楽譜・詳細・プレイリスト追加・ダウンロード
@@ -16,6 +16,7 @@ Expo + TypeScript + expo-router で作る、iOS / Android / Web 対応アプリ�
 - 再生画面の曲名の右の「歌詞｜楽譜」で、歌詞と楽譜をすぐ切り替えられる。楽譜は PDF を画像にしたもの（ryoka-content の `render-score-images.sh`）で、ピンチや −／＋ で拡大できる
 - 設定の「文字の大きさ」（既定は自動：ブラウザでは少し小さめ）
 - ブラウザのピアノ再生で、MIDI の太鼓のパート（10ch のとても低い音）を「太鼓の音」で鳴らす（「低い音のまま」「鳴らさない」も選べる。再生画面の下のピアノ設定）
+- **歌詞スライド（ブラウザ版だけ）**: 曲の「…」→「スライドで映す」、歌詞画面やプレイリスト画面の右上のテレビの絵から、プロジェクターやテレビ向けに1番ずつ大きく映す（`/slides?songs=m45,m40`）。→ ・スペースで次へ、数字キーでその番へ、N ・ P で次の曲・前の曲、F で全画面、V で縦書き、R でふりがな、Esc で閉じる
 - 文字は `src/ui/fonts/Text` の `Text` / `TextInput` を使う（react-native の Text を直接使うと設定フォントが当たらない。`node scripts/use-app-text.mjs <file>` で置き換え可）
 
 ## 以前の状態（2026-02-17）

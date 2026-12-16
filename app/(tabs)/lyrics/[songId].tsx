@@ -17,6 +17,7 @@ import { useBottomChromeInset } from "../../../src/ui/ios/BottomChrome";
 import { HeaderButton, Screen } from "../../../src/ui/ios/Screen";
 import { PAGE_INSET, type } from "../../../src/ui/ios/typography";
 import { LoadingPulse } from "../../../src/ui/loading/LoadingPulse";
+import { openSlides } from "../../../src/ui/slides/openSlides";
 import * as globalPlayer from "../../../src/features/player/globalPlayer";
 import { AudioSource } from "../../../src/features/player/playerStore";
 import { IconifyIcon } from "../../../src/ui/icons/IconifyIcon";
@@ -230,6 +231,14 @@ export default function LyricsScreen() {
     ) : null;
   const headerRight = source ? (
     <View style={styles.headerButtons}>
+      {Platform.OS === "web" && song ? (
+        <HeaderButton
+          icon="slides"
+          accessibilityLabel="スライドで映す（大きな画面用）"
+          testID="lyrics-open-slides"
+          onPress={() => openSlides([song.id])}
+        />
+      ) : null}
       <HeaderButton
         label="A−"
         accessibilityLabel="文字を小さくする"

@@ -43,6 +43,7 @@
     "zoomIn": "plus-circle",
     "zoomOut": "minus-circle",
     "filter": "line-horizontal-3-decrease",
-    "importDoc": "arrow-down-doc"
+    "importDoc": "arrow-down-doc",
+    "slides": "tv"
   }
 }

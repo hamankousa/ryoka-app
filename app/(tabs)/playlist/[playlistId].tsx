@@ -27,6 +27,7 @@ import { HeaderButton, Screen } from "../../../src/ui/ios/Screen";
 import { Tappable } from "../../../src/ui/ios/Tappable";
 import { MIN_TOUCH, PAGE_INSET, type } from "../../../src/ui/ios/typography";
 import { LoadingPulse } from "../../../src/ui/loading/LoadingPulse";
+import { openSlides } from "../../../src/ui/slides/openSlides";
 import { SongActionSheet } from "../../../src/ui/songs/SongActionSheet";
 import { usePlayChoice } from "../../../src/ui/songs/PlayChoice";
 import { SONG_ROW_SEPARATOR_INSET, SongRow } from "../../../src/ui/songs/SongRow";
@@ -296,6 +297,17 @@ export default function PlaylistDetailScreen() {
       subtitle={`${playlist.items.length}曲`}
       showBack
       headerRight={
+        <View style={styles.headerButtons}>
+          {Platform.OS === "web" && hasPlayable ? (
+            <HeaderButton
+              testID="playlist-open-slides"
+              icon="slides"
+              accessibilityLabel="このプレイリストの歌詞をスライドで映す"
+              onPress={() => {
+                openSlides(playlist.items.map((item) => item.songId).filter((id) => songsById.has(id)));
+              }}
+            />
+          ) : null}
         <HeaderButton
           testID="playlist-share-open"
           icon="share"
@@ -305,6 +317,7 @@ export default function PlaylistDetailScreen() {
             setShareOpen(true);
           }}
         />
+        </View>
       }
     >
       <View style={styles.playButtons}>
@@ -524,6 +537,9 @@ function PlayButton({ testID, icon, label, disabled = false, onPress }: PlayButt
 }
 
 const styles = StyleSheet.create({
+  headerButtons: {
+    flexDirection: "row",
+  },
   playButtons: {
     flexDirection: "row",
     gap: 12,

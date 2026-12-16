@@ -12,6 +12,7 @@ import type { SongDownloadState } from "../../features/songs/useSongLibraryState
 import { ActionSheet, SheetAction } from "../ios/ActionSheet";
 import { Tappable } from "../ios/Tappable";
 import { MIN_TOUCH, PAGE_INSET, type } from "../ios/typography";
+import { slidesHref } from "../slides/openSlides";
 import { SongArtwork } from "./SongArtwork";
 
 type Props = {
@@ -162,6 +163,18 @@ export function SongActionSheet({
     [
       { key: "lyrics", label: "歌詞を見る", icon: "lyrics", testID: "song-action-lyrics", onPress: () => go(`/lyrics/${song.id}`) },
       { key: "score", label: "楽譜を見る", icon: "score", testID: "song-action-score", onPress: () => go(`/score/${song.id}`) },
+      // Big-screen lyrics (projector / TV) need the browser's fullscreen and vertical writing.
+      ...(Platform.OS === "web"
+        ? [
+            {
+              key: "slides",
+              label: "スライドで映す",
+              icon: "slides" as const,
+              testID: "song-action-slides",
+              onPress: () => go(slidesHref([song.id])),
+            },
+          ]
+        : []),
       ...(hideDetail
         ? []
         : [{ key: "detail", label: "曲の詳細", icon: "info" as const, testID: "song-action-detail", onPress: () => go(`/song/${song.id}`) }]),

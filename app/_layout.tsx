@@ -73,6 +73,8 @@ function RootNavigator() {
         }}
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        {/* Lyrics slides for a projector (web only): full screen, no tab bar. */}
+        <Stack.Screen name="slides" options={{ headerShown: false, animation: "fade" }} />
       </Stack>
     </>
   );
