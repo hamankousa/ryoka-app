@@ -1,6 +1,6 @@
 # Androidビルド手順（EAS）
 
-最終更新: 2026-02-17
+最終更新: 2026-12-16
 
 対象: `ryoka-app` を Android 向けにビルドして配布する。
 
@@ -46,8 +46,13 @@ npm run submit:android:production
 
 ワークフロー: `.github/workflows/build-android-apk.yml`
 
-- `master` への push で自動実行
-- `workflow_dispatch` で手動実行も可能
+- `master` への push で自動実行（`workflow_dispatch` で手動実行も可能）
+- EAS のビルド完了を待ち、できた APK を **GitHub のリリース**に `ryoka-app.apk` として載せる
+  - タグ名: `android-<日付>-<コミット>`、いちばん新しいものが「最新」になる
+  - いつでも最新版をダウンロードできるリンク:
+    https://github.com/hamankousa/ryoka-app/releases/latest/download/ryoka-app.apk
+  - 手動実行で「wait_for_completion」を外すと、ビルドだけしてリリースは作らない
+- `ci-apk` は versionCode を毎回自動で上げる（上から入れ直して更新できるように）
 
 必要シークレット:
 

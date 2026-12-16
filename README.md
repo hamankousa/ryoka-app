@@ -2,6 +2,9 @@
 
 Expo + TypeScript + expo-router で作る、iOS / Android / Web 対応アプリです。
 
+- Web 版: https://ryoka-app.pages.dev
+- Android 版（APK・いつでも最新）: https://github.com/hamankousa/ryoka-app/releases/latest/download/ryoka-app.apk
+
 ## 現在の状態（2026-12-16）
 
 - Apple風デザイン（apple-design 準拠）に全面改修。共通部品は `src/ui/ios/`（Screen / GroupedSection / ListRow / SegmentedControl / SearchField / Chip / ActionSheet / Material）

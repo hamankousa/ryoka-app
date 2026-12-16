@@ -15,7 +15,8 @@
       }
     },
     "ci-apk": {
-      "extends": "preview"
+      "extends": "preview",
+      "autoIncrement": true
     },
     "production": {
       "autoIncrement": true,

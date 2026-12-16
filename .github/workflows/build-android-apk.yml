@@ -19,20 +19,26 @@ on:
         required: true
         default: ci-apk
       wait_for_completion:
-        description: Wait for cloud build completion
+        description: Wait for the cloud build and publish the APK as a GitHub release
         required: true
-        default: false
+        default: true
         type: boolean
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: false
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    # Waiting for the EAS queue can take a while on the free plan.
+    timeout-minutes: 150
     env:
       EAS_PROFILE: ${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'ci-apk' }}
-      EAS_WAIT_FOR_COMPLETION: ${{ github.event_name == 'workflow_dispatch' && inputs.wait_for_completion || 'false' }}
+      EAS_WAIT_FOR_COMPLETION: ${{ github.event_name == 'workflow_dispatch' && inputs.wait_for_completion || 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -87,14 +93,44 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
           if [ "$EAS_WAIT_FOR_COMPLETION" = "true" ]; then
-            npx eas-cli build --platform android --profile "$EAS_PROFILE" --non-interactive
+            npx eas-cli build --platform android --profile "$EAS_PROFILE" --non-interactive --wait --json > build.json
           else
-            npx eas-cli build --platform android --profile "$EAS_PROFILE" --non-interactive --no-wait
+            npx eas-cli build --platform android --profile "$EAS_PROFILE" --non-interactive --no-wait --json > build.json
           fi
+          node -e "const b=JSON.parse(require('fs').readFileSync('build.json','utf8'))[0];console.log('Build ID:',b.id);console.log('Status:',b.status);console.log('Open: https://expo.dev/accounts/hamankousa/projects/ryoka-app/builds/'+b.id);"
 
-      - name: Show latest build
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      - name: Download APK
+        if: env.EAS_WAIT_FOR_COMPLETION == 'true'
         run: |
-          npx eas-cli build:list --platform android --limit 1 --non-interactive --json > build-list.json
-          node -e "const fs=require('fs');const list=JSON.parse(fs.readFileSync('build-list.json','utf8'));const b=list[0];if(!b){process.exit(1)};console.log('Build ID:',b.id);console.log('Status:',b.status);console.log('Commit:',b.gitCommitHash);console.log('Open: https://expo.dev/accounts/hamankousa/projects/ryoka-app/builds/'+b.id);"
+          url=$(node -e "const b=JSON.parse(require('fs').readFileSync('build.json','utf8'))[0];if(b.status!=='FINISHED'||!b.artifacts||!b.artifacts.buildUrl){console.error('Build did not finish:',b.status);process.exit(1)}console.log(b.artifacts.buildUrl)")
+          curl -fsSL --retry 3 -o ryoka-app.apk "$url"
+          test "$(stat -c %s ryoka-app.apk)" -gt 1000000
+
+      - name: Publish GitHub release
+        if: env.EAS_WAIT_FOR_COMPLETION == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          day=$(TZ=Asia/Tokyo date +%Y-%m-%d)
+          short=$(git rev-parse --short HEAD)
+          tag="android-${day}-${short}"
+          version=$(node -p "require('./app.json').expo.version")
+          subject=$(git log -1 --format=%s)
+          cat > notes.md <<EOF
+          寮歌アプリ Android 版（${day} / ${short}）
+
+          変更: ${subject}
+
+          ## 入れ方
+          1. Android のブラウザで下の「ryoka-app.apk」を押してダウンロード
+          2. ダウンロードしたファイルを開いて「インストール」
+             - 「提供元不明のアプリ」の確認が出たら、そのブラウザ（またはファイルアプリ）に許可する
+          3. 新しい版は、同じ手順で上から入れ直せば更新される（歌のダウンロードなどはそのまま残る）
+
+          いつでも最新版: https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/ryoka-app.apk
+          EOF
+          gh release create "$tag" ryoka-app.apk \
+            --title "Android 版 ${version}（${day}）" \
+            --notes-file notes.md \
+            --target "$GITHUB_SHA" \
+            --latest
