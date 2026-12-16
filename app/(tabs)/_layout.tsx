@@ -1,4 +1,4 @@
-import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
+import type { BottomTabBarProps } from "expo-router/js-tabs";
 import { Tabs } from "expo-router";
 import { StyleSheet, View } from "react-native";
 import { Text } from "../../src/ui/fonts/Text";
