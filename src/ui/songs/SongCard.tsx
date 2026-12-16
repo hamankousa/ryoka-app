@@ -5,8 +5,8 @@ import { SongManifestItem } from "../../domain/manifest";
 import { useAppSettings } from "../../features/settings/SettingsContext";
 import { songCardSubtitle } from "../../features/songs/shelves";
 import { Text } from "../fonts/Text";
-import { IconifyIcon } from "../icons/IconifyIcon";
 import { Tappable } from "../ios/Tappable";
+import { PlayingBars } from "../motion/PlayingBars";
 import { type } from "../ios/typography";
 import { SongArtwork } from "./SongArtwork";
 
@@ -38,7 +38,7 @@ export const SongCard = memo(function SongCard({ song, size = 148, isCurrent = f
         <SongArtwork songId={song.id} size={size} large title={song.title} radius={10} />
         {isCurrent ? (
           <View style={[styles.nowBadge, { backgroundColor: palette.accent }]}>
-            <IconifyIcon name={isPlaying ? "speaker" : "pause"} size={13} color="#FFFFFF" />
+            <PlayingBars playing={isPlaying} color="#FFFFFF" size={13} />
           </View>
         ) : null}
       </View>

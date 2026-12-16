@@ -44,6 +44,8 @@ jest.mock("react-native-reanimated", () => {
     useHandler: () => ({ context: {}, doDependenciesDiffer: false }),
     useAnimatedStyle: (updater: () => Record<string, unknown>) => updater(),
     useSharedValue: <T,>(initial: T) => ({ value: initial }),
+    useReducedMotion: () => false,
+    cubicBezier: (...points: number[]) => `cubic-bezier(${points.join(", ")})`,
     withTiming: <T,>(toValue: T, _config?: unknown, callback?: (finished: boolean) => void) => {
       callback?.(true);
       return toValue;

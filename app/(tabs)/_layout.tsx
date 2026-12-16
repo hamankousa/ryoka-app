@@ -1,6 +1,7 @@
 import type { BottomTabBarProps } from "expo-router/js-tabs";
 import { Tabs } from "expo-router";
 import { StyleSheet, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { Text } from "../../src/ui/fonts/Text";
 
 import { useAppSettings } from "../../src/features/settings/SettingsContext";
@@ -9,6 +10,7 @@ import { IconifyIconName } from "../../src/ui/icons/iconifyXml";
 import { BottomChromeProvider, useSetBottomChromeHeight } from "../../src/ui/ios/BottomChrome";
 import { Material } from "../../src/ui/ios/Material";
 import { Tappable } from "../../src/ui/ios/Tappable";
+import { EASE_OUT, SWAP_MS, ms } from "../../src/ui/motion/motion";
 import { type } from "../../src/ui/ios/typography";
 import { GlobalMiniPlayer } from "../../src/ui/player/GlobalMiniPlayer";
 import { useSafeInsets } from "../../src/ui/ios/useSafeInsets";
@@ -19,6 +21,12 @@ const PRIMARY_TABS: Array<{ name: string; title: string; icon: IconifyIconName }
   { name: "list", title: "一覧", icon: "tabList" },
   { name: "library", title: "ライブラリ", icon: "tabLibrary" },
 ];
+
+const PILL_FADE = {
+  transitionDuration: ms(SWAP_MS),
+  transitionProperty: "opacity" as const,
+  transitionTimingFunction: EASE_OUT,
+};
 
 /**
  * Floating chrome at the bottom: the mini player (only while something is loaded)
@@ -65,7 +73,15 @@ function FloatingTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
                   }
                 }}
               >
-                <View style={[styles.iconPill, focused && { backgroundColor: palette.surfaceStrong }]}>
+                {/* tabs switch at once (no sliding); only the mark under the icon fades over */}
+                <View style={styles.iconSlot}>
+                  <Animated.View
+                    style={[
+                      styles.iconPill,
+                      PILL_FADE,
+                      { backgroundColor: palette.surfaceStrong, opacity: focused ? 1 : 0 },
+                    ]}
+                  />
                   <IconifyIcon name={tab.icon} size={22} color={color} />
                 </View>
                 <Text style={[styles.label, { color }]} numberOfLines={1}>
@@ -140,8 +156,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   iconPill: {
-    alignItems: "center",
+    ...StyleSheet.absoluteFill,
     borderRadius: 16,
+  },
+  iconSlot: {
+    alignItems: "center",
     height: 32,
     justifyContent: "center",
     width: 56,

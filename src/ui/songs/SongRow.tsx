@@ -7,6 +7,7 @@ import { SongManifestItem } from "../../domain/manifest";
 import { useAppSettings } from "../../features/settings/SettingsContext";
 import { IconifyIcon } from "../icons/IconifyIcon";
 import { Tappable } from "../ios/Tappable";
+import { PlayingBars } from "../motion/PlayingBars";
 import { MIN_TOUCH, PAGE_INSET, type } from "../ios/typography";
 import { SongArtwork } from "./SongArtwork";
 
@@ -65,9 +66,7 @@ export const SongRow = memo(function SongRow({
         <SongArtwork songId={song.id} />
         <View style={styles.texts}>
           <View style={styles.titleLine}>
-            {isCurrent ? (
-              <IconifyIcon name={isPlaying ? "speaker" : "pause"} size={14} color={palette.accent} />
-            ) : null}
+            {isCurrent ? <PlayingBars playing={isPlaying} color={palette.accent} size={14} /> : null}
             <Text
               numberOfLines={1}
               style={[styles.title, { color: isCurrent ? palette.accent : palette.textPrimary }]}

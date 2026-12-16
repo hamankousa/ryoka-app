@@ -11,10 +11,16 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import Reanimated from "react-native-reanimated";
 import { Text } from "../fonts/Text";
 import { SvgXml } from "react-native-svg";
 import { WebView } from "react-native-webview";
 import { ScoreView } from "../score/ScoreView";
+import { Appear } from "../motion/Appear";
+import { DriftingLights } from "../motion/DriftingLights";
+import { EASE_IN_OUT, EASE_OUT, SLIDE_MS, SWAP_MS, ms } from "../motion/motion";
+import { PlayPauseIcon } from "../motion/PlayPauseIcon";
+import { PlayRipple } from "../motion/PlayRipple";
 
 import { SPRING_DEFAULT, SPRING_SHEET, rubberband, shouldDismissByProjection } from "../../domain/appleMotion";
 import { ResolvedThemeMode } from "../../domain/appSettings";
@@ -124,6 +130,27 @@ const NP = {
   chip: "rgba(255,255,255,0.16)",
   card: "rgba(0,0,0,0.22)",
 };
+/** Fully transparent white: a color to fade to and from, where there is no fill. */
+const NP_CLEAR = "rgba(255,255,255,0)";
+/** The two-way switches are fixed in width (see styles.sourceTrack): 3px padding on each side. */
+const SOURCE_SEGMENT_WIDTH = (156 - 6) / 2;
+const READING_SEGMENT_WIDTH = (136 - 6) / 2;
+/** The white thumb of a switch slides across to the chosen side. */
+const PILL_SLIDE = {
+  transitionDuration: ms(SLIDE_MS),
+  transitionProperty: ["transform" as const, "opacity" as const],
+  transitionTimingFunction: EASE_IN_OUT,
+};
+const SEEK_SWELL = {
+  transitionDuration: ms(SWAP_MS),
+  transitionProperty: ["height" as const, "borderRadius" as const],
+  transitionTimingFunction: EASE_OUT,
+};
+const COLOR_FADE = {
+  transitionDuration: ms(SWAP_MS),
+  transitionProperty: "backgroundColor" as const,
+  transitionTimingFunction: EASE_OUT,
+};
 const TOP_BAR_HEIGHT = 22 + 52;
 const LYRICS_SIZES = [
   { label: "小", px: 18 },
@@ -140,15 +167,17 @@ export type QueueEntry = { song: { id: string; title: string; yearLabel?: string
 /** Background gradient for a song: its era color, darkened toward the bottom. */
 export function buildNowPlayingBackdrop(songId: string | undefined) {
   if (!songId) {
-    return { top: "#3A3A3C", bottom: "#1C1C1E", xml: "" };
+    return { top: "#3A3A3C", bottom: "#1C1C1E", glow: "#8E8E93", xml: "" };
   }
-  const { base } = getSongColors(songId);
+  const { base, light } = getSongColors(songId);
   const top = mixHex(base, "#000000", 0.18);
   const middle = mixHex(base, "#000000", 0.55);
   const bottom = mixHex(base, "#000000", 0.78);
   return {
     top,
     bottom,
+    /** Color of the light that drifts across the background while the song plays. */
+    glow: light,
     xml: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none"><defs><linearGradient id="np-bg" x1="0" y1="0" x2="0.25" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="0.55" stop-color="${middle}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs><rect width="100" height="100" fill="url(#np-bg)"/></svg>`,
   };
 }
@@ -498,61 +527,64 @@ export function MiniPlayer({
   return (
     <>
       {/* ---------- collapsed: floating capsule above the tab bar ---------- */}
-      <View {...miniPan.panHandlers}>
-        <Material style={[styles.mini, { borderColor: palette.tabBorder }]} testID="mini-player">
-          <Pressable
-            testID="mini-player-expand-touch"
-            accessibilityRole="button"
-            accessibilityLabel={`再生中: ${title ?? "未選択"}。押すと歌詞を表示`}
-            style={({ pressed }) => [styles.miniMain, pressed && styles.pressedDim]}
-            onPress={onExpand}
-          >
-            {songId ? (
-              <SongArtwork songId={songId} size={40} />
-            ) : (
-              <View style={[styles.miniArtFallback, { backgroundColor: palette.surfaceStrong }]} />
-            )}
-            <View style={styles.miniTexts}>
-              <Text numberOfLines={1} style={[styles.miniTitle, { color: palette.textPrimary }]}>
-                {title ?? "未選択"}
-              </Text>
-              <Text numberOfLines={1} style={[styles.miniSub, { color: palette.textSecondary }]}>
-                {[sourceDisplay(sourceLabel), yearLabel].filter(Boolean).join(" · ")}
-              </Text>
+      {/* rises into place the first time a song is started */}
+      <Appear rise={20}>
+        <View {...miniPan.panHandlers}>
+          <Material style={[styles.mini, { borderColor: palette.tabBorder }]} testID="mini-player">
+            <Tappable
+              testID="mini-player-expand-touch"
+              accessibilityLabel={`再生中: ${title ?? "未選択"}。押すと歌詞を表示`}
+              style={styles.miniMain}
+              onPress={onExpand}
+            >
+              {songId ? (
+                <SongArtwork songId={songId} size={40} />
+              ) : (
+                <View style={[styles.miniArtFallback, { backgroundColor: palette.surfaceStrong }]} />
+              )}
+              {/* the title fades in again whenever the song changes */}
+              <Appear key={songId ?? "none"} style={styles.miniTexts} durationMs={220}>
+                <Text numberOfLines={1} style={[styles.miniTitle, { color: palette.textPrimary }]}>
+                  {title ?? "未選択"}
+                </Text>
+                <Text numberOfLines={1} style={[styles.miniSub, { color: palette.textSecondary }]}>
+                  {[sourceDisplay(sourceLabel), yearLabel].filter(Boolean).join(" · ")}
+                </Text>
+              </Appear>
+            </Tappable>
+            <Tappable
+              testID="mini-player-collapsed-lyrics"
+              accessibilityLabel="歌詞を見る"
+              feedback="scale"
+              style={styles.miniButton}
+              onPress={onExpand}
+            >
+              <IconifyIcon name="lyrics" size={22} color={palette.textPrimary} />
+            </Tappable>
+            <Tappable
+              testID="mini-player-collapsed-play"
+              accessibilityLabel={isPlaying ? "一時停止" : "再生"}
+              feedback="scale"
+              style={styles.miniButton}
+              onPress={onPlayPause}
+            >
+              <PlayPauseIcon isPlaying={isPlaying} size={24} color={palette.textPrimary} />
+            </Tappable>
+            <Tappable
+              testID="mini-player-collapsed-next"
+              accessibilityLabel="次の曲"
+              feedback="scale"
+              style={styles.miniButton}
+              onPress={onNext}
+            >
+              <IconifyIcon name="skipNext" size={24} color={palette.textPrimary} />
+            </Tappable>
+            <View pointerEvents="none" style={[styles.miniProgressTrack, { backgroundColor: palette.separator }]}>
+              <View style={[styles.miniProgressFill, { backgroundColor: palette.accent, width: `${ratio * 100}%` }]} />
             </View>
-          </Pressable>
-          <Tappable
-            testID="mini-player-collapsed-lyrics"
-            accessibilityLabel="歌詞を見る"
-            feedback="scale"
-            style={styles.miniButton}
-            onPress={onExpand}
-          >
-            <IconifyIcon name="lyrics" size={22} color={palette.textPrimary} />
-          </Tappable>
-          <Tappable
-            testID="mini-player-collapsed-play"
-            accessibilityLabel={isPlaying ? "一時停止" : "再生"}
-            feedback="scale"
-            style={styles.miniButton}
-            onPress={onPlayPause}
-          >
-            <IconifyIcon name={isPlaying ? "pause" : "play"} size={24} color={palette.textPrimary} />
-          </Tappable>
-          <Tappable
-            testID="mini-player-collapsed-next"
-            accessibilityLabel="次の曲"
-            feedback="scale"
-            style={styles.miniButton}
-            onPress={onNext}
-          >
-            <IconifyIcon name="skipNext" size={24} color={palette.textPrimary} />
-          </Tappable>
-          <View pointerEvents="none" style={[styles.miniProgressTrack, { backgroundColor: palette.separator }]}>
-            <View style={[styles.miniProgressFill, { backgroundColor: palette.accent, width: `${ratio * 100}%` }]} />
-          </View>
-        </Material>
-      </View>
+          </Material>
+        </View>
+      </Appear>
 
       {/* ---------- expanded: Now Playing (song-colored, artwork first) ---------- */}
       <Modal
@@ -583,6 +615,7 @@ export function MiniPlayer({
         >
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.backdrop]}>
             <SvgXml xml={backdrop.xml} width="100%" height="100%" />
+            <DriftingLights playing={isPlaying} width={windowWidth} height={windowHeight} tint={backdrop.glow} />
           </View>
 
           <View {...sheetPan.panHandlers}>
@@ -651,6 +684,19 @@ export function MiniPlayer({
                     style={[styles.sourceTrack, styles.readingTrack, { backgroundColor: NP.chip }]}
                     accessibilityRole="tablist"
                   >
+                    <Reanimated.View
+                      pointerEvents="none"
+                      style={[
+                        styles.pillThumb,
+                        PILL_SLIDE,
+                        {
+                          backgroundColor: NP.text,
+                          opacity: panel === "queue" ? 0 : 1,
+                          transform: [{ translateX: readingPanel === "score" ? READING_SEGMENT_WIDTH : 0 }],
+                          width: READING_SEGMENT_WIDTH,
+                        },
+                      ]}
+                    />
                     {(["lyrics", "score"] as const).map((kind) => {
                       const selected = panel === kind;
                       return (
@@ -660,7 +706,7 @@ export function MiniPlayer({
                           accessibilityRole="tab"
                           accessibilityLabel={kind === "lyrics" ? "歌詞を表示" : "楽譜を表示"}
                           accessibilityState={{ selected }}
-                          style={[styles.sourceSegment, selected && { backgroundColor: NP.text }]}
+                          style={styles.sourceSegment}
                           onPress={() => showReading(kind)}
                         >
                           <IconifyIcon name={kind} size={15} color={selected ? backdrop.bottom : NP.text} />
@@ -674,7 +720,12 @@ export function MiniPlayer({
                 ) : null}
               </View>
               <View style={styles.panel}>
-                <View style={styles.flex}>
+                {/* lyrics, score and the queue fade in as they replace each other */}
+                <Appear
+                  key={panel === "queue" ? "queue" : panel === "score" && hasScore ? "score" : "lyrics"}
+                  style={styles.flex}
+                  durationMs={220}
+                >
                   {panel === "score" && hasScore ? (
                     <ScoreView
                       key={songId}
@@ -746,7 +797,7 @@ export function MiniPlayer({
                       )}
                     </ScrollView>
                   )}
-                </View>
+                </Appear>
               </View>
 
               {/* scrubber */}
@@ -760,10 +811,12 @@ export function MiniPlayer({
                   onPress={handleSeekPress}
                   onLayout={(event) => setSeekWidth(event.nativeEvent.layout.width)}
                 >
-                  <View
+                  {/* the bar swells under the finger while the position is dragged */}
+                  <Reanimated.View
                     pointerEvents="none"
                     style={[
                       styles.seekTrack,
+                      SEEK_SWELL,
                       { backgroundColor: NP.track },
                       scrubRatio !== null && styles.seekTrackActive,
                     ]}
@@ -774,7 +827,7 @@ export function MiniPlayer({
                         { backgroundColor: scrubRatio !== null ? NP.text : NP.fill, width: `${shownRatio * 100}%` },
                       ]}
                     />
-                  </View>
+                  </Reanimated.View>
                 </Pressable>
               </View>
               <View style={styles.timeRow}>
@@ -790,7 +843,7 @@ export function MiniPlayer({
                   testID="mini-player-shuffle"
                   accessibilityLabel={shuffleEnabled ? "シャッフル: オン" : "シャッフル: オフ"}
                   accessibilityState={{ selected: shuffleEnabled }}
-                  style={[styles.transportSmall, shuffleEnabled && { backgroundColor: NP.chip }]}
+                  style={[styles.transportSmall, { backgroundColor: shuffleEnabled ? NP.chip : NP_CLEAR }]}
                   onPress={onToggleShuffle}
                 >
                   <IconifyIcon name="shuffle" size={20} color={shuffleEnabled ? NP.text : NP.sub} />
@@ -811,8 +864,9 @@ export function MiniPlayer({
                   style={styles.transportMain}
                   onPress={onPlayPause}
                 >
+                  <PlayRipple isPlaying={isPlaying} color={NP.text} size={72} />
                   <View style={[styles.playDisc, { backgroundColor: NP.text }]}>
-                    <IconifyIcon name={isPlaying ? "pause" : "play"} size={34} color={backdrop.bottom} />
+                    <PlayPauseIcon isPlaying={isPlaying} size={34} color={backdrop.bottom} />
                   </View>
                 </Tappable>
                 <Tappable
@@ -837,7 +891,7 @@ export function MiniPlayer({
                   disabled={!canLoop}
                   style={[
                     styles.transportSmall,
-                    effectiveLoopMode !== "off" && { backgroundColor: NP.chip },
+                    { backgroundColor: effectiveLoopMode !== "off" ? NP.chip : NP_CLEAR },
                     !canLoop && styles.disabled,
                   ]}
                   onPress={() => {
@@ -872,6 +926,18 @@ export function MiniPlayer({
                   }}
                 />
                 <View style={[styles.sourceTrack, { backgroundColor: NP.chip }]} accessibilityRole="tablist">
+                  <Reanimated.View
+                    pointerEvents="none"
+                    style={[
+                      styles.pillThumb,
+                      PILL_SLIDE,
+                      {
+                        backgroundColor: NP.text,
+                        transform: [{ translateX: isPiano ? SOURCE_SEGMENT_WIDTH : 0 }],
+                        width: SOURCE_SEGMENT_WIDTH,
+                      },
+                    ]}
+                  />
                   {(["vocal", "piano"] as const).map((source) => {
                     const selected = source === "piano" ? isPiano : !isPiano;
                     return (
@@ -881,7 +947,7 @@ export function MiniPlayer({
                         accessibilityRole="tab"
                         accessibilityLabel={source === "vocal" ? "歌で再生" : "ピアノで再生"}
                         accessibilityState={{ selected }}
-                        style={[styles.sourceSegment, selected && { backgroundColor: NP.text }]}
+                        style={styles.sourceSegment}
                         onPress={() => onSelectSource(source)}
                       >
                         <IconifyIcon
@@ -1045,9 +1111,9 @@ function OptionPill({
       style={styles.optionTouch}
       onPress={onPress}
     >
-      <View style={[styles.optionPill, { backgroundColor: selected ? NP.text : NP.chip }]}>
+      <Reanimated.View style={[styles.optionPill, COLOR_FADE, { backgroundColor: selected ? NP.text : NP.chip }]}>
         <Text style={[styles.optionText, { color: selected ? "#1C1C1E" : NP.text }]}>{label}</Text>
-      </View>
+      </Reanimated.View>
     </Tappable>
   );
 }
@@ -1076,9 +1142,9 @@ function PanelToggle({
       style={styles.panelToggle}
       onPress={onPress}
     >
-      <View style={[styles.panelToggleIcon, active && { backgroundColor: NP.text }]}>
+      <Reanimated.View style={[styles.panelToggleIcon, COLOR_FADE, { backgroundColor: active ? NP.text : NP_CLEAR }]}>
         <IconifyIcon name={icon} size={20} color={active ? "#1C1C1E" : NP.text} />
-      </View>
+      </Reanimated.View>
       <Text style={[styles.panelToggleLabel, { color: active ? NP.text : NP.sub }]}>{label}</Text>
     </Tappable>
   );
@@ -1382,6 +1448,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     padding: 3,
     width: 156,
+  },
+  pillThumb: {
+    borderRadius: 19,
+    height: 38,
+    left: 3,
+    position: "absolute",
+    top: 3,
   },
   sourceSegment: {
     alignItems: "center",

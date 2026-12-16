@@ -102,6 +102,9 @@ describe("SettingsScreen", () => {
     await fireEvent.press(screen.getByTestId("settings-font-option-system"));
     expect(setAppFont).toHaveBeenCalledWith("system");
 
+    // the sheet closes with an animation: open it again only once it is gone
+    await waitFor(() => expect(screen.queryByTestId("settings-font-sheet")).toBeNull());
+
     await fireEvent.press(screen.getByTestId("settings-lyrics-font"));
     await fireEvent.press(screen.getByTestId("settings-font-option-zen-maru"));
     expect(setLyricsFont).toHaveBeenCalledWith("zen-maru");
