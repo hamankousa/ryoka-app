@@ -72,4 +72,4 @@ npm run start:go
 
 - Web: Piano(MIDI)が再生される
 - Expo Go: Piano失敗時にVocalへフォールバック（無音/クラッシュしない）
-- Dev Client: native-midi 実装済み環境ならPiano制御が動く
+- Android のアプリ（APK）: ピアノが鳴り、テンポ・音色・オクターブ・太鼓・くり返し・位置の移動が効く。アプリを裏に回すと止まり、戻ると続きから鳴る

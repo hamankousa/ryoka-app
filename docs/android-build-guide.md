@@ -86,3 +86,24 @@ npm run submit:android:production
 3. MIDI(Piano)が端末で不安定
 - Dev Clientなしだと native-midi 非対応の環境あり
 - その場合は Vocal フォールバック挙動になる
+
+## 9. 手元でビルドして確かめる（Docker）
+
+端末側の部品（`modules/ryoka-midi` の Kotlin）を変えたときは、GitHub に送る前に手元でビルドできるか確かめる。
+Android のビルド道具一式が入った Docker イメージを使う（初回は道具のダウンロードで時間がかかる）。
+
+```bash
+# プロジェクトのコピーを作る（ビルドで android/ などが増えるため、元の場所は汚さない）
+rsync -a --delete --exclude /.git --exclude /.expo --exclude /dist --exclude /android --exclude /ios ./ ~/build/ryoka-android/
+
+# ビルド用のコンテナを起動（エミュレーターを使うなら --device /dev/kvm を付ける）
+docker run -d --name ryoka-android --device /dev/kvm -v ~/build/ryoka-android:/app -w /app \
+  reactnativecommunity/react-native-android sleep infinity
+
+# android/ を生成してビルド（エミュレーター用に x86_64 だけ作ると速い）
+docker exec -e EXPO_PUBLIC_MANIFEST_BASE_URL=https://ryoka-content.pages.dev/ -e CI=1 ryoka-android bash -c \
+  'npx expo prebuild --platform android --no-install && cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64'
+```
+
+- できた APK: `~/build/ryoka-android/android/app/build/outputs/apk/release/app-release.apk`
+- コンテナの中のファイルは root の持ち物になる。片づけるときは `docker exec ryoka-android rm -rf /app/android` のようにコンテナの中から消す

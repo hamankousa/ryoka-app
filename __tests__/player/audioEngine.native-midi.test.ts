@@ -88,6 +88,8 @@ function createNativeMidiStub({ supported }: { supported: boolean }) {
       timbre: "triangle",
       octaveShift: 0,
       loopEnabled: false,
+      drumMode: "taiko",
+      hasDrums: true,
       ...(patch as any),
     });
   };
@@ -120,6 +122,9 @@ function createNativeMidiStub({ supported }: { supported: boolean }) {
     }),
     setLoopEnabled: jest.fn(async (loopEnabled: boolean) => {
       emit({ loopEnabled });
+    }),
+    setDrumMode: jest.fn(async (drumMode: string) => {
+      emit({ drumMode });
     }),
     subscribe: jest.fn(
       (
@@ -202,6 +207,23 @@ describe("AudioEngine native-midi backend", () => {
     expect(nativeMidi.setTimbre).toHaveBeenCalledWith("piano");
     expect(nativeMidi.setLoopEnabled).toHaveBeenCalledWith(true);
     expect(nativeMidi.seek).toHaveBeenCalledWith(8);
+  });
+
+  it("offers the drum setting and passes it to the native engine", async () => {
+    const nativeMidi = createNativeMidiStub({ supported: true });
+    const engine = new AudioEngine({
+      webMidi: createWebMidiStub() as any,
+      nativeMidi: nativeMidi as any,
+    });
+    await engine.play("https://example.com/m45.midi");
+
+    expect(engine.getSnapshot().canControlDrums).toBe(true);
+    expect(engine.getSnapshot().hasDrums).toBe(true);
+
+    await engine.setDrumMode("off");
+
+    expect(nativeMidi.setDrumMode).toHaveBeenLastCalledWith("off");
+    expect(engine.getSnapshot().drumMode).toBe("off");
   });
 
   it("throws user-facing fallback error when native midi is unavailable", async () => {

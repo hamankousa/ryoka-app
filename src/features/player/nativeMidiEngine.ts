@@ -1,54 +1,40 @@
 import Constants from "expo-constants";
-import { NativeModules, Platform } from "react-native";
+import { Platform } from "react-native";
 
+import RyokaMidi, { RyokaMidiNativeModule, RyokaMidiStatus } from "../../../modules/ryoka-midi";
 import { MIDI_GUIDE_MAX_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
+import { DEFAULT_DRUM_MODE, DrumMode, hasPercussion, melodyNotesOnly } from "../../domain/midiPercussion";
 import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
 import { buildMidiSchedule } from "./midiParser";
-import { melodyNotesOnly } from "../../domain/midiPercussion";
+import { base64ToBytes, bytesToBase64, renderMidiForPlayback } from "./midiRender";
 import { clampTempoRate, clampPosition } from "./midiTransport";
-import { SoundfontRepo, soundfontRepo } from "./soundfontRepo";
+import { DEFAULT_NATIVE_MIDI_TIMBRE, NATIVE_MIDI_VOICES } from "./nativeMidiVoices";
 import { MAX_OCTAVE_SHIFT, MIN_OCTAVE_SHIFT, MidiTimbre } from "./webMidiEngine";
 
 export const NATIVE_MIDI_UNSUPPORTED_MESSAGE =
   "Piano(MIDI)はExpo Goでは非対応です。Dev Clientで有効化するかVocalを選択してください。";
 
-const TIMBRE_TO_PROGRAM: Record<MidiTimbre, number> = {
-  piano: 0,
-  triangle: 80,
-  sine: 81,
-  square: 82,
-  sawtooth: 83,
-};
+/** How far the estimated position may drift from the player's before it is corrected. */
+const POSITION_DRIFT_TOLERANCE_SEC = 0.12;
+const TICK_INTERVAL_MS = 8;
+/** Ask the player for its real position every this many ticks (about 5 times a second). */
+const STATUS_SYNC_EVERY_TICKS = 25;
+/** Right after a load or a seek the player may still report the old position for a moment. */
+const POSITION_SETTLE_MS = 400;
+/** A song that stops by itself this close to its end has finished (see applyStatus). */
+const END_OF_SONG_TOLERANCE_MS = 300;
 
-type NativeMidiBridge = {
-  play: (args: {
-    midiUri: string;
-    soundfontPath: string;
-    tempoRate: number;
-    loopEnabled: boolean;
-    program: number;
-    octaveShift: number;
-  }) => Promise<void>;
-  pause: () => Promise<void>;
-  resume: () => Promise<void>;
-  stop: () => Promise<void>;
-  seek: (positionSec: number) => Promise<void>;
-  setTempo: (tempoRate: number) => Promise<void>;
-  setLoopEnabled: (enabled: boolean) => Promise<void>;
-  setProgram: (program: number) => Promise<void>;
-  setOctaveShift: (octaveShift: number) => Promise<void>;
-  getStatus?: () => Promise<{
-    isPlaying?: boolean;
-    positionSec?: number;
-    durationSec?: number;
-    error?: string;
-  }>;
-};
+export type NativeMidiBridge = Pick<
+  RyokaMidiNativeModule,
+  "load" | "pause" | "resume" | "stop" | "seek" | "setLoop" | "getStatus"
+> &
+  Partial<Pick<RyokaMidiNativeModule, "addListener">>;
 
 export type NativeMidiSnapshot = {
   isPlaying: boolean;
   uri?: string;
   error?: string;
+  /** Position and length in "score seconds": the song's own time at normal tempo. */
   positionSec: number;
   durationSec: number;
   midiNotes?: MidiPitchGuideNote[];
@@ -56,13 +42,13 @@ export type NativeMidiSnapshot = {
   timbre: MidiTimbre;
   octaveShift: number;
   loopEnabled: boolean;
+  drumMode: DrumMode;
+  hasDrums: boolean;
 };
 
-function getNativeBridge(moduleName = "RyokaMidi"): NativeMidiBridge | null {
-  const module = (NativeModules as Record<string, unknown>)[moduleName] as
-    | NativeMidiBridge
-    | undefined;
-  if (!module?.play || !module.pause || !module.resume || !module.stop || !module.seek) {
+function getNativeBridge(): NativeMidiBridge | null {
+  const module = RyokaMidi as NativeMidiBridge | null;
+  if (!module?.load || !module.pause || !module.resume || !module.stop || !module.seek) {
     return null;
   }
   return module;
@@ -78,15 +64,28 @@ function clampOctaveShift(shift: number) {
   return Math.min(MAX_OCTAVE_SHIFT, Math.max(MIN_OCTAVE_SHIFT, rounded));
 }
 
+/** Reads a song's MIDI file from the network, or from the device when it was downloaded. */
+async function readMidiBytes(uri: string): Promise<Uint8Array> {
+  if (/^https?:\/\//i.test(uri)) {
+    const response = await fetch(uri);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  const fileSystem = require("expo-file-system/legacy") as {
+    readAsStringAsync: (fileUri: string, options: { encoding: "base64" }) => Promise<string>;
+  };
+  return base64ToBytes(await fileSystem.readAsStringAsync(uri, { encoding: "base64" }));
+}
+
 export function createNativeMidiEngine({
   bridge = getNativeBridge(),
-  soundfont = soundfontRepo,
-  fetchImpl = fetch,
+  readBytes = readMidiBytes,
   nowMs = () => Date.now(),
 }: {
   bridge?: NativeMidiBridge | null;
-  soundfont?: SoundfontRepo;
-  fetchImpl?: typeof fetch;
+  readBytes?: (uri: string) => Promise<Uint8Array>;
   nowMs?: () => number;
 } = {}) {
   let snapshot: NativeMidiSnapshot = {
@@ -95,22 +94,56 @@ export function createNativeMidiEngine({
     durationSec: 0,
     midiNotes: undefined,
     tempoRate: 1,
-    timbre: "triangle",
+    timbre: DEFAULT_NATIVE_MIDI_TIMBRE,
     octaveShift: 0,
     loopEnabled: false,
+    drumMode: DEFAULT_DRUM_MODE,
+    hasDrums: false,
   };
   const listeners = new Set<(next: NativeMidiSnapshot) => void>();
-  const noteCache = new Map<string, MidiPitchGuideNote[]>();
+  /** The song as downloaded; the player gets a re-rendered copy of it. */
+  let source: { uri: string; bytes: Uint8Array } | null = null;
+  let playRequestId = 0;
+  /** Commands reach the player one at a time, in the order they were asked for. */
+  let commandQueue: Promise<unknown> = Promise.resolve();
+  /** While a (re)load is waiting or running, the player's reported position is stale. */
+  let loadsInFlight = 0;
+  let reloadWanted = false;
+
   let tickerHandle: ReturnType<typeof setTimeout> | null = null;
   let tickerLastTimestampMs: number | null = null;
-  let playStartMs = 0;
-  let playStartSec = 0;
-  let statusSyncCounter = 0;
+  let tickCount = 0;
+  let clockStartMs = 0;
+  let clockStartSec = 0;
+  let positionSettledAtMs = 0;
 
   const emit = () => {
     for (const listener of listeners) {
       listener(snapshot);
     }
+  };
+
+  const enqueue = <T>(command: () => Promise<T>): Promise<T> => {
+    const run = commandQueue.then(command, command);
+    commandQueue = run.catch(() => undefined);
+    return run;
+  };
+
+  const toPlayerMs = (scoreSec: number) => (scoreSec / snapshot.tempoRate) * 1000;
+  const toScoreSec = (playerMs: number) => (playerMs / 1000) * snapshot.tempoRate;
+  const upperBound = () => snapshot.durationSec || Number.MAX_SAFE_INTEGER;
+
+  const restartClock = (positionSec: number) => {
+    clockStartMs = nowMs();
+    clockStartSec = positionSec;
+  };
+
+  const estimatePositionSec = () => {
+    if (!snapshot.isPlaying) {
+      return snapshot.positionSec;
+    }
+    const elapsedSec = ((nowMs() - clockStartMs) / 1000) * snapshot.tempoRate;
+    return clampPosition(clockStartSec + elapsedSec, upperBound());
   };
 
   const stopTicker = () => {
@@ -119,10 +152,65 @@ export function createNativeMidiEngine({
       tickerHandle = null;
     }
     tickerLastTimestampMs = null;
-    statusSyncCounter = 0;
+    tickCount = 0;
   };
 
-  const startTicker = () => {
+  /** Takes in what the player itself reports: ended, failed, paused by the system, real position. */
+  const applyStatus = (status: RyokaMidiStatus) => {
+    if (loadsInFlight > 0 || !source) {
+      return;
+    }
+    if (status.error) {
+      stopTicker();
+      snapshot = { ...snapshot, isPlaying: false, error: status.error };
+      emit();
+      return;
+    }
+    // The player can say "stopped" a moment before it says "ended". Whoever listens for the end
+    // of a song (to start the next one) needs both in the same update, so treat it as the end.
+    const stoppedAtTheEnd =
+      status.isLoaded &&
+      snapshot.isPlaying &&
+      !status.isPlaying &&
+      !snapshot.loopEnabled &&
+      status.durationMs > 0 &&
+      status.positionMs >= status.durationMs - END_OF_SONG_TOLERANCE_MS &&
+      nowMs() >= positionSettledAtMs;
+    if (status.ended || stoppedAtTheEnd) {
+      if (snapshot.isPlaying || snapshot.positionSec < snapshot.durationSec) {
+        stopTicker();
+        snapshot = { ...snapshot, isPlaying: false, positionSec: snapshot.durationSec };
+        emit();
+      }
+      return;
+    }
+    if (!status.isLoaded) {
+      return;
+    }
+
+    const playerSec = clampPosition(toScoreSec(status.positionMs), upperBound());
+    if (status.isPlaying !== snapshot.isPlaying) {
+      restartClock(playerSec);
+      snapshot = { ...snapshot, isPlaying: status.isPlaying, positionSec: playerSec };
+      emit();
+      if (status.isPlaying) {
+        startTicker();
+      } else {
+        stopTicker();
+      }
+      return;
+    }
+    if (nowMs() < positionSettledAtMs) {
+      return;
+    }
+    if (Math.abs(playerSec - estimatePositionSec()) > POSITION_DRIFT_TOLERANCE_SEC) {
+      restartClock(playerSec);
+      snapshot = { ...snapshot, positionSec: playerSec };
+      emit();
+    }
+  };
+
+  function startTicker() {
     if (tickerHandle) {
       return;
     }
@@ -136,85 +224,83 @@ export function createNativeMidiEngine({
 
       const now = nowMs();
       if (shouldAdvanceFrame(tickerLastTimestampMs, now, MIDI_GUIDE_MAX_FPS)) {
-        const elapsedSec = ((now - playStartMs) / 1000) * snapshot.tempoRate;
-        const nextPosition = clampPosition(playStartSec + elapsedSec, snapshot.durationSec || Number.MAX_SAFE_INTEGER);
-        snapshot = {
-          ...snapshot,
-          positionSec: snapshot.durationSec > 0 ? Math.min(nextPosition, snapshot.durationSec) : nextPosition,
-        };
-
-        if (!snapshot.loopEnabled && snapshot.durationSec > 0 && snapshot.positionSec >= snapshot.durationSec) {
-          snapshot = { ...snapshot, isPlaying: false, positionSec: snapshot.durationSec };
-        }
-
+        // The end of the song is announced by the player (applyStatus), not guessed here.
+        snapshot = { ...snapshot, positionSec: estimatePositionSec() };
         emit();
         tickerLastTimestampMs = now;
       }
 
-      if (snapshot.isPlaying && bridge?.getStatus) {
-        statusSyncCounter += 1;
-        if (statusSyncCounter % 25 === 0) {
-          void bridge
-            .getStatus()
-            .then((status) => {
-              snapshot = {
-                ...snapshot,
-                isPlaying: status.isPlaying ?? snapshot.isPlaying,
-                positionSec:
-                  typeof status.positionSec === "number"
-                    ? clampPosition(status.positionSec, snapshot.durationSec || Number.MAX_SAFE_INTEGER)
-                    : snapshot.positionSec,
-                durationSec: typeof status.durationSec === "number" ? Math.max(0, status.durationSec) : snapshot.durationSec,
-                error: status.error ?? snapshot.error,
-              };
-              emit();
-            })
-            .catch(() => {
-              // ignore status sync errors
-            });
-        }
+      tickCount += 1;
+      if (bridge && tickCount % STATUS_SYNC_EVERY_TICKS === 0) {
+        void bridge
+          .getStatus()
+          .then(applyStatus)
+          .catch(() => {
+            // ignore status sync errors
+          });
       }
 
-      if (snapshot.isPlaying) {
-        tickerHandle = setTimeout(step, 8);
-      } else {
-        tickerLastTimestampMs = null;
-      }
+      tickerHandle = setTimeout(step, TICK_INTERVAL_MS);
     };
 
-    tickerHandle = setTimeout(step, 8);
+    tickerHandle = setTimeout(step, TICK_INTERVAL_MS);
+  }
+
+  /** Renders the song with the current settings and hands it to the player. */
+  const loadIntoPlayer = async (positionSec: number, autoPlay: boolean) => {
+    if (!bridge || !source) {
+      return;
+    }
+    const rendered = renderMidiForPlayback(source.bytes, {
+      tempoRate: snapshot.tempoRate,
+      program: NATIVE_MIDI_VOICES[snapshot.timbre].program,
+      octaveShift: snapshot.octaveShift,
+      drumMode: snapshot.drumMode,
+    });
+    await bridge.load({
+      midiBase64: bytesToBase64(rendered),
+      positionMs: toPlayerMs(positionSec),
+      loop: snapshot.loopEnabled,
+      autoPlay,
+    });
+    restartClock(positionSec);
+    positionSettledAtMs = nowMs() + POSITION_SETTLE_MS;
+  };
+
+  /** After tempo, instrument, octave or drums changed: reload at the same place in the song. */
+  const reloadIfLoaded = async () => {
+    if (!bridge || !source) {
+      return;
+    }
+    reloadWanted = true;
+    loadsInFlight += 1;
+    try {
+      await enqueue(async () => {
+        if (!reloadWanted) {
+          // an earlier queued reload already picked up this change
+          return;
+        }
+        reloadWanted = false;
+        await loadIntoPlayer(estimatePositionSec(), snapshot.isPlaying);
+      });
+    } catch (error) {
+      stopTicker();
+      snapshot = {
+        ...snapshot,
+        isPlaying: false,
+        error: error instanceof Error ? error.message : "playback failed",
+      };
+      emit();
+    } finally {
+      loadsInFlight -= 1;
+    }
   };
 
   const isSupported = () => {
     return Platform.OS !== "web" && !isExpoGoRuntime() && Boolean(bridge);
   };
 
-  const loadMidiNotes = async (uri: string) => {
-    const cached = noteCache.get(uri);
-    if (cached) {
-      return cached;
-    }
-    const response = await fetchImpl(uri);
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    const schedule = buildMidiSchedule(bytes);
-    const notes = melodyNotesOnly(schedule.notes).map((note) => ({
-      noteNumber: note.noteNumber,
-      startSec: note.startSec,
-      endSec: note.endSec,
-    }));
-    noteCache.set(uri, notes);
-    return notes;
-  };
-
-  const getDurationFromNotes = (notes?: MidiPitchGuideNote[]) => {
-    if (!notes || notes.length === 0) {
-      return snapshot.durationSec;
-    }
-    return notes.reduce((max, note) => Math.max(max, note.endSec), 0);
-  };
+  bridge?.addListener?.("onStatus", applyStatus);
 
   return {
     isSupported,
@@ -230,28 +316,47 @@ export function createNativeMidiEngine({
       if (!isSupported() || !bridge) {
         throw new Error(NATIVE_MIDI_UNSUPPORTED_MESSAGE);
       }
-      const soundfontPath = await soundfont.ensureReady();
-      const notes = await loadMidiNotes(uri).catch(() => undefined);
-      await bridge.play({
-        midiUri: uri,
-        soundfontPath,
-        tempoRate: snapshot.tempoRate,
-        loopEnabled: snapshot.loopEnabled,
-        program: TIMBRE_TO_PROGRAM[snapshot.timbre],
-        octaveShift: snapshot.octaveShift,
-      });
+      const requestId = ++playRequestId;
+      if (source && snapshot.isPlaying) {
+        // the song that is playing stops right away; the new one starts once it has been read
+        stopTicker();
+        void enqueue(() => bridge.pause()).catch(() => undefined);
+      }
+      const bytes = source?.uri === uri ? source.bytes : await readBytes(uri);
+      const schedule = buildMidiSchedule(bytes);
+      if (requestId !== playRequestId) {
+        // another song was asked for while this one was downloading
+        return;
+      }
+      const notes = melodyNotesOnly(schedule.notes).map((note) => ({
+        noteNumber: note.noteNumber,
+        startSec: note.startSec,
+        endSec: note.endSec,
+      }));
 
-      const durationSec = getDurationFromNotes(notes);
-      playStartMs = nowMs();
-      playStartSec = 0;
+      source = { uri, bytes };
+      reloadWanted = false;
+      stopTicker();
+      loadsInFlight += 1;
+      try {
+        await enqueue(() => loadIntoPlayer(0, true));
+      } finally {
+        loadsInFlight -= 1;
+      }
+      if (requestId !== playRequestId) {
+        return;
+      }
+
+      restartClock(0);
       snapshot = {
         ...snapshot,
         isPlaying: true,
         uri,
         error: undefined,
         positionSec: 0,
-        durationSec,
+        durationSec: schedule.durationSec,
         midiNotes: notes,
+        hasDrums: hasPercussion(schedule.notes),
       };
       emit();
       startTicker();
@@ -260,100 +365,98 @@ export function createNativeMidiEngine({
       if (!bridge) {
         return;
       }
-      await bridge.pause();
+      const positionSec = estimatePositionSec();
       stopTicker();
-      snapshot = {
-        ...snapshot,
-        isPlaying: false,
-      };
+      snapshot = { ...snapshot, isPlaying: false, positionSec };
       emit();
+      await enqueue(() => bridge.pause());
     },
     async resume() {
-      if (!bridge) {
+      if (!bridge || !source) {
         return;
       }
-      await bridge.resume();
-      playStartMs = nowMs();
-      playStartSec = snapshot.positionSec;
-      snapshot = { ...snapshot, isPlaying: true };
+      // after the song has ended, the player starts over from the top
+      const positionSec =
+        snapshot.durationSec > 0 && snapshot.positionSec >= snapshot.durationSec ? 0 : snapshot.positionSec;
+      await enqueue(() => bridge.resume());
+      restartClock(positionSec);
+      snapshot = { ...snapshot, isPlaying: true, positionSec };
       emit();
       startTicker();
     },
     async stop() {
-      if (bridge) {
-        await bridge.stop();
-      }
+      playRequestId += 1;
       stopTicker();
-      snapshot = {
-        ...snapshot,
-        isPlaying: false,
-        positionSec: 0,
-      };
+      snapshot = { ...snapshot, isPlaying: false, positionSec: 0 };
       emit();
+      if (bridge) {
+        await enqueue(() => bridge.stop());
+      }
     },
     async seek(positionSec: number) {
       if (!Number.isFinite(positionSec)) {
         return;
       }
-      const next = clampPosition(positionSec, snapshot.durationSec || Number.MAX_SAFE_INTEGER);
-      if (bridge) {
-        await bridge.seek(next);
-      }
-      playStartMs = nowMs();
-      playStartSec = next;
-      snapshot = {
-        ...snapshot,
-        positionSec: next,
-      };
+      const next = clampPosition(positionSec, upperBound());
+      restartClock(next);
+      snapshot = { ...snapshot, positionSec: next };
       emit();
+      if (bridge) {
+        await enqueue(async () => {
+          await bridge.seek(toPlayerMs(next));
+          restartClock(next);
+          positionSettledAtMs = nowMs() + POSITION_SETTLE_MS;
+        });
+      }
     },
     async setTempo(rate: number) {
       const next = clampTempoRate(rate);
-      if (bridge) {
-        await bridge.setTempo(next);
+      if (next === snapshot.tempoRate) {
+        return;
       }
-      playStartMs = nowMs();
-      playStartSec = snapshot.positionSec;
-      snapshot = {
-        ...snapshot,
-        tempoRate: next,
-      };
+      // fix the place in the song at the old tempo before the clock changes speed
+      const positionSec = estimatePositionSec();
+      restartClock(positionSec);
+      snapshot = { ...snapshot, tempoRate: next, positionSec };
       emit();
+      await reloadIfLoaded();
     },
     async setTimbre(timbre: MidiTimbre) {
-      if (bridge) {
-        await bridge.setProgram(TIMBRE_TO_PROGRAM[timbre]);
+      if (timbre === snapshot.timbre) {
+        return;
       }
-      snapshot = {
-        ...snapshot,
-        timbre,
-      };
+      snapshot = { ...snapshot, timbre };
       emit();
+      await reloadIfLoaded();
     },
     async setOctaveShift(shift: number) {
       const next = clampOctaveShift(shift);
-      if (bridge) {
-        await bridge.setOctaveShift(next);
+      if (next === snapshot.octaveShift) {
+        return;
       }
-      snapshot = {
-        ...snapshot,
-        octaveShift: next,
-      };
+      snapshot = { ...snapshot, octaveShift: next };
       emit();
+      await reloadIfLoaded();
+    },
+    async setDrumMode(drumMode: DrumMode) {
+      if (drumMode === snapshot.drumMode) {
+        return;
+      }
+      snapshot = { ...snapshot, drumMode };
+      emit();
+      await reloadIfLoaded();
     },
     async setLoopEnabled(enabled: boolean) {
-      if (bridge) {
-        await bridge.setLoopEnabled(enabled);
+      if (enabled === snapshot.loopEnabled) {
+        return;
       }
-      snapshot = {
-        ...snapshot,
-        loopEnabled: enabled,
-      };
+      snapshot = { ...snapshot, loopEnabled: enabled };
       emit();
+      if (bridge && source) {
+        await enqueue(() => bridge.setLoop(enabled));
+      }
     },
   };
 }
-
-export const nativeMidiEngine = createNativeMidiEngine();
 
 export type NativeMidiEngine = ReturnType<typeof createNativeMidiEngine>;

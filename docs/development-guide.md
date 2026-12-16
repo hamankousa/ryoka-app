@@ -29,7 +29,8 @@
 - 音声再生: `expo-audio`
 - MIDI再生:
   - Web: `WebAudio + midi-file`（`webMidiEngine`）
-  - Native: `nativeMidiEngine`（Dev Client前提、Expo Goはフォールバック）
+  - Android: `nativeMidiEngine` + `modules/ryoka-midi`（端末の内蔵MIDI音源。テンポ等は `midiRender` で MIDI に書き込む）
+  - iPhone / Expo Go: 未対応（歌の音声に切り替わる）
 - 保存: `expo-file-system` + `@react-native-async-storage/async-storage`
 - テスト: `jest-expo` + `@testing-library/react-native`
 

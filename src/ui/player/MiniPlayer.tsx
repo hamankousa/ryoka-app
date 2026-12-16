@@ -27,6 +27,7 @@ import {
   ratioToTempoRate,
   tempoRateToRatio,
 } from "../../features/player/midiTransport";
+import { NATIVE_MIDI_VOICES } from "../../features/player/nativeMidiVoices";
 import { MidiTimbre } from "../../features/player/webMidiEngine";
 import { IconifyIcon } from "../icons/IconifyIcon";
 import { Material } from "../ios/Material";
@@ -98,13 +99,18 @@ type Props = {
 };
 
 const TEMPO_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
-const TIMBRE_OPTIONS: Array<{ value: MidiTimbre; label: string }> = [
+const WAVEFORM_TIMBRE_OPTIONS: Array<{ value: MidiTimbre; label: string }> = [
   { value: "piano", label: "ピアノ" },
   { value: "triangle", label: "三角波" },
   { value: "sine", label: "正弦波" },
   { value: "square", label: "矩形波" },
   { value: "sawtooth", label: "ノコギリ波" },
 ];
+/** The Android app plays instruments of the device's synth, so it shows their names instead. */
+const TIMBRE_OPTIONS =
+  Platform.OS === "android"
+    ? WAVEFORM_TIMBRE_OPTIONS.map((option) => ({ ...option, label: NATIVE_MIDI_VOICES[option.value].label }))
+    : WAVEFORM_TIMBRE_OPTIONS;
 const SWIPE_CLOSE_DISTANCE = 92;
 const SWIPE_CLOSE_VELOCITY = 0.45;
 const HORIZONTAL_DRAG_WEIGHT = 0.34;

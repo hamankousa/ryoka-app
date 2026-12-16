@@ -4,7 +4,7 @@
 
 対象:
 - `ryoka-app`（Webアプリ本体）
-- `ryoka-content`（manifest/audio/lyrics/score/soundfont 配信）
+- `ryoka-content`（manifest/audio/lyrics/score 配信）
 
 方針:
 - Cloudflare Pages 無料枠で 2プロジェクト運用

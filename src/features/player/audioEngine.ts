@@ -5,6 +5,7 @@ import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
 import { isMidiUrl } from "./audioSource";
 import { createNativeMidiEngine, NativeMidiEngine, NATIVE_MIDI_UNSUPPORTED_MESSAGE } from "./nativeMidiEngine";
 import { buildMidiSchedule } from "./midiParser";
+import { DEFAULT_NATIVE_MIDI_TIMBRE } from "./nativeMidiVoices";
 import { MidiTimbre, WebMidiEngine } from "./webMidiEngine";
 import { prepareWebPlaybackSession } from "./webPlaybackSession";
 import { DEFAULT_DRUM_MODE, DrumMode, melodyNotesOnly } from "../../domain/midiPercussion";
@@ -31,7 +32,7 @@ export type PlaybackSnapshot = {
   canControlTempo: boolean;
   canControlTimbre: boolean;
   canControlOctave: boolean;
-  /** Drum part handling (web MIDI only for now). */
+  /** Drum part handling (the MIDI backends only). */
   drumMode: DrumMode;
   hasDrums: boolean;
   canControlDrums: boolean;
@@ -48,7 +49,7 @@ export class AudioEngine {
     durationSec: 0,
     midiNotes: undefined,
     tempoRate: 1,
-    timbre: "triangle",
+    timbre: Platform.OS === "web" ? "triangle" : DEFAULT_NATIVE_MIDI_TIMBRE,
     octaveShift: 0,
     loopEnabled: false,
     canSeek: true,
@@ -113,7 +114,9 @@ export class AudioEngine {
       this.snapshot = {
         ...this.snapshot,
         backend: "native-midi",
-        canControlDrums: false,
+        drumMode: snapshot.drumMode,
+        hasDrums: snapshot.hasDrums,
+        canControlDrums: true,
         isPlaying: snapshot.isPlaying,
         uri: snapshot.uri,
         error: snapshot.error,
@@ -306,7 +309,7 @@ export class AudioEngine {
     return true;
   }
 
-  private async useNativeMidiIfNeeded(uri: string, requestId: number) {
+  private async useNativeMidiIfNeeded(uri: string) {
     const shouldUseNativeMidi = Platform.OS !== "web" && isMidiUrl(uri);
     if (!shouldUseNativeMidi) {
       return false;
@@ -323,8 +326,9 @@ export class AudioEngine {
     await this.nativeMidi.setTempo(this.snapshot.tempoRate);
     await this.nativeMidi.setTimbre(this.snapshot.timbre);
     await this.nativeMidi.setOctaveShift(this.snapshot.octaveShift);
+    await this.nativeMidi.setDrumMode(this.snapshot.drumMode);
+    // the native engine reads the file itself and reports the notes for the pitch guide
     await this.nativeMidi.play(uri);
-    void this.loadMidiNotesForPlayback(uri, requestId, "native-midi");
     return true;
   }
 
@@ -336,7 +340,7 @@ export class AudioEngine {
       return;
     }
 
-    if (await this.useNativeMidiIfNeeded(uri, requestId)) {
+    if (await this.useNativeMidiIfNeeded(uri)) {
       return;
     }
 
@@ -487,6 +491,10 @@ export class AudioEngine {
   async setDrumMode(drumMode: DrumMode) {
     if (this.activeBackend === "web-midi") {
       await this.webMidi.setDrumMode(drumMode);
+      return;
+    }
+    if (this.activeBackend === "native-midi") {
+      await this.nativeMidi.setDrumMode(drumMode);
     }
   }
 

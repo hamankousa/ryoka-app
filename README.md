@@ -27,7 +27,7 @@ Expo + TypeScript + expo-router で作る、iOS / Android / Web 対応アプリ�
 - 一覧/検索で曲単位DL、詳細画面で再試行/中止/削除
 - 一覧/検索/ライブラリで一括DL（表示中 / 全曲、全中止、失敗再試行）
 - オフライン保存済み曲は再生/歌詞/楽譜でローカルファイル優先
-- MIDI再生は `Web: web-midi` / `Native: native-midi(Dev Client前提)`
+- MIDI再生は `Web: web-midi`（ブラウザで音を合成）/ `Android: native-midi`（端末の内蔵MIDI音源、`modules/ryoka-midi`）。iPhone と Expo Go は歌の音声に切り替わる
 - Expo Go で MIDI(Piano) が非対応の場合は Vocal にフォールバック
 
 ## クイックスタート
@@ -87,4 +87,4 @@ npm run icons:pull
 ## 注意
 
 - Expo SDK 58。音声再生は `expo-audio`（SDK 55 で `expo-av` から移行）。Node.js 22.13 以上が必要です。
-- Native MIDIはブリッジ契約を先行導入済みで、実機能は Dev Client 側ネイティブ実装が必要です。
+- ピアノ（MIDI）は Android のアプリとブラウザで鳴ります。iPhone 用の実装はまだありません（歌の音声に切り替わります）。
