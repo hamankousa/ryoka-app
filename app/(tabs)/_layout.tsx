@@ -1,7 +1,8 @@
 import type { BottomTabBarProps } from "expo-router/js-tabs";
 import { Tabs } from "expo-router";
-import { StyleSheet, View } from "react-native";
-import Animated from "react-native-reanimated";
+import { useLayoutEffect, useRef } from "react";
+import { StyleSheet, View, useWindowDimensions } from "react-native";
+import Animated, { useReducedMotion } from "react-native-reanimated";
 import { Text } from "../../src/ui/fonts/Text";
 
 import { useAppSettings } from "../../src/features/settings/SettingsContext";
@@ -11,6 +12,7 @@ import { BottomChromeProvider, useSetBottomChromeHeight } from "../../src/ui/ios
 import { Material } from "../../src/ui/ios/Material";
 import { Tappable } from "../../src/ui/ios/Tappable";
 import { EASE_OUT, SWAP_MS, ms } from "../../src/ui/motion/motion";
+import { prepareSceneTransition, sceneTransitionOptions } from "../../src/ui/navigation/sceneTransition";
 import { type } from "../../src/ui/ios/typography";
 import { GlobalMiniPlayer } from "../../src/ui/player/GlobalMiniPlayer";
 import { useSafeInsets } from "../../src/ui/ios/useSafeInsets";
@@ -37,6 +39,20 @@ function FloatingTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const { palette, settings } = useAppSettings();
   const setChromeHeight = useSetBottomChromeHeight();
   const activeName = state.routes[state.index]?.name;
+  const { width: windowWidth } = useWindowDimensions();
+  const reduceMotion = useReducedMotion();
+
+  // Decide how the page change looks (fade, slide in, slide back). A layout effect runs after
+  // the navigator has rendered the new page but before it starts the animation.
+  const shownName = useRef(activeName);
+  useLayoutEffect(() => {
+    const fromRoute = shownName.current;
+    shownName.current = activeName;
+    if (!fromRoute || !activeName || fromRoute === activeName) {
+      return;
+    }
+    prepareSceneTransition({ fromRoute, toRoute: activeName, width: windowWidth, reduceMotion });
+  }, [activeName, reduceMotion, windowWidth]);
 
   return (
     <View
@@ -101,11 +117,12 @@ export default function TabLayout() {
     <BottomChromeProvider>
       <Tabs
         tabBar={(props) => <FloatingTabBar {...props} />}
-        screenOptions={{
+        screenOptions={({ route }) => ({
           headerShown: false,
-          animation: "fade",
           tabBarStyle: { position: "absolute" },
-        }}
+          // tabs cross-fade; deeper pages slide in and out (src/ui/navigation/sceneTransition.ts)
+          ...sceneTransitionOptions(route.name),
+        })}
       >
         <Tabs.Screen name="home" options={{ title: "ホーム" }} />
         <Tabs.Screen name="search" options={{ title: "検索" }} />

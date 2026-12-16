@@ -255,7 +255,10 @@ export default function LyricsScreen() {
     );
   }
 
-  if (!song || !source) {
+  // On the web the lyrics are drawn from fetched HTML; until that arrives, keep showing
+  // "loading" instead of the native WebView (which only prints an error in a browser).
+  const waitingForWebHtml = Platform.OS === "web" && source?.type !== "html";
+  if (!song || !source || waitingForWebHtml) {
     return (
       <Screen title={title} showBack largeTitle={false}>
         <View style={styles.centered}>

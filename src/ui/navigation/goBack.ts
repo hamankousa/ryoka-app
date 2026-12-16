@@ -1,6 +1,7 @@
 import * as ExpoRouter from "expo-router";
 
 import { goBackWithFallback } from "./backNavigation";
+import { noteBackNavigation } from "./sceneTransition";
 
 /**
  * Go back to the screen the user came from (or the page's parent, or /home).
@@ -12,6 +13,10 @@ export function goBack() {
     return;
   }
   goBackWithFallback({
-    navigate: (href) => router.navigate(href as never),
+    navigate: (href) => {
+      // tell the page transition that this one goes backwards (the old page leaves to the right)
+      noteBackNavigation();
+      router.navigate(href as never);
+    },
   });
 }

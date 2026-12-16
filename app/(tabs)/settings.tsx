@@ -44,7 +44,7 @@ const REPOSITORIES = [
 const TECH_SPECS = [
   { label: "アーキテクチャ", value: "Expo Router + Domain/Feature/Infra/UI 分割" },
   { label: "対象", value: "iOS / Android / Web" },
-  { label: "主要技術", value: "Expo SDK 54, React Native, TypeScript" },
+  { label: "主要技術", value: "Expo SDK 58, React Native, TypeScript" },
   { label: "音声", value: "expo-audio + Web MIDI" },
   { label: "データ配信", value: "ryoka-content" },
 ] as const;
