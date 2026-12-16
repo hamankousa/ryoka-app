@@ -6,6 +6,7 @@ import { BackHandler, Platform } from "react-native";
 import { AppSettingsProvider, useAppSettings } from "../src/features/settings/SettingsContext";
 import { FontProvider } from "../src/ui/fonts/FontProvider";
 import { goBack } from "../src/ui/navigation/goBack";
+import { applyPageChromeColor } from "../src/ui/web/pageChrome";
 import {
   buildRoutePath,
   getCurrentRoutePath,
@@ -29,6 +30,13 @@ function RootNavigator() {
       ),
     );
   }, [globalSearchParams, pathname]);
+
+  // Browser: the page behind the app and the status bar follow the app's theme.
+  useEffect(() => {
+    if (Platform.OS === "web") {
+      applyPageChromeColor(palette.screenBackground);
+    }
+  }, [palette.screenBackground]);
 
   // Android back button/gesture: on pages that show "戻る", do exactly what that button does
   // (the tab navigator alone would jump to the first tab). On the main tabs, let Android decide.

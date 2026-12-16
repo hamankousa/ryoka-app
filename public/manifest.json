@@ -1,0 +1,10 @@
+{
+  "name": "恵迪寮 寮歌",
+  "short_name": "恵迪寮 寮歌",
+  "lang": "ja",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F2F2F7",
+  "theme_color": "#F2F2F7"
+}
