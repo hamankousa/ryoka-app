@@ -34,7 +34,11 @@ const THEME_MODE_LABEL: Record<AppThemeMode, string> = {
 
 const REPOSITORIES = [
   { name: "ryoka-app", subtitle: "アプリ本体のプログラム", url: "https://github.com/hamankousa/ryoka-app" },
-  { name: "ryoka-content", subtitle: "曲のデータ（音源・歌詞・楽譜）", url: "https://github.com/hamankousa/ryoka-content" },
+  {
+    name: "ryoka-content",
+    subtitle: "曲のデータ（音源・歌詞・楽譜）",
+    url: "https://github.com/hamankousa/ryoka-content",
+  },
 ] as const;
 
 const TECH_SPECS = [
@@ -103,7 +107,11 @@ export default function SettingsScreen() {
     loadSongs(manifestRepository)
       .then((result) => {
         if (mounted) {
-          setContentInfo({ version: result.version, updatedAt: latestDate(result.songs.map((song) => song.updatedAt)) });
+          // the data's version is the date it was last published, so it counts as an update too
+          setContentInfo({
+            version: result.version,
+            updatedAt: latestDate([result.version, ...result.songs.map((song) => song.updatedAt)]),
+          });
         }
       })
       .catch(() => {
@@ -243,10 +251,17 @@ export default function SettingsScreen() {
         </View>
       </GroupedSection>
 
-      <GroupedSection header="このアプリについて" footer="設定はこの端末に保存され、次に開いたときもそのまま使われます。">
+      <GroupedSection
+        header="このアプリについて"
+        footer="設定はこの端末に保存され、次に開いたときもそのまま使われます。"
+      >
         <ListRow title="バージョン" value={APP_VERSION} testID="settings-app-version" />
         <ListRow title="アプリの更新日" value={formatDate(APP_UPDATED_AT)} />
-        <ListRow title="曲データの版" value={contentInfo ? contentInfo.version : pending} testID="settings-content-version" />
+        <ListRow
+          title="曲データの版"
+          value={contentInfo ? contentInfo.version : pending}
+          testID="settings-content-version"
+        />
         <ListRow title="曲データの更新日" value={contentInfo ? formatDate(contentInfo.updatedAt) : pending} />
       </GroupedSection>
 
