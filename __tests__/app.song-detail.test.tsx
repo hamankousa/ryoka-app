@@ -88,25 +88,25 @@ describe("SongDetailScreen", () => {
   it("shows retry action for failed download meta", async () => {
     const SongDetailScreen = require("../app/(tabs)/song/[songId]").default;
     const { downloadService } = require("../src/features/download/downloadService");
-    render(<SongDetailScreen />);
+    await render(<SongDetailScreen />);
 
     await waitFor(() => {
       expect(screen.getByText("都ぞ弥生")).toBeTruthy();
     });
 
-    fireEvent.press(screen.getByText("再試行"));
+    await fireEvent.press(screen.getByText("再試行"));
     expect(downloadService.retrySongDownload).toHaveBeenCalledTimes(1);
   });
 
   it("plays the song as vocal or piano from the header buttons", async () => {
     const SongDetailScreen = require("../app/(tabs)/song/[songId]").default;
     const { playSongWithQueue } = require("../src/features/player/globalPlayer");
-    render(<SongDetailScreen />);
+    await render(<SongDetailScreen />);
 
     await screen.findByText("都ぞ弥生");
 
-    fireEvent.press(screen.getByTestId("song-detail-play-vocal"));
-    fireEvent.press(screen.getByTestId("song-detail-play-piano"));
+    await fireEvent.press(screen.getByTestId("song-detail-play-vocal"));
+    await fireEvent.press(screen.getByTestId("song-detail-play-piano"));
     await waitFor(() => {
       expect(playSongWithQueue).toHaveBeenCalledTimes(2);
     });
@@ -117,10 +117,10 @@ describe("SongDetailScreen", () => {
 
   it("opens the playlist picker directly from the add-to-playlist row", async () => {
     const SongDetailScreen = require("../app/(tabs)/song/[songId]").default;
-    render(<SongDetailScreen />);
+    await render(<SongDetailScreen />);
 
     await screen.findByText("都ぞ弥生");
-    fireEvent.press(screen.getByTestId("song-detail-add-to-playlist"));
+    await fireEvent.press(screen.getByTestId("song-detail-add-to-playlist"));
 
     expect(await screen.findByTestId("playlist-add-target-p1")).toBeTruthy();
   });

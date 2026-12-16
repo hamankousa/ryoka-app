@@ -154,6 +154,24 @@ function formatTime(seconds: number) {
   return `${min}:${sec.toString().padStart(2, "0")}`;
 }
 
+/**
+ * Where on the element the tap landed. Phones give locationX; browsers do not for presses,
+ * so work it out from the pointer position and the element's box.
+ */
+function tapOffsetX(event: GestureResponderEvent): number | undefined {
+  const native = event.nativeEvent as { locationX?: number; clientX?: number; pageX?: number };
+  if (typeof native.locationX === "number") {
+    return native.locationX;
+  }
+  const target = event.currentTarget as unknown as { getBoundingClientRect?: () => { left: number } } | null;
+  const box = target?.getBoundingClientRect?.();
+  const x = typeof native.clientX === "number" ? native.clientX : native.pageX;
+  if (box && typeof x === "number") {
+    return x - box.left;
+  }
+  return undefined;
+}
+
 function resolveSeekPosition(locationX: number | undefined, trackWidth: number, durationSec: number) {
   if (typeof locationX !== "number" || !Number.isFinite(locationX) || trackWidth <= 0 || durationSec <= 0) {
     return null;
@@ -406,7 +424,7 @@ export function MiniPlayer({
     if (!canSeek) {
       return;
     }
-    const next = resolveSeekPosition(event.nativeEvent.locationX, seekWidth, durationSec);
+    const next = resolveSeekPosition(tapOffsetX(event), seekWidth, durationSec);
     if (next !== null) {
       onSeek(next);
     }

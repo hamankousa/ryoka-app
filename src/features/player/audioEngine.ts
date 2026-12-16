@@ -9,6 +9,9 @@ import { MidiTimbre, WebMidiEngine } from "./webMidiEngine";
 import { prepareWebPlaybackSession } from "./webPlaybackSession";
 import { DEFAULT_DRUM_MODE, DrumMode, melodyNotesOnly } from "../../domain/midiPercussion";
 
+/** How many downloaded songs the web player keeps in memory for seeking. */
+const MAX_WEB_COPIES = 3;
+
 type BackendType = "expo" | "web-midi" | "native-midi";
 
 export type PlaybackSnapshot = {
@@ -36,6 +39,8 @@ export type PlaybackSnapshot = {
 
 export class AudioEngine {
   private sound: AudioPlayer | null = null;
+  private soundIsSeekableCopy = false;
+  private webCopies = new Map<string, Promise<string | null>>();
   private snapshot: PlaybackSnapshot = {
     backend: "expo",
     isPlaying: false,
@@ -167,6 +172,63 @@ export class AudioEngine {
     });
   }
 
+  /**
+   * The content host ignores HTTP Range requests, so a browser cannot jump
+   * inside a streamed mp3. On web we download the whole file in the
+   * background and, on the first seek, switch to that in-memory copy.
+   */
+  private prefetchSeekableWebCopy(uri: string) {
+    if (Platform.OS !== "web" || isMidiUrl(uri) || this.webCopies.has(uri)) {
+      return;
+    }
+    if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+      return;
+    }
+    const pending = fetch(uri)
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`download failed: ${response.status}`);
+        }
+        return response.blob();
+      })
+      .then((blob) => URL.createObjectURL(blob))
+      .catch(() => {
+        this.webCopies.delete(uri);
+        return null;
+      });
+    this.webCopies.set(uri, pending);
+    while (this.webCopies.size > MAX_WEB_COPIES) {
+      const oldest = this.webCopies.keys().next().value as string;
+      const stale = this.webCopies.get(oldest);
+      this.webCopies.delete(oldest);
+      void stale?.then((url) => url && URL.revokeObjectURL(url));
+    }
+  }
+
+  private async swapToSeekableWebSource(positionSec: number) {
+    const uri = this.snapshot.uri;
+    if (Platform.OS !== "web" || !this.sound || this.soundIsSeekableCopy || !uri) {
+      return false;
+    }
+    const current = this.sound;
+    const copyUrl = await this.webCopies.get(uri);
+    if (!copyUrl || this.sound !== current) {
+      return false;
+    }
+    const wasPlaying = current.playing;
+    const next = createAudioPlayer({ uri: copyUrl }, { updateInterval: 250 });
+    next.loop = this.snapshot.loopEnabled;
+    next.addListener("playbackStatusUpdate", this.onStatusUpdate);
+    this.sound = next;
+    this.soundIsSeekableCopy = true;
+    current.remove();
+    await next.seekTo(positionSec);
+    if (wasPlaying) {
+      next.play();
+    }
+    return true;
+  }
+
   private async stopExpoSound() {
     if (!this.sound) {
       return;
@@ -291,6 +353,8 @@ export class AudioEngine {
       sound.addListener("playbackStatusUpdate", this.onStatusUpdate);
       sound.play();
       this.sound = sound;
+      this.soundIsSeekableCopy = false;
+      this.prefetchSeekableWebCopy(uri);
       this.snapshot = {
         ...this.snapshot,
         backend: "expo",
@@ -393,7 +457,11 @@ export class AudioEngine {
     if (!this.sound) {
       return;
     }
-    await this.sound.seekTo(Math.max(0, positionSec));
+    const target = Math.max(0, positionSec);
+    if (await this.swapToSeekableWebSource(target)) {
+      return;
+    }
+    await this.sound.seekTo(target);
   }
 
   async setTempo(rate: number) {

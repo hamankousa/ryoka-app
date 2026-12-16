@@ -104,23 +104,23 @@ describe("ListTabScreen download", () => {
   it("shows download button and invokes download service", async () => {
     const ListTabScreen = require("../app/(tabs)/list").default;
     const { downloadService } = require("../src/features/download/downloadService");
-    render(<ListTabScreen />);
+    await render(<ListTabScreen />);
 
     await waitFor(() => {
       expect(screen.getByText("都ぞ弥生")).toBeTruthy();
     });
 
-    fireEvent.press(screen.getByTestId("song-more-m45"));
-    fireEvent.press(screen.getByTestId("song-action-download"));
+    await fireEvent.press(screen.getByTestId("song-more-m45"));
+    await fireEvent.press(screen.getByTestId("song-action-download"));
     expect(downloadService.downloadSong).toHaveBeenCalledTimes(1);
   });
 
   it("opens the lyrics in one tap from the list, without playing", async () => {
     const ListTabScreen = require("../app/(tabs)/list").default;
     const { playSongWithQueue } = require("../src/features/player/globalPlayer");
-    render(<ListTabScreen />);
+    await render(<ListTabScreen />);
 
-    fireEvent.press(await screen.findByTestId("song-lyrics-m45"));
+    await fireEvent.press(await screen.findByTestId("song-lyrics-m45"));
     expect(mockPush).toHaveBeenCalledWith("/lyrics/m45");
     expect(playSongWithQueue).not.toHaveBeenCalled();
   });

@@ -99,8 +99,8 @@ describe("lyrics/score offline source", () => {
     const ScoreScreen = require("../app/(tabs)/score/[songId]").default;
     const { downloadService } = require("../src/features/download/downloadService");
 
-    render(<LyricsScreen />);
-    render(<ScoreScreen />);
+    await render(<LyricsScreen />);
+    await render(<ScoreScreen />);
 
     await waitFor(() => {
       expect(downloadService.getOfflineEntry).toHaveBeenCalledWith("m45");
@@ -110,7 +110,7 @@ describe("lyrics/score offline source", () => {
   it("styles offline lyrics for reading: large text, readable furigana, adjustable size", async () => {
     const LyricsScreen = require("../app/(tabs)/lyrics/[songId]").default;
     mockWebViewProps.length = 0;
-    render(<LyricsScreen />);
+    await render(<LyricsScreen />);
 
     await screen.findByTestId("lyrics-font-larger");
     const last = () => mockWebViewProps[mockWebViewProps.length - 1];
@@ -120,7 +120,7 @@ describe("lyrics/score offline source", () => {
     expect(css).toContain("rt { font-size: 0.6em");
     expect(css).toContain("line-height: 1.8");
 
-    fireEvent.press(screen.getByTestId("lyrics-font-larger"));
+    await fireEvent.press(screen.getByTestId("lyrics-font-larger"));
     expect(String(last().injectedJavaScript)).toContain("font-size: 21px");
   });
 
@@ -128,9 +128,9 @@ describe("lyrics/score offline source", () => {
     const LyricsScreen = require("../app/(tabs)/lyrics/[songId]").default;
     mockCurrentSongId = null;
     mockPlaySongWithQueue.mockClear();
-    render(<LyricsScreen />);
+    await render(<LyricsScreen />);
 
-    fireEvent.press(await screen.findByTestId("lyrics-play-piano"));
+    await fireEvent.press(await screen.findByTestId("lyrics-play-piano"));
     expect(mockPlaySongWithQueue).toHaveBeenCalledWith(
       [expect.objectContaining({ id: "m45" })],
       expect.objectContaining({ id: "m45" }),
@@ -142,7 +142,7 @@ describe("lyrics/score offline source", () => {
   it("hides the play buttons when this song is already in the player", async () => {
     const LyricsScreen = require("../app/(tabs)/lyrics/[songId]").default;
     mockCurrentSongId = "m45";
-    render(<LyricsScreen />);
+    await render(<LyricsScreen />);
 
     await screen.findByTestId("lyrics-font-larger");
     expect(screen.queryByTestId("lyrics-play-bar")).toBeNull();
@@ -151,12 +151,12 @@ describe("lyrics/score offline source", () => {
 
   it("shows floating zoom controls for an offline score", async () => {
     const ScoreScreen = require("../app/(tabs)/score/[songId]").default;
-    render(<ScoreScreen />);
+    await render(<ScoreScreen />);
 
     await screen.findByText("100%");
-    fireEvent.press(screen.getByTestId("score-zoom-in"));
+    await fireEvent.press(screen.getByTestId("score-zoom-in"));
     expect(screen.getByText("125%")).toBeTruthy();
-    fireEvent.press(screen.getByTestId("score-zoom-reset"));
+    await fireEvent.press(screen.getByTestId("score-zoom-reset"));
     expect(screen.getByText("100%")).toBeTruthy();
   });
 });

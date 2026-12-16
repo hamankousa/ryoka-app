@@ -145,34 +145,34 @@ describe("playlist screens", () => {
     });
 
     const PlaylistsScreen = require("../app/(tabs)/playlists").default;
-    render(<PlaylistsScreen />);
+    await render(<PlaylistsScreen />);
 
     await waitFor(() => {
       expect(screen.getByText("通学")).toBeTruthy();
     });
 
-    fireEvent.changeText(screen.getByTestId("playlist-create-name-input"), "練習");
-    fireEvent.press(screen.getByTestId("playlist-create-submit"));
+    await fireEvent.changeText(screen.getByTestId("playlist-create-name-input"), "練習");
+    await fireEvent.press(screen.getByTestId("playlist-create-submit"));
     await waitFor(() => {
       expect(mockCreatePlaylist).toHaveBeenCalledWith("練習");
     });
 
-    fireEvent.press(screen.getByTestId("playlist-import-open"));
-    fireEvent.changeText(
+    await fireEvent.press(screen.getByTestId("playlist-import-open"));
+    await fireEvent.changeText(
       screen.getByTestId("playlist-import-input"),
       "schema: ryoka-playlist/v1\nname: 通学\nsongIds:\n  - m45\n  - x99\nexportedAt: 2026-02-20T00:00:00Z\n"
     );
-    fireEvent.press(screen.getByTestId("playlist-import-submit"));
+    await fireEvent.press(screen.getByTestId("playlist-import-submit"));
     await waitFor(() => {
       expect(mockCreatePlaylist).toHaveBeenNthCalledWith(2, "通学 (2)");
       expect(mockAddSongToPlaylist).toHaveBeenCalledWith("pl-2", "x99");
     });
 
-    fireEvent.press(screen.getByTestId("playlist-edit-toggle"));
-    fireEvent.press(screen.getByTestId("playlist-delete-pl-1"));
+    await fireEvent.press(screen.getByTestId("playlist-edit-toggle"));
+    await fireEvent.press(screen.getByTestId("playlist-delete-pl-1"));
     // Deleting asks first.
     expect(mockDeletePlaylist).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByTestId("playlist-delete-confirm"));
+    await fireEvent.press(screen.getByTestId("playlist-delete-confirm"));
     await waitFor(() => {
       expect(mockDeletePlaylist).toHaveBeenCalledWith("pl-1");
     });
@@ -205,18 +205,18 @@ describe("playlist screens", () => {
     });
 
     const PlaylistDetailScreen = require("../app/(tabs)/playlist/[playlistId]").default;
-    render(<PlaylistDetailScreen />);
+    await render(<PlaylistDetailScreen />);
 
     await waitFor(() => {
       expect(screen.getByText("不明曲: x99")).toBeTruthy();
     });
 
-    fireEvent.press(screen.getByTestId("playlist-play-row-0"));
-    fireEvent.press(screen.getByTestId("play-choice-piano"));
+    await fireEvent.press(screen.getByTestId("playlist-play-row-0"));
+    await fireEvent.press(screen.getByTestId("play-choice-piano"));
     expect(mockPlayPlaylistFromIndex).toHaveBeenCalledWith(expect.objectContaining({ id: "pl-1" }), 0, expect.any(Array), "piano");
 
-    fireEvent.press(screen.getByTestId("playlist-row-more-1"));
-    fireEvent.press(screen.getByTestId("playlist-remove-row-1"));
+    await fireEvent.press(screen.getByTestId("playlist-row-more-1"));
+    await fireEvent.press(screen.getByTestId("playlist-remove-row-1"));
     await waitFor(() => {
       expect(mockRemoveSongAt).toHaveBeenCalledWith("pl-1", 1);
     });
@@ -237,28 +237,28 @@ describe("playlist screens", () => {
     mockMoveSong.mockResolvedValue({ ...playlist, items: [playlist.items[1], playlist.items[0]] });
 
     const PlaylistDetailScreen = require("../app/(tabs)/playlist/[playlistId]").default;
-    render(<PlaylistDetailScreen />);
+    await render(<PlaylistDetailScreen />);
 
     await waitFor(() => {
       expect(screen.getByText("1曲目")).toBeTruthy();
     });
 
-    fireEvent.press(screen.getByTestId("playlist-shuffle-start"));
-    fireEvent.press(screen.getByTestId("play-choice-vocal"));
+    await fireEvent.press(screen.getByTestId("playlist-shuffle-start"));
+    await fireEvent.press(screen.getByTestId("play-choice-vocal"));
     await waitFor(() => {
       expect(mockPlayPlaylistFromIndex).toHaveBeenCalledWith(expect.objectContaining({ id: "pl-1" }), 0, expect.any(Array), "vocal");
     });
     expect(mockShuffleEnabled).toBe(true);
 
-    fireEvent.press(screen.getByTestId("playlist-play-start"));
-    fireEvent.press(screen.getByTestId("play-choice-vocal"));
+    await fireEvent.press(screen.getByTestId("playlist-play-start"));
+    await fireEvent.press(screen.getByTestId("play-choice-vocal"));
     await waitFor(() => {
       expect(mockPlayPlaylistFromIndex).toHaveBeenCalledTimes(2);
     });
     expect(mockShuffleEnabled).toBe(false);
 
-    fireEvent.press(screen.getByTestId("playlist-play-row-0-more"));
-    fireEvent.press(screen.getByTestId("playlist-move-down-0"));
+    await fireEvent.press(screen.getByTestId("playlist-play-row-0-more"));
+    await fireEvent.press(screen.getByTestId("playlist-move-down-0"));
     await waitFor(() => {
       expect(mockMoveSong).toHaveBeenCalledWith("pl-1", 0, 1);
     });

@@ -1,4 +1,4 @@
-import { ReactNode, Ref, useRef } from "react";
+import { ComponentRef, ReactNode, Ref, useRef } from "react";
 import { Animated, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleProp, StyleSheet, View, ViewStyle } from "react-native";
 import { Text } from "../fonts/Text";
 
@@ -30,7 +30,7 @@ type Props = {
   /** false: children fill the area under the bar and handle their own scrolling. */
   scroll?: boolean;
   onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
-  scrollRef?: Ref<ScrollView>;
+  scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
   contentStyle?: StyleProp<ViewStyle>;
   testID?: string;
   keyboardShouldPersistTaps?: "always" | "handled" | "never";

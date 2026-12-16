@@ -102,13 +102,13 @@ describe("LibraryTabScreen download management", () => {
   it("shows retry action for failed songs", async () => {
     const LibraryTabScreen = require("../app/(tabs)/library").default;
     const { downloadService } = require("../src/features/download/downloadService");
-    render(<LibraryTabScreen />);
+    await render(<LibraryTabScreen />);
 
     await waitFor(() => {
       expect(screen.getByText("都ぞ弥生")).toBeTruthy();
     });
 
-    fireEvent.press(screen.getByText("再試行"));
+    await fireEvent.press(screen.getByText("再試行"));
     expect(downloadService.retrySongDownload).toHaveBeenCalledTimes(1);
   });
 
@@ -125,17 +125,17 @@ describe("LibraryTabScreen download management", () => {
     };
     downloadService.listOfflineEntries.mockResolvedValue([entry]);
     downloadService.listDownloadMetas.mockResolvedValue([]);
-    render(<LibraryTabScreen />);
+    await render(<LibraryTabScreen />);
 
     await waitFor(() => {
       expect(screen.getByText("ダウンロード済み（1曲）")).toBeTruthy();
     });
     expect(screen.getByText("1")).toBeTruthy();
 
-    fireEvent.press(screen.getByTestId("song-row-m45"));
+    await fireEvent.press(screen.getByTestId("song-row-m45"));
     // every time: choose 歌 or ピアノ
     expect(playSongWithQueue).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByTestId("play-choice-piano"));
+    await fireEvent.press(screen.getByTestId("play-choice-piano"));
     await waitFor(() => {
       expect(playSongWithQueue).toHaveBeenCalledWith(
         [expect.objectContaining({ id: "m45" })],
@@ -151,7 +151,7 @@ describe("LibraryTabScreen download management", () => {
     const { downloadService } = require("../src/features/download/downloadService");
     downloadService.listOfflineEntries.mockResolvedValue([]);
     downloadService.listDownloadMetas.mockResolvedValue([]);
-    render(<LibraryTabScreen />);
+    await render(<LibraryTabScreen />);
 
     await waitFor(() => {
       expect(screen.getByTestId("library-empty")).toBeTruthy();

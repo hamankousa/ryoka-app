@@ -1,6 +1,6 @@
 # iOS（Expo Go）起動手順
 
-最終更新: 2026-02-17
+最終更新: 2026-12-16
 
 対象: iPhone の Expo Go で QR を読み取り、動作確認する。
 
@@ -18,6 +18,18 @@ npm run start:go
 
 - 既定で `LAN` モード
 - 既定の manifest 参照先は `https://ryoka-content.pages.dev/`
+
+- Expo Go は SDK 58 用。App Store の最新版を使う（古い SDK のプロジェクトは開けない）
+
+## 2.1 Tailscale 経由で開く（自宅サーバーで起動する場合）
+
+```bash
+npm run start:go:tailscale
+```
+
+- サーバーの Tailscale のアドレスを自動で調べ、`exp://<Tailscale のアドレス>:3002` で待ち受ける
+- iPhone は Tailscale をオンにして、表示された `exp://...` を Expo Go の「Enter URL manually」に入れるか、QR を読む
+- `--offline` で起動するので Expo のアカウントへのログインは不要（ログインなしだと、オンラインのままでは「EXPO_TOKEN」のエラー 500 になる）
 
 ## 3. LANでつながらない場合
 

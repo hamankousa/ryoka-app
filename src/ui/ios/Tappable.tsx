@@ -1,4 +1,4 @@
-import { forwardRef } from "react";
+import { ComponentRef, forwardRef } from "react";
 import { Pressable, PressableProps, StyleProp, View, ViewStyle } from "react-native";
 
 export type TapFeedback = "highlight" | "scale" | "opacity" | "none";
@@ -14,7 +14,7 @@ type Props = Omit<PressableProps, "style"> & {
   highlightColor?: string;
 };
 
-export const Tappable = forwardRef<View, Props>(function Tappable(
+export const Tappable = forwardRef<ComponentRef<typeof View>, Props>(function Tappable(
   { style, feedback = "opacity", highlightColor, accessibilityRole = "button", ...rest },
   ref
 ) {

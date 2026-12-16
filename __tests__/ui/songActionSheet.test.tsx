@@ -47,8 +47,8 @@ const song = {
 };
 
 describe("SongActionSheet", () => {
-  it("asks before deleting a downloaded song", () => {
-    render(
+  it("asks before deleting a downloaded song", async () => {
+    await render(
       <SongActionSheet
         song={song}
         onClose={jest.fn()}
@@ -57,11 +57,11 @@ describe("SongActionSheet", () => {
       />
     );
 
-    fireEvent.press(screen.getByTestId("song-action-delete-download"));
+    await fireEvent.press(screen.getByTestId("song-action-delete-download"));
     expect(downloadService.deleteSong).not.toHaveBeenCalled();
     expect(screen.getByText("ダウンロードを削除しますか？")).toBeTruthy();
 
-    fireEvent.press(screen.getByTestId("song-action-delete-download-confirm"));
+    await fireEvent.press(screen.getByTestId("song-action-delete-download-confirm"));
     expect(downloadService.deleteSong).toHaveBeenCalledWith("m45");
   });
 });

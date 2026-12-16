@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ComponentRef, useCallback, useEffect, useRef, useState } from "react";
 import { GestureResponderEvent, Image, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
 
@@ -51,9 +51,9 @@ function ZoomablePages({ pages, testID }: { pages: string[]; testID?: string }) 
   const offset = useRef({ x: 0, y: 0 });
   const origin = useRef({ x: 0, y: 0 });
   const pinch = useRef<Pinch | null>(null);
-  const wrapperRef = useRef<View>(null);
-  const verticalRef = useRef<ScrollView>(null);
-  const horizontalRef = useRef<ScrollView>(null);
+  const wrapperRef = useRef<ComponentRef<typeof View>>(null);
+  const verticalRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const horizontalRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   // Browser: let our pinch handle two fingers here instead of zooming the whole page.
   useEffect(() => {

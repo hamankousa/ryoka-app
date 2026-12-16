@@ -1,5 +1,5 @@
 import * as ExpoRouter from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { Text } from "../../src/ui/fonts/Text";
 
@@ -44,7 +44,7 @@ export default function ListTabScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [menuSong, setMenuSong] = useState<SongManifestItem | null>(null);
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const sectionOffsets = useRef<Partial<Record<EraKey, number>>>({});
   const requestedEra = useRequestedEra();
   const jumpedEra = useRef<EraKey | null>(null);

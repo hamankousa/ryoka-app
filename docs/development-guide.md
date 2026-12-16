@@ -23,10 +23,10 @@
 
 ## 3. 技術スタック
 
-- `Expo SDK 54`
+- `Expo SDK 58`（React Native 0.88 / React 19.3 / TypeScript 6）
 - `TypeScript`
 - `expo-router`
-- 音声再生: `expo-av`（将来 `expo-audio` へ移行予定）
+- 音声再生: `expo-audio`
 - MIDI再生:
   - Web: `WebAudio + midi-file`（`webMidiEngine`）
   - Native: `nativeMidiEngine`（Dev Client前提、Expo Goはフォールバック）

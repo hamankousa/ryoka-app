@@ -1,5 +1,5 @@
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ComponentRef, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { Text } from "../../../src/ui/fonts/Text";
 import { WebView } from "react-native-webview";
@@ -91,7 +91,7 @@ export default function LyricsScreen() {
   const [inlineHtml, setInlineHtml] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fontIndex, setFontIndex] = useState(lastFontIndex);
-  const webViewRef = useRef<WebView>(null);
+  const webViewRef = useRef<ComponentRef<typeof WebView>>(null);
   const songId = typeof params.songId === "string" ? params.songId : "";
   const fontSizePx = Math.round(LYRICS_FONT_SIZES[fontIndex] * textScale);
 

@@ -93,15 +93,15 @@ describe("LibraryTabScreen bulk download", () => {
   it("runs all-song bulk controls", async () => {
     const LibraryTabScreen = require("../app/(tabs)/library").default;
     const { downloadService } = require("../src/features/download/downloadService");
-    render(<LibraryTabScreen />);
+    await render(<LibraryTabScreen />);
 
     await waitFor(() => {
       expect(screen.getByTestId("library-bulk-download-all")).toBeTruthy();
     });
 
-    fireEvent.press(screen.getByTestId("library-bulk-download-all"));
-    fireEvent.press(screen.getByTestId("library-bulk-cancel-all"));
-    fireEvent.press(screen.getByTestId("library-bulk-retry-failed"));
+    await fireEvent.press(screen.getByTestId("library-bulk-download-all"));
+    await fireEvent.press(screen.getByTestId("library-bulk-cancel-all"));
+    await fireEvent.press(screen.getByTestId("library-bulk-retry-failed"));
 
     expect(downloadService.downloadSongsBulk).toHaveBeenCalledTimes(1);
     expect(downloadService.cancelBulkDownloads).toHaveBeenCalledTimes(1);

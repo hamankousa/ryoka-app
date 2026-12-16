@@ -25,8 +25,8 @@ jest.mock("../src/features/download/downloadService", () => ({
 import HomeTabScreen from "../app/(tabs)/home";
 
 describe("HomeTabScreen", () => {
-  it("offers ways to start listening instead of marketing copy or developer info", () => {
-    render(<HomeTabScreen />);
+  it("offers ways to start listening instead of marketing copy or developer info", async () => {
+    await render(<HomeTabScreen />);
     expect(screen.queryByText("寮歌を、すぐ再生。")).toBeNull();
     expect(screen.getByText("曲を検索")).toBeTruthy();
     expect(screen.getByText("曲一覧")).toBeTruthy();

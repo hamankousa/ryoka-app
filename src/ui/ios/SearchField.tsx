@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { ComponentRef, useRef } from "react";
 import { StyleSheet, TextInput as RNTextInput, View } from "react-native";
 import { TextInput } from "../fonts/Text";
 
@@ -18,7 +18,7 @@ type Props = {
 /** iOS search field. Text is 17pt so mobile Safari does not zoom the page on focus. */
 export function SearchField({ value, onChangeText, placeholder = "検索", testID, autoFocus }: Props) {
   const { palette } = useAppSettings();
-  const inputRef = useRef<RNTextInput>(null);
+  const inputRef = useRef<ComponentRef<typeof RNTextInput>>(null);
   return (
     <View style={[styles.field, { backgroundColor: palette.surfaceStrong }]}>
       <IconifyIcon name="tabSearch" size={18} color={palette.textSecondary} />

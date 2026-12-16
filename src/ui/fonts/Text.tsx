@@ -1,4 +1,4 @@
-import { forwardRef } from "react";
+import { ComponentRef, forwardRef } from "react";
 import {
   Platform,
   Text as RNText,
@@ -40,7 +40,7 @@ function familyStyle(font: AppFontKey, flat: TextStyle): TextStyle | null {
 }
 
 /** Drop-in replacement for React Native's Text that applies the font chosen in settings. */
-export const Text = forwardRef<RNText, TextProps>(function AppText({ style, ...rest }, ref) {
+export const Text = forwardRef<ComponentRef<typeof RNText>, TextProps>(function AppText({ style, ...rest }, ref) {
   const { uiFont, textScale } = useAppFonts();
   const extra = fontStyle(uiFont, style, textScale);
   return <RNText ref={ref} style={extra ? [style, extra] : style} {...rest} />;
@@ -56,7 +56,7 @@ function keepInputReadable(style: TextInputProps["style"], extra: TextStyle | nu
 }
 
 /** Drop-in replacement for React Native's TextInput with the chosen font. */
-export const TextInput = forwardRef<RNTextInput, TextInputProps>(function AppTextInput({ style, ...rest }, ref) {
+export const TextInput = forwardRef<ComponentRef<typeof RNTextInput>, TextInputProps>(function AppTextInput({ style, ...rest }, ref) {
   const { uiFont, textScale } = useAppFonts();
   const extra = keepInputReadable(style, fontStyle(uiFont, style, textScale));
   return <RNTextInput ref={ref} style={extra ? [style, extra] : style} {...rest} />;

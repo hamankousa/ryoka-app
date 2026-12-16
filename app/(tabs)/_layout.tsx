@@ -24,7 +24,7 @@ const PRIMARY_TABS: Array<{ name: string; title: string; icon: IconifyIconName }
  * Floating chrome at the bottom: the mini player (only while something is loaded)
  * and the tab bar, both translucent so the page keeps scrolling underneath.
  */
-function FloatingTabBar({ state, navigation }: BottomTabBarProps) {
+function FloatingTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeInsets();
   const { palette, settings } = useAppSettings();
   const setChromeHeight = useSetBottomChromeHeight();
@@ -59,9 +59,9 @@ function FloatingTabBar({ state, navigation }: BottomTabBarProps) {
                   if (!route) {
                     return;
                   }
-                  const event = navigation.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
+                  const event = emitter.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
                   if (!focused && !event.defaultPrevented) {
-                    navigation.navigate(route.name, route.params);
+                    navigateToTab(route.key);
                   }
                 }}
               >

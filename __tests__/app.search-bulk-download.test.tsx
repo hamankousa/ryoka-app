@@ -103,14 +103,14 @@ describe("SearchTabScreen bulk download", () => {
   it("starts bulk download from filtered result songs", async () => {
     const SearchTabScreen = require("../app/(tabs)/search").default;
     const { downloadService } = require("../src/features/download/downloadService");
-    render(<SearchTabScreen />);
+    await render(<SearchTabScreen />);
 
     await waitFor(() => {
       expect(screen.getByText("都ぞ弥生")).toBeTruthy();
     });
 
-    fireEvent.press(screen.getByTestId("search-bulk-menu"));
-    fireEvent.press(screen.getByTestId("search-bulk-download"));
+    await fireEvent.press(screen.getByTestId("search-bulk-menu"));
+    await fireEvent.press(screen.getByTestId("search-bulk-download"));
     expect(downloadService.downloadSongsBulk).toHaveBeenCalledTimes(1);
   });
 });

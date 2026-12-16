@@ -102,14 +102,14 @@ describe("ListTabScreen bulk download", () => {
   it("starts bulk download from currently listed songs", async () => {
     const ListTabScreen = require("../app/(tabs)/list").default;
     const { downloadService } = require("../src/features/download/downloadService");
-    render(<ListTabScreen />);
+    await render(<ListTabScreen />);
 
     await waitFor(() => {
       expect(screen.getByText("都ぞ弥生")).toBeTruthy();
     });
 
-    fireEvent.press(screen.getByTestId("list-bulk-menu"));
-    fireEvent.press(screen.getByTestId("list-bulk-download"));
+    await fireEvent.press(screen.getByTestId("list-bulk-menu"));
+    await fireEvent.press(screen.getByTestId("list-bulk-download"));
     expect(downloadService.downloadSongsBulk).toHaveBeenCalledTimes(1);
   });
 });

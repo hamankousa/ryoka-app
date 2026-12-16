@@ -83,5 +83,5 @@ npm run icons:pull
 
 ## 注意
 
-- `expo-av` は非推奨警告が出ます（現状は継続使用）。
+- Expo SDK 58。音声再生は `expo-audio`（SDK 55 で `expo-av` から移行）。Node.js 22.13 以上が必要です。
 - Native MIDIはブリッジ契約を先行導入済みで、実機能は Dev Client 側ネイティブ実装が必要です。

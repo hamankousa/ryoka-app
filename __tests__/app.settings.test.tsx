@@ -71,52 +71,52 @@ describe("SettingsScreen", () => {
 
   it("shows loading state until settings are available", async () => {
     mockUseAppSettings.mockReturnValue(baseContext(false));
-    render(<SettingsScreen />);
+    await render(<SettingsScreen />);
     expect(screen.getByText("設定を読み込み中...")).toBeTruthy();
     await waitFor(() => expect(require("../src/features/songs/loadSongs").loadSongs).toHaveBeenCalled());
   });
 
   it("updates settings via controls", async () => {
-    render(<SettingsScreen />);
+    await render(<SettingsScreen />);
 
-    fireEvent.press(screen.getByTestId("settings-theme-dark"));
+    await fireEvent.press(screen.getByTestId("settings-theme-dark"));
     expect(setThemeMode).toHaveBeenCalledWith("dark");
 
-    fireEvent.press(screen.getByTestId("settings-text-size-small"));
+    await fireEvent.press(screen.getByTestId("settings-text-size-small"));
     expect(setTextSize).toHaveBeenCalledWith("small");
 
-    fireEvent(screen.getByTestId("settings-liquid-glass-switch"), "valueChange", true);
+    await fireEvent(screen.getByTestId("settings-liquid-glass-switch"), "valueChange", true);
     expect(setLiquidGlassEnabled).toHaveBeenCalledWith(true);
 
-    fireEvent.press(screen.getByTestId("settings-lookahead-8"));
+    await fireEvent.press(screen.getByTestId("settings-lookahead-8"));
     expect(setMidiGuideLookAheadSec).toHaveBeenCalledWith(8);
     await screen.findByText("2026.02.17");
   });
 
   it("lets the user pick the app and lyrics fonts", async () => {
-    render(<SettingsScreen />);
+    await render(<SettingsScreen />);
     expect(screen.getByText("BIZ UDPゴシック")).toBeTruthy();
     expect(screen.getByText("BIZ UDP明朝")).toBeTruthy();
 
-    fireEvent.press(screen.getByTestId("settings-app-font"));
-    fireEvent.press(screen.getByTestId("settings-font-option-system"));
+    await fireEvent.press(screen.getByTestId("settings-app-font"));
+    await fireEvent.press(screen.getByTestId("settings-font-option-system"));
     expect(setAppFont).toHaveBeenCalledWith("system");
 
-    fireEvent.press(screen.getByTestId("settings-lyrics-font"));
-    fireEvent.press(screen.getByTestId("settings-font-option-zen-maru"));
+    await fireEvent.press(screen.getByTestId("settings-lyrics-font"));
+    await fireEvent.press(screen.getByTestId("settings-font-option-zen-maru"));
     expect(setLyricsFont).toHaveBeenCalledWith("zen-maru");
     await waitFor(() => expect(require("../src/features/songs/loadSongs").loadSongs).toHaveBeenCalled());
   });
 
   it("no longer offers the filter auto-collapse switch (search has no pinned filter panel)", async () => {
-    render(<SettingsScreen />);
+    await render(<SettingsScreen />);
     await screen.findByText("2026.02.17");
     expect(screen.queryByTestId("settings-filter-auto-collapse-switch")).toBeNull();
   });
 
   it("shows app info and opens the GitHub repositories", async () => {
-    const openURL = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
-    render(<SettingsScreen />);
+    const openURL = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined as never);
+    await render(<SettingsScreen />);
 
     await waitFor(() => {
       expect(screen.getByText("2026.02.17")).toBeTruthy();
@@ -125,7 +125,7 @@ describe("SettingsScreen", () => {
     expect(screen.getByText("Expo Router + Domain/Feature/Infra/UI 分割")).toBeTruthy();
     expect(screen.getByText("法務情報")).toBeTruthy();
 
-    fireEvent.press(screen.getByTestId("settings-repo-ryoka-content"));
+    await fireEvent.press(screen.getByTestId("settings-repo-ryoka-content"));
     expect(openURL).toHaveBeenCalledWith("https://github.com/hamankousa/ryoka-content");
     openURL.mockRestore();
   });

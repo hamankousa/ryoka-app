@@ -281,3 +281,9 @@
 - テーマ: 再生画面で歌詞と楽譜をすぐ切り替える
 - 決定: 再生画面の曲名の右に「歌詞｜楽譜」の切り替えを置き、最後に選んだ方を次も出す。楽譜は ryoka-content 側で PDF をページごとの画像（`score/img/<id>-<n>.png`、200dpi・グレー・pngquant で約1/3）に書き出し、manifest の `score.imageUrls` に載せる（`render-score-images.sh`）。アプリは画像を幅に合わせて並べ、2本指のピンチと −／＋ ボタンで 100〜400% に拡大できる（`src/ui/score/ScoreView.tsx`、計算は `src/domain/zoomView.ts`）。スマホアプリでダウンロード済みの曲は、オフラインでも見られるよう PDF を表示する。PDF の無い曲（r03〜r06, a010）には切り替えを出さない
 - 理由: 利用者の要望。ブラウザごとに PDF の埋め込み表示がまちまち（Android の Chrome は表示されない等）。最初は pdf.js でアプリ内で描いたが、楽譜の日本語（曲名・歌詞）が描けなかったため、PDF をそのまま画像にする方式に改めた
+
+## 2026-12-16
+
+- テーマ: Expo SDK 54 → 58
+- 決定: iPhone の Expo Go が SDK 58 専用になったため、55→56→57→58 と1つずつ上げた（React Native 0.88 / React 19.3 / TypeScript 6 / jest 30）。SDK 55 の Expo Go から `expo-av` が外れたので、音声再生を `expo-audio` に移した（`src/features/player/audioEngine.ts`）。expo-router 58 が求めるため `@testing-library/react-native` を 14 にし、テストの描画・操作は `await` する書き方にした。web は `"output": "single"` を明示（SDK 58 の既定がサーバー向けに変わったため）。GitHub Actions の Node.js は 22 に上げた。Expo Go での確認用に `npm run start:go:tailscale` を足した
+- 理由: Expo Go で動作確認できるようにするため。あわせて、ブラウザでシークバーをタップしても位置が変わらない不具合を直した。ブラウザではタップ位置（locationX）が入らないので画面上の位置から計算する。また曲を置いている Cloudflare Pages が「途中から送る」要求（Range）に応えず、ブラウザが曲の途中へ飛べないため、ブラウザでは裏で曲全体を読み込み、最初に飛ぶときにそれへ切り替える（直近3曲まで保持）
