@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { StyleSheet } from "react-native";
-import Animated, { CSSAnimationKeyframes, useReducedMotion } from "react-native-reanimated";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Animated, StyleSheet } from "react-native";
 
-import { EASE_OUT } from "./motion";
+import { useReduceMotion } from "../ios/useReduceMotion";
+import { between, useEntrance } from "./motion";
 
 type Props = {
   isPlaying: boolean;
@@ -11,17 +11,14 @@ type Props = {
   size: number;
 };
 
-const RING: CSSAnimationKeyframes = {
-  from: { opacity: 0.4, transform: [{ scale: 1 }] },
-  to: { opacity: 0, transform: [{ scale: 1.85 }] },
-};
+const RING_MS = 520;
 
 /**
  * One ring spreads out from the play button at the moment sound starts
  * (pressing play, or the next song beginning). Nothing shows with reduced motion.
  */
 export function PlayRipple({ isPlaying, color, size }: Props) {
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReduceMotion();
   const [starts, setStarts] = useState(0);
   const wasPlaying = useRef(isPlaying);
 
@@ -35,20 +32,19 @@ export function PlayRipple({ isPlaying, color, size }: Props) {
   if (starts === 0 || reduceMotion) {
     return null;
   }
+  return <Ring key={starts} color={color} size={size} />;
+}
+
+function Ring({ color, size }: { color: string; size: number }) {
+  const progress = useEntrance(RING_MS);
+  const motion = useMemo(
+    () => ({ opacity: between(progress, 0.4, 0), transform: [{ scale: between(progress, 1, 1.85) }] }),
+    [progress],
+  );
   return (
     <Animated.View
-      key={starts}
       pointerEvents="none"
-      style={[
-        styles.ring,
-        { backgroundColor: color, borderRadius: size / 2, height: size, width: size },
-        {
-          animationName: RING,
-          animationDuration: "520ms",
-          animationTimingFunction: EASE_OUT,
-          animationFillMode: "forwards",
-        },
-      ]}
+      style={[styles.ring, { backgroundColor: color, borderRadius: size / 2, height: size, width: size }, motion]}
     />
   );
 }

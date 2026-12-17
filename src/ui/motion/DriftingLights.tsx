@@ -1,7 +1,9 @@
-import { useMemo } from "react";
-import { StyleSheet, View, ViewStyle } from "react-native";
-import Animated, { CSSAnimationKeyframes, useReducedMotion } from "react-native-reanimated";
+import { useEffect, useMemo, useRef } from "react";
+import { Animated, StyleSheet, View } from "react-native";
 import { SvgXml } from "react-native-svg";
+
+import { useReduceMotion } from "../ios/useReduceMotion";
+import { EASE_SWAY, NATIVE_DRIVER } from "./motion";
 
 type Props = {
   /** The lights drift while a song plays and hold still while it is paused. */
@@ -18,12 +20,17 @@ type Props = {
  */
 const DRAWN_SIZE = 160;
 
+/** A stop on a light's way: how far it has moved (in screen widths/heights) and how wide it is. */
+type Stop = { x: number; y: number; widths: number };
+
 type Light = {
   xml: string;
   /** Where the middle of the light rests, in px from the top left corner. */
   center: { x: number; y: number };
-  duration: `${number}s`;
-  path: CSSAnimationKeyframes;
+  /** One way along the path; the light then comes back the same way. */
+  durationMs: number;
+  /** Start, middle and end of the path. */
+  path: [Stop, Stop, Stop];
 };
 
 function lightXml(id: string, color: string, opacity: number) {
@@ -36,35 +43,43 @@ function lightXml(id: string, color: string, opacity: number) {
  * They are faint enough to read lyrics over, and they stop when the music stops.
  */
 export function DriftingLights({ playing, width, height, tint }: Props) {
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReduceMotion();
 
-  const lights = useMemo(() => {
-    /** A stop on a light's way: how far it has moved (in screen widths/heights) and how wide it is. */
-    const stop = (x: number, y: number, widths: number): ViewStyle => ({
-      transform: [{ translateX: width * x }, { translateY: height * y }, { scale: (width * widths) / DRAWN_SIZE }],
-    });
-    const list: Light[] = [
+  const lights = useMemo<Light[]>(
+    () => [
       {
         xml: lightXml("np-light-a", "#FFFFFF", 0.26),
         center: { x: width * 0.05, y: width * 0.25 },
-        duration: "19s",
-        path: { "0%": stop(0, 0, 1.3), "50%": stop(0.46, 0.1, 1.55), "100%": stop(0.14, 0.28, 1.2) },
+        durationMs: 19000,
+        path: [
+          { x: 0, y: 0, widths: 1.3 },
+          { x: 0.46, y: 0.1, widths: 1.55 },
+          { x: 0.14, y: 0.28, widths: 1.2 },
+        ],
       },
       {
         xml: lightXml("np-light-b", tint, 0.5),
         center: { x: width * 0.9, y: height * 0.38 + width * 0.55 },
-        duration: "27s",
-        path: { "0%": stop(0, 0, 1.2), "50%": stop(-0.42, -0.14, 1), "100%": stop(-0.12, -0.32, 1.3) },
+        durationMs: 27000,
+        path: [
+          { x: 0, y: 0, widths: 1.2 },
+          { x: -0.42, y: -0.14, widths: 1 },
+          { x: -0.12, y: -0.32, widths: 1.3 },
+        ],
       },
       {
         xml: lightXml("np-light-c", tint, 0.36),
         center: { x: width * 0.15, y: height * 0.72 + width * 0.4 },
-        duration: "33s",
-        path: { "0%": stop(0, 0, 0.72), "50%": stop(0.5, -0.08, 0.92), "100%": stop(0.3, -0.26, 0.8) },
+        durationMs: 33000,
+        path: [
+          { x: 0, y: 0, widths: 0.72 },
+          { x: 0.5, y: -0.08, widths: 0.92 },
+          { x: 0.3, y: -0.26, widths: 0.8 },
+        ],
       },
-    ];
-    return list;
-  }, [height, tint, width]);
+    ],
+    [height, tint, width],
+  );
 
   if (width <= 0 || height <= 0) {
     return null;
@@ -72,29 +87,79 @@ export function DriftingLights({ playing, width, height, tint }: Props) {
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill} testID="now-playing-lights">
       {lights.map((light, index) => (
-        <Animated.View
-          key={index}
-          renderToHardwareTextureAndroid
-          shouldRasterizeIOS
-          style={[
-            styles.light,
-            { left: light.center.x - DRAWN_SIZE / 2, top: light.center.y - DRAWN_SIZE / 2 },
-            reduceMotion
-              ? light.path["0%"]
-              : {
-                  animationName: light.path,
-                  animationDuration: light.duration,
-                  animationDirection: "alternate",
-                  animationIterationCount: "infinite",
-                  animationTimingFunction: "ease-in-out",
-                  animationPlayState: playing ? "running" : "paused",
-                },
-          ]}
-        >
-          <SvgXml xml={light.xml} width={DRAWN_SIZE} height={DRAWN_SIZE} />
-        </Animated.View>
+        <DriftingLight key={index} light={light} moving={playing && !reduceMotion} width={width} height={height} />
       ))}
     </View>
+  );
+}
+
+/** Where the light goes next: to the middle, the end, back to the middle, back to the start. */
+const LEGS = [0.5, 1, 0.5, 0];
+
+function DriftingLight({ light, moving, width, height }: { light: Light; moving: boolean; width: number; height: number }) {
+  const progress = useRef(new Animated.Value(0)).current;
+  const leg = useRef(0);
+  const at = useRef(0);
+
+  useEffect(() => {
+    if (!moving) {
+      return;
+    }
+    let stopped = false;
+    const legMs = light.durationMs / 2;
+    const next = () => {
+      if (stopped) {
+        return;
+      }
+      const target = LEGS[leg.current];
+      Animated.timing(progress, {
+        toValue: target,
+        // resuming halfway through a leg takes only the time that is left of it
+        duration: Math.max(1, (Math.abs(target - at.current) / 0.5) * legMs),
+        easing: EASE_SWAY,
+        useNativeDriver: NATIVE_DRIVER,
+      }).start(({ finished }) => {
+        if (!finished) {
+          return;
+        }
+        at.current = target;
+        leg.current = (leg.current + 1) % LEGS.length;
+        next();
+      });
+    };
+    next();
+    return () => {
+      stopped = true;
+      progress.stopAnimation((value) => {
+        at.current = value;
+      });
+    };
+  }, [light.durationMs, moving, progress]);
+
+  const motion = useMemo(() => {
+    const along = (pick: (stop: Stop) => number) =>
+      progress.interpolate({ inputRange: [0, 0.5, 1], outputRange: light.path.map(pick) });
+    return {
+      transform: [
+        { translateX: along((stop) => width * stop.x) },
+        { translateY: along((stop) => height * stop.y) },
+        { scale: along((stop) => (width * stop.widths) / DRAWN_SIZE) },
+      ],
+    };
+  }, [height, light.path, progress, width]);
+
+  return (
+    <Animated.View
+      renderToHardwareTextureAndroid
+      shouldRasterizeIOS
+      style={[
+        styles.light,
+        { left: light.center.x - DRAWN_SIZE / 2, top: light.center.y - DRAWN_SIZE / 2 },
+        motion,
+      ]}
+    >
+      <SvgXml xml={light.xml} width={DRAWN_SIZE} height={DRAWN_SIZE} />
+    </Animated.View>
   );
 }
 

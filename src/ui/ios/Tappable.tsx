@@ -1,8 +1,8 @@
-import { ComponentRef, forwardRef, useState } from "react";
-import { Pressable, PressableProps, StyleProp, View, ViewStyle } from "react-native";
-import Animated, { useReducedMotion } from "react-native-reanimated";
+import { ComponentRef, forwardRef, useMemo, useState } from "react";
+import { Animated, Pressable, PressableProps, StyleProp, StyleSheet, View, ViewStyle } from "react-native";
 
-import { EASE_OUT, PRESS_IN_MS, PRESS_OUT_MS, ms } from "../motion/motion";
+import { PRESS_IN_MS, PRESS_OUT_MS, between, useEasedValue } from "../motion/motion";
+import { useReduceMotion } from "./useReduceMotion";
 
 export type TapFeedback = "highlight" | "scale" | "opacity" | "none";
 
@@ -21,24 +21,33 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 /**
  * The pressed look eases in quickly and eases back a little slower, so a control gives
- * under the finger instead of flipping between two states.
+ * under the finger instead of flipping between two states. A highlight (rows of a list)
+ * shows at once, as list rows do on iOS.
  */
 export const Tappable = forwardRef<ComponentRef<typeof View>, Props>(function Tappable(
   { style, feedback = "opacity", highlightColor, accessibilityRole = "button", onPressIn, onPressOut, ...rest },
   ref,
 ) {
   const [pressed, setPressed] = useState(false);
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReduceMotion();
   const active = pressed && !rest.disabled;
+  const press = useEasedValue(active ? 1 : 0, {
+    durationMs: active ? PRESS_IN_MS : PRESS_OUT_MS,
+    reduceMotion,
+  });
+  const restOpacity = StyleSheet.flatten(style)?.opacity;
+  const pressMotion = useMemo(
+    () => pressedMotion(feedback, press, typeof restOpacity === "number" ? restOpacity : 1),
+    [feedback, press, restOpacity],
+  );
   return (
     <AnimatedPressable
       ref={ref}
       accessibilityRole={accessibilityRole}
       style={[
-        restStyle(feedback),
         style,
-        reduceMotion ? null : active ? transitionIn : transitionOut,
-        active ? pressedStyle(feedback, highlightColor) : null,
+        pressMotion,
+        active && feedback === "highlight" ? { backgroundColor: highlightColor ?? "rgba(0,0,0,0.08)" } : null,
       ]}
       onPressIn={(event) => {
         setPressed(true);
@@ -53,38 +62,12 @@ export const Tappable = forwardRef<ComponentRef<typeof View>, Props>(function Ta
   );
 });
 
-const TRANSITION_PROPERTIES: Array<"opacity" | "transform" | "backgroundColor"> = [
-  "opacity",
-  "transform",
-  "backgroundColor",
-];
-const transitionIn = {
-  transitionProperty: TRANSITION_PROPERTIES,
-  transitionDuration: ms(PRESS_IN_MS),
-  transitionTimingFunction: EASE_OUT,
-};
-const transitionOut = { ...transitionIn, transitionDuration: ms(PRESS_OUT_MS) };
-
-/** The resting value of whatever the pressed look changes, so there is something to ease from. */
-function restStyle(feedback: TapFeedback): ViewStyle | null {
+function pressedMotion(feedback: TapFeedback, press: Animated.Value, restOpacity: number) {
   switch (feedback) {
     case "scale":
-      return { opacity: 1, transform: [{ scale: 1 }] };
+      return { opacity: between(press, restOpacity, 0.85), transform: [{ scale: between(press, 1, 0.96) }] };
     case "opacity":
-      return { opacity: 1 };
-    default:
-      return null;
-  }
-}
-
-function pressedStyle(feedback: TapFeedback, highlightColor?: string): ViewStyle | null {
-  switch (feedback) {
-    case "highlight":
-      return { backgroundColor: highlightColor ?? "rgba(0,0,0,0.08)" };
-    case "scale":
-      return { opacity: 0.85, transform: [{ scale: 0.96 }] };
-    case "opacity":
-      return { opacity: 0.45 };
+      return { opacity: between(press, restOpacity, 0.45) };
     default:
       return null;
   }

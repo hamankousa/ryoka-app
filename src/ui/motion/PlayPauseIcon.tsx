@@ -1,8 +1,9 @@
-import { StyleSheet, View } from "react-native";
-import Animated, { useReducedMotion } from "react-native-reanimated";
+import { useMemo } from "react";
+import { Animated, StyleSheet, View } from "react-native";
 
 import { IconifyIcon } from "../icons/IconifyIcon";
-import { EASE_OUT, SWAP_MS, ms } from "./motion";
+import { useReduceMotion } from "../ios/useReduceMotion";
+import { SWAP_MS, between, useEasedValue } from "./motion";
 
 type Props = {
   isPlaying: boolean;
@@ -12,36 +13,29 @@ type Props = {
 
 /** Play and pause sit on top of each other; one shrinks away while the other grows in. */
 export function PlayPauseIcon({ isPlaying, size, color }: Props) {
-  const reduceMotion = useReducedMotion();
-  const transition = reduceMotion ? null : TRANSITION;
+  const reduceMotion = useReduceMotion();
+  const pause = useEasedValue(isPlaying ? 1 : 0, { durationMs: SWAP_MS, reduceMotion });
+  const layers = useMemo(
+    () => ({
+      play: { opacity: between(pause, 1, 0), transform: [{ scale: between(pause, 1, 0.6) }] },
+      pause: { opacity: pause, transform: [{ scale: between(pause, 0.6, 1) }] },
+    }),
+    [pause],
+  );
   return (
     <View style={{ width: size, height: size }}>
-      <Animated.View style={[styles.layer, transition, isPlaying ? styles.hidden : styles.shown]}>
+      <Animated.View style={[styles.layer, layers.play]}>
         <IconifyIcon name="play" size={size} color={color} />
       </Animated.View>
-      <Animated.View style={[styles.layer, transition, isPlaying ? styles.shown : styles.hidden]}>
+      <Animated.View style={[styles.layer, layers.pause]}>
         <IconifyIcon name="pause" size={size} color={color} />
       </Animated.View>
     </View>
   );
 }
 
-const TRANSITION = {
-  transitionDuration: ms(SWAP_MS),
-  transitionProperty: ["opacity" as const, "transform" as const],
-  transitionTimingFunction: EASE_OUT,
-};
-
 const styles = StyleSheet.create({
   layer: {
     ...StyleSheet.absoluteFill,
-  },
-  shown: {
-    opacity: 1,
-    transform: [{ scale: 1 }],
-  },
-  hidden: {
-    opacity: 0,
-    transform: [{ scale: 0.6 }],
   },
 });

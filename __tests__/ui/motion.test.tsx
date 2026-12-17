@@ -1,28 +1,21 @@
 import { render, screen } from "@testing-library/react-native";
-import { StyleSheet } from "react-native";
 
 import { PlayingBars } from "../../src/ui/motion/PlayingBars";
 import { PlayRipple } from "../../src/ui/motion/PlayRipple";
 
-function barStyles() {
+function bars(mode: "dancing" | "still" | "paused") {
   // the mark is hidden from screen readers (the row already says which song is playing)
-  const bars = screen.getByTestId("bars", { includeHiddenElements: true });
-  return bars.children.map((bar) => StyleSheet.flatten(typeof bar === "string" ? {} : bar.props.style));
+  return screen.queryAllByTestId(`playing-bar-${mode}`, { includeHiddenElements: true });
 }
 
 describe("PlayingBars", () => {
   it("dances while playing and flattens to dots while paused", async () => {
     const view = await render(<PlayingBars testID="bars" playing color="#000" />);
-    expect(barStyles()).toHaveLength(4);
-    for (const style of barStyles()) {
-      expect(style).toMatchObject({ animationIterationCount: "infinite" });
-    }
+    expect(bars("dancing")).toHaveLength(4);
 
     await view.rerender(<PlayingBars testID="bars" playing={false} color="#000" />);
-    for (const style of barStyles()) {
-      expect(style).not.toHaveProperty("animationName");
-      expect(style).toMatchObject({ transform: [{ scaleY: 0.22 }] });
-    }
+    expect(bars("dancing")).toHaveLength(0);
+    expect(bars("paused")).toHaveLength(4);
   });
 });
 

@@ -1,8 +1,7 @@
 import type { BottomTabBarProps } from "expo-router/js-tabs";
 import { Tabs } from "expo-router";
 import { useLayoutEffect, useRef } from "react";
-import { StyleSheet, View, useWindowDimensions } from "react-native";
-import Animated, { useReducedMotion } from "react-native-reanimated";
+import { Animated, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Text } from "../../src/ui/fonts/Text";
 
 import { useAppSettings } from "../../src/features/settings/SettingsContext";
@@ -11,7 +10,8 @@ import { IconifyIconName } from "../../src/ui/icons/iconifyXml";
 import { BottomChromeProvider, useSetBottomChromeHeight } from "../../src/ui/ios/BottomChrome";
 import { Material } from "../../src/ui/ios/Material";
 import { Tappable } from "../../src/ui/ios/Tappable";
-import { EASE_OUT, SWAP_MS, ms } from "../../src/ui/motion/motion";
+import { SWAP_MS, useEasedValue } from "../../src/ui/motion/motion";
+import { useReduceMotion } from "../../src/ui/ios/useReduceMotion";
 import { prepareSceneTransition, sceneTransitionOptions } from "../../src/ui/navigation/sceneTransition";
 import { type } from "../../src/ui/ios/typography";
 import { GlobalMiniPlayer } from "../../src/ui/player/GlobalMiniPlayer";
@@ -24,11 +24,11 @@ const PRIMARY_TABS: Array<{ name: string; title: string; icon: IconifyIconName }
   { name: "library", title: "ライブラリ", icon: "tabLibrary" },
 ];
 
-const PILL_FADE = {
-  transitionDuration: ms(SWAP_MS),
-  transitionProperty: "opacity" as const,
-  transitionTimingFunction: EASE_OUT,
-};
+/** The mark under the icon of the open tab; it fades over when another tab is chosen. */
+function TabPill({ focused, color, reduceMotion }: { focused: boolean; color: string; reduceMotion: boolean }) {
+  const opacity = useEasedValue(focused ? 1 : 0, { durationMs: SWAP_MS, reduceMotion });
+  return <Animated.View style={[styles.iconPill, { backgroundColor: color, opacity }]} />;
+}
 
 /**
  * Floating chrome at the bottom: the mini player (only while something is loaded)
@@ -40,7 +40,7 @@ function FloatingTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const setChromeHeight = useSetBottomChromeHeight();
   const activeName = state.routes[state.index]?.name;
   const { width: windowWidth } = useWindowDimensions();
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReduceMotion();
 
   // Decide how the page change looks (fade, slide in, slide back). A layout effect runs after
   // the navigator has rendered the new page but before it starts the animation.
@@ -91,13 +91,7 @@ function FloatingTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
               >
                 {/* tabs switch at once (no sliding); only the mark under the icon fades over */}
                 <View style={styles.iconSlot}>
-                  <Animated.View
-                    style={[
-                      styles.iconPill,
-                      PILL_FADE,
-                      { backgroundColor: palette.surfaceStrong, opacity: focused ? 1 : 0 },
-                    ]}
-                  />
+                  <TabPill focused={focused} color={palette.surfaceStrong} reduceMotion={reduceMotion} />
                   <IconifyIcon name={tab.icon} size={22} color={color} />
                 </View>
                 <Text style={[styles.label, { color }]} numberOfLines={1}>

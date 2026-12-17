@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
   GestureResponderEvent,
@@ -11,14 +11,13 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import Reanimated from "react-native-reanimated";
 import { Text } from "../fonts/Text";
 import { SvgXml } from "react-native-svg";
 import { WebView } from "react-native-webview";
 import { ScoreView } from "../score/ScoreView";
 import { Appear } from "../motion/Appear";
 import { DriftingLights } from "../motion/DriftingLights";
-import { EASE_IN_OUT, EASE_OUT, SLIDE_MS, SWAP_MS, ms } from "../motion/motion";
+import { EASE_IN_OUT, SLIDE_MS, SWAP_MS, between, useEasedValue } from "../motion/motion";
 import { PlayPauseIcon } from "../motion/PlayPauseIcon";
 import { PlayRipple } from "../motion/PlayRipple";
 
@@ -135,22 +134,6 @@ const NP_CLEAR = "rgba(255,255,255,0)";
 /** The two-way switches are fixed in width (see styles.sourceTrack): 3px padding on each side. */
 const SOURCE_SEGMENT_WIDTH = (156 - 6) / 2;
 const READING_SEGMENT_WIDTH = (136 - 6) / 2;
-/** The white thumb of a switch slides across to the chosen side. */
-const PILL_SLIDE = {
-  transitionDuration: ms(SLIDE_MS),
-  transitionProperty: ["transform" as const, "opacity" as const],
-  transitionTimingFunction: EASE_IN_OUT,
-};
-const SEEK_SWELL = {
-  transitionDuration: ms(SWAP_MS),
-  transitionProperty: ["height" as const, "borderRadius" as const],
-  transitionTimingFunction: EASE_OUT,
-};
-const COLOR_FADE = {
-  transitionDuration: ms(SWAP_MS),
-  transitionProperty: "backgroundColor" as const,
-  transitionTimingFunction: EASE_OUT,
-};
 const TOP_BAR_HEIGHT = 22 + 52;
 const LYRICS_SIZES = [
   { label: "小", px: 18 },
@@ -684,18 +667,12 @@ export function MiniPlayer({
                     style={[styles.sourceTrack, styles.readingTrack, { backgroundColor: NP.chip }]}
                     accessibilityRole="tablist"
                   >
-                    <Reanimated.View
-                      pointerEvents="none"
-                      style={[
-                        styles.pillThumb,
-                        PILL_SLIDE,
-                        {
-                          backgroundColor: NP.text,
-                          opacity: panel === "queue" ? 0 : 1,
-                          transform: [{ translateX: readingPanel === "score" ? READING_SEGMENT_WIDTH : 0 }],
-                          width: READING_SEGMENT_WIDTH,
-                        },
-                      ]}
+                    <SlidingThumb
+                      x={readingPanel === "score" ? READING_SEGMENT_WIDTH : 0}
+                      shown={panel !== "queue"}
+                      width={READING_SEGMENT_WIDTH}
+                      color={NP.text}
+                      reduceMotion={reduceMotion}
                     />
                     {(["lyrics", "score"] as const).map((kind) => {
                       const selected = panel === kind;
@@ -816,22 +793,14 @@ export function MiniPlayer({
                   onLayout={(event) => setSeekWidth(event.nativeEvent.layout.width)}
                 >
                   {/* the bar swells under the finger while the position is dragged */}
-                  <Reanimated.View
-                    pointerEvents="none"
-                    style={[
-                      styles.seekTrack,
-                      SEEK_SWELL,
-                      { backgroundColor: NP.track },
-                      scrubRatio !== null && styles.seekTrackActive,
-                    ]}
-                  >
+                  <SeekTrack swollen={scrubRatio !== null} color={NP.track} reduceMotion={reduceMotion}>
                     <View
                       style={[
                         styles.seekFill,
                         { backgroundColor: scrubRatio !== null ? NP.text : NP.fill, width: `${shownRatio * 100}%` },
                       ]}
                     />
-                  </Reanimated.View>
+                  </SeekTrack>
                 </Pressable>
               </View>
               <View style={styles.timeRow}>
@@ -930,17 +899,12 @@ export function MiniPlayer({
                   }}
                 />
                 <View style={[styles.sourceTrack, { backgroundColor: NP.chip }]} accessibilityRole="tablist">
-                  <Reanimated.View
-                    pointerEvents="none"
-                    style={[
-                      styles.pillThumb,
-                      PILL_SLIDE,
-                      {
-                        backgroundColor: NP.text,
-                        transform: [{ translateX: isPiano ? SOURCE_SEGMENT_WIDTH : 0 }],
-                        width: SOURCE_SEGMENT_WIDTH,
-                      },
-                    ]}
+                  <SlidingThumb
+                    x={isPiano ? SOURCE_SEGMENT_WIDTH : 0}
+                    shown
+                    width={SOURCE_SEGMENT_WIDTH}
+                    color={NP.text}
+                    reduceMotion={reduceMotion}
                   />
                   {(["vocal", "piano"] as const).map((source) => {
                     const selected = source === "piano" ? isPiano : !isPiano;
@@ -1107,6 +1071,7 @@ function OptionPill({
   onPress: () => void;
   testID?: string;
 }) {
+  const fill = useColorFade(selected, NP.chip, NP.text);
   return (
     <Tappable
       testID={testID}
@@ -1115,9 +1080,9 @@ function OptionPill({
       style={styles.optionTouch}
       onPress={onPress}
     >
-      <Reanimated.View style={[styles.optionPill, COLOR_FADE, { backgroundColor: selected ? NP.text : NP.chip }]}>
+      <Animated.View style={[styles.optionPill, { backgroundColor: fill }]}>
         <Text style={[styles.optionText, { color: selected ? "#1C1C1E" : NP.text }]}>{label}</Text>
-      </Reanimated.View>
+      </Animated.View>
     </Tappable>
   );
 }
@@ -1137,6 +1102,7 @@ function PanelToggle({
   onPress: () => void;
   accessibilityLabel?: string;
 }) {
+  const fill = useColorFade(active, NP_CLEAR, NP.text);
   return (
     <Tappable
       testID={testID}
@@ -1146,13 +1112,76 @@ function PanelToggle({
       style={styles.panelToggle}
       onPress={onPress}
     >
-      <Reanimated.View style={[styles.panelToggleIcon, COLOR_FADE, { backgroundColor: active ? NP.text : NP_CLEAR }]}>
+      <Animated.View style={[styles.panelToggleIcon, { backgroundColor: fill }]}>
         <IconifyIcon name={icon} size={20} color={active ? "#1C1C1E" : NP.text} />
-      </Reanimated.View>
+      </Animated.View>
       <Text style={[styles.panelToggleLabel, { color: active ? NP.text : NP.sub }]}>{label}</Text>
     </Tappable>
   );
 }
+
+/** A fill that fades between two colors when `on` changes. */
+function useColorFade(on: boolean, offColor: string, onColor: string) {
+  const reduceMotion = useReduceMotion();
+  const amount = useEasedValue(on ? 1 : 0, { durationMs: SWAP_MS, native: false, reduceMotion });
+  return useMemo(() => between(amount, offColor, onColor), [amount, offColor, onColor]);
+}
+
+/** The white thumb of a two-way switch: it slides across to the chosen side. */
+function SlidingThumb({
+  x,
+  shown,
+  width,
+  color,
+  reduceMotion,
+}: {
+  x: number;
+  shown: boolean;
+  width: number;
+  color: string;
+  reduceMotion: boolean;
+}) {
+  const ease = { durationMs: SLIDE_MS, easing: EASE_IN_OUT, reduceMotion };
+  const translateX = useEasedValue(x, ease);
+  const opacity = useEasedValue(shown ? 1 : 0, ease);
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[styles.pillThumb, { backgroundColor: color, opacity, transform: [{ translateX }], width }]}
+    />
+  );
+}
+
+/** The bar of the position slider: it swells under the finger while the position is dragged. */
+function SeekTrack({
+  swollen,
+  color,
+  reduceMotion,
+  children,
+}: {
+  swollen: boolean;
+  color: string;
+  reduceMotion: boolean;
+  children: ReactNode;
+}) {
+  // a change of size cannot be left to the device, so this one runs in JavaScript (it is short)
+  const swell = useEasedValue(swollen ? 1 : 0, { durationMs: SWAP_MS, native: false, reduceMotion });
+  const shape = useMemo(
+    () => ({
+      height: between(swell, SEEK_TRACK.height, SEEK_TRACK_ACTIVE.height),
+      borderRadius: between(swell, SEEK_TRACK.borderRadius, SEEK_TRACK_ACTIVE.borderRadius),
+    }),
+    [swell],
+  );
+  return (
+    <Animated.View pointerEvents="none" style={[styles.seekTrack, shape, { backgroundColor: color }]}>
+      {children}
+    </Animated.View>
+  );
+}
+
+const SEEK_TRACK = { borderRadius: 4, height: 6 };
+const SEEK_TRACK_ACTIVE = { borderRadius: 6, height: 12 };
 
 const styles = StyleSheet.create({
   flex: {
@@ -1398,13 +1427,8 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   seekTrack: {
-    borderRadius: 4,
-    height: 6,
+    ...SEEK_TRACK,
     overflow: "hidden",
-  },
-  seekTrackActive: {
-    borderRadius: 6,
-    height: 12,
   },
   seekFill: {
     height: "100%",
