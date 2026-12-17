@@ -13,6 +13,8 @@ import { DEFAULT_DRUM_MODE, DrumMode, melodyNotesOnly } from "../../domain/midiP
 
 /** How many downloaded songs the web player keeps in memory for seeking. */
 const MAX_WEB_COPIES = 3;
+/** How long after a song swap a report that is past the start belongs to the previous song. */
+const STALE_REPORT_WINDOW_MS = 1500;
 
 type BackendType = "expo" | "web-midi" | "native-midi";
 
@@ -71,6 +73,8 @@ export class AudioEngine {
   private nowPlaying: NowPlayingInfo | undefined;
   /** The player whose song is shown on the lock screen and in the notification. */
   private lockScreenSound: AudioPlayer | null = null;
+  /** When the reused player last got a new song (ms), to drop the old song's late reports. */
+  private replacedAt = 0;
 
   constructor({
     webMidi = new WebMidiEngine(),
@@ -149,6 +153,16 @@ export class AudioEngine {
 
   private onStatusUpdate = (status: AudioStatus) => {
     if (this.activeBackend !== "expo") {
+      return;
+    }
+    // The player is reused for the next song, and a report sent just before the swap still
+    // describes the previous song. Read as the new song, "stopped at the end" would skip it.
+    if (
+      this.replacedAt > 0 &&
+      Date.now() - this.replacedAt < STALE_REPORT_WINDOW_MS &&
+      typeof status.currentTime === "number" &&
+      status.currentTime > 1
+    ) {
       return;
     }
     // A failed load (offline, missing file) arrives as a status holding only `error`,
@@ -425,6 +439,7 @@ export class AudioEngine {
       if (reused) {
         sound = reused;
         sound.loop = this.snapshot.loopEnabled;
+        this.replacedAt = Date.now();
         sound.replace({ uri });
       } else {
         await this.stopExpoSound();

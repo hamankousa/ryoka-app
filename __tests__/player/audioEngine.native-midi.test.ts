@@ -207,6 +207,25 @@ describe("AudioEngine background playback", () => {
     );
   });
 
+  it("does not read the previous song's last report as the end of the next one", async () => {
+    const engine = new AudioEngine({
+      webMidi: createWebMidiStub() as any,
+      nativeMidi: createNativeMidiStub({ supported: true }) as any,
+    });
+    await engine.play("https://example.com/m45.mp3", { title: "都ぞ弥生" });
+    const player = mockPlayers[mockPlayers.length - 1];
+    player.emit({ isLoaded: true, playing: true, currentTime: 179, duration: 180 });
+
+    await engine.play("https://example.com/m40.mp3", { title: "一帯ゆるき" });
+    // sent by the old song just before the swap, arriving late
+    player.emit({ isLoaded: true, playing: false, currentTime: 180, duration: 180, didJustFinish: true });
+    expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, positionSec: 0, uri: "https://example.com/m40.mp3" });
+
+    // the new song's own reports are taken
+    player.emit({ isLoaded: true, playing: true, currentTime: 0.3, duration: 150 });
+    expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, positionSec: 0.3, durationSec: 150 });
+  });
+
   it("hands the lock screen to the piano and back", async () => {
     const nativeMidi = createNativeMidiStub({ supported: true });
     const engine = new AudioEngine({ webMidi: createWebMidiStub() as any, nativeMidi: nativeMidi as any });
