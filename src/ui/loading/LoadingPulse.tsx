@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, StyleSheet, View } from "react-native";
 import { Text } from "../fonts/Text";
+import { NATIVE_DRIVER } from "../motion/motion";
 
 type Props = {
   label: string;
@@ -34,12 +35,12 @@ export function LoadingPulse({
           Animated.timing(value, {
             toValue: 1,
             duration: 320,
-            useNativeDriver: true,
+            useNativeDriver: NATIVE_DRIVER,
           }),
           Animated.timing(value, {
             toValue: 0.3,
             duration: 320,
-            useNativeDriver: true,
+            useNativeDriver: NATIVE_DRIVER,
           }),
           Animated.delay(180),
         ])

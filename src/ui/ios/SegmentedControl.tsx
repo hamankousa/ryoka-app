@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Animated, StyleSheet, View } from "react-native";
 import { Text } from "../fonts/Text";
+import { NATIVE_DRIVER } from "../motion/motion";
 
 import { SPRING_DEFAULT } from "../../domain/appleMotion";
 import { useAppSettings } from "../../features/settings/SettingsContext";
@@ -40,7 +41,7 @@ export function SegmentedControl<T extends string | number>({ options, value, on
       position.setValue(index);
       return;
     }
-    Animated.spring(position, { toValue: index, ...SPRING_DEFAULT, useNativeDriver: true }).start();
+    Animated.spring(position, { toValue: index, ...SPRING_DEFAULT, useNativeDriver: NATIVE_DRIVER }).start();
   }, [index, position, reduceMotion]);
 
   const segmentWidth = width > 0 ? (width - 4) / options.length : 0;
