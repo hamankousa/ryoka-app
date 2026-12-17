@@ -35,6 +35,7 @@ jest.mock("expo-audio", () => ({
   }),
 }));
 
+import { Platform } from "react-native";
 import { AudioEngine } from "../../src/features/player/audioEngine";
 import { NATIVE_MIDI_UNSUPPORTED_MESSAGE } from "../../src/features/player/nativeMidiEngine";
 import { MidiPlaybackSnapshot } from "../../src/features/player/webMidiEngine";
@@ -190,7 +191,7 @@ describe("AudioEngine background playback", () => {
     const { createAudioPlayer } = require("expo-audio");
     expect(createAudioPlayer).toHaveBeenLastCalledWith(
       { uri: "https://example.com/m45.mp3" },
-      expect.objectContaining({ keepAudioSessionActive: true })
+      expect.objectContaining({ keepAudioSessionActive: Platform.OS === "ios" })
     );
     const created = mockPlayers.length;
 
@@ -205,6 +206,37 @@ describe("AudioEngine background playback", () => {
     expect(player.updateLockScreenMetadata).toHaveBeenCalledWith(
       expect.objectContaining({ title: "一帯ゆるき" })
     );
+  });
+
+  it.each(["ios", "android"])("keeps what each phone needs between two songs (%s)", async (os) => {
+    const original = Platform.OS;
+    Object.defineProperty(Platform, "OS", { configurable: true, get: () => os });
+    try {
+      const { createAudioPlayer } = require("expo-audio");
+      const engine = new AudioEngine({
+        webMidi: createWebMidiStub() as any,
+        nativeMidi: createNativeMidiStub({ supported: true }) as any,
+      });
+      await engine.play("https://example.com/m45.mp3", { title: "都ぞ弥生" });
+      // iPhone: the audio session stays open for the next song; Android: the focus is given
+      // back on pause, so the app listened to before can resume
+      expect(createAudioPlayer).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ keepAudioSessionActive: os === "ios" })
+      );
+      const player = mockPlayers[mockPlayers.length - 1];
+      player.pause.mockClear();
+      await engine.play("https://example.com/m40.mp3", { title: "一帯ゆるき" });
+      // iPhone: paused before the swap, else iOS starts the new song by itself after loading
+      const order = (fn: jest.Mock) => fn.mock.invocationCallOrder[0];
+      if (os === "ios") {
+        expect(order(player.pause)).toBeLessThan(order(player.replace));
+      } else {
+        expect(player.pause).not.toHaveBeenCalled();
+      }
+    } finally {
+      Object.defineProperty(Platform, "OS", { configurable: true, get: () => original });
+    }
   });
 
   it("does not read the previous song's last report as the end of the next one", async () => {

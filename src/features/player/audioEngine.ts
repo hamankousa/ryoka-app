@@ -230,9 +230,13 @@ export class AudioEngine {
   }
 
   private createSound(uri: string) {
-    // keepAudioSessionActive: on iPhone the audio session stays open between two songs, so
-    // the next song can still start with the screen off
-    const sound = createAudioPlayer({ uri }, { updateInterval: 250, keepAudioSessionActive: true });
+    // keepAudioSessionActive (iPhone only): the audio session stays open between two songs, so
+    // the next song can still start with the screen off. Not on Android, where it would keep
+    // the audio focus after a pause, so the app the user listened to before would not resume.
+    const sound = createAudioPlayer(
+      { uri },
+      { updateInterval: 250, keepAudioSessionActive: Platform.OS === "ios" }
+    );
     sound.loop = this.snapshot.loopEnabled;
     sound.addListener("playbackStatusUpdate", this.onStatusUpdate);
     return sound;
@@ -440,6 +444,11 @@ export class AudioEngine {
         sound = reused;
         sound.loop = this.snapshot.loopEnabled;
         this.replacedAt = Date.now();
+        if (Platform.OS === "ios") {
+          // replacing a playing item makes iOS start the new one by itself once it has loaded,
+          // even if the user pauses in between; pausing first leaves only our own play() below
+          sound.pause();
+        }
         sound.replace({ uri });
       } else {
         await this.stopExpoSound();

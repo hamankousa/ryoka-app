@@ -177,7 +177,8 @@ class RyokaMidiPlaybackService : Service() {
       .addAction(playPause)
       .addAction(close)
       .setStyle(style)
-      // swiping the notification away (allowed while paused) also closes the piano
+      // if a device lets the notification be swiped away, that closes the piano too (most do
+      // not: it is a media notification; there ✕ and the media panel's stop do it)
       .setDeleteIntent(servicePendingIntent(ACTION_CLOSE, 4))
     openAppIntent()?.let { builder.setContentIntent(it) }
     return builder.build()
