@@ -3,7 +3,6 @@ import {
   Animated,
   GestureResponderEvent,
   Modal,
-  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -37,6 +36,7 @@ import { MidiTimbre } from "../../features/player/webMidiEngine";
 import { IconifyIcon } from "../icons/IconifyIcon";
 import { Material } from "../ios/Material";
 import { Tappable } from "../ios/Tappable";
+import { useStablePanResponder } from "../gestures/useStablePanResponder";
 import { MIN_TOUCH, PAGE_INSET, type } from "../ios/typography";
 import { useReduceMotion } from "../ios/useReduceMotion";
 import { getSongColors, SongArtwork } from "../songs/SongArtwork";
@@ -390,52 +390,48 @@ export function MiniPlayer({
     extrapolate: "clamp",
   });
 
-  const sheetPan = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (event, g) => {
-          const fromTopEdge = event.nativeEvent.pageY <= insets.top + 140;
-          const vertical = g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx);
-          const horizontal = fromTopEdge && g.dx > 10 && Math.abs(g.dx) > Math.abs(g.dy);
-          return vertical || horizontal;
-        },
-        onPanResponderGrant: () => sheetY.stopAnimation(),
-        onPanResponderMove: (_e, g) => {
-          const offset = resolveSheetDragOffset(g.dy, g.dx);
-          sheetY.setValue(g.dy < 0 && offset === 0 ? rubberband(g.dy, sheetHeightRef.current) * 0.3 : offset);
-        },
-        onPanResponderRelease: (_e, g) => {
-          const dismiss = shouldDismissSheetGesture({
-            translationY: g.dy,
-            velocityY: g.vy,
-            translationX: g.dx,
-            velocityX: g.vx,
-            extent: sheetHeightRef.current,
-          });
-          if (dismiss) {
-            close(Math.max(g.vy, 0.5));
-          } else {
-            springSheet(0, g.vy);
-          }
-        },
-        onPanResponderTerminate: () => springSheet(0, 0),
-      }),
-    [close, insets.top, sheetY, springSheet],
-  );
+  const sheetPan = useStablePanResponder({
+    // Take the finger as soon as it lands on the top area (buttons there take their own taps
+    // first). Waiting for it to move was not enough on Android: no move was ever offered to
+    // the sheet, so it could not be swiped down.
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: (event, g) => {
+      const fromTopEdge = event.nativeEvent.pageY <= insets.top + 140;
+      const vertical = g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx);
+      const horizontal = fromTopEdge && g.dx > 10 && Math.abs(g.dx) > Math.abs(g.dy);
+      return vertical || horizontal;
+    },
+    onPanResponderGrant: () => sheetY.stopAnimation(),
+    onPanResponderMove: (_e, g) => {
+      const offset = resolveSheetDragOffset(g.dy, g.dx);
+      sheetY.setValue(g.dy < 0 && offset === 0 ? rubberband(g.dy, sheetHeightRef.current) * 0.3 : offset);
+    },
+    onPanResponderRelease: (_e, g) => {
+      const dismiss = shouldDismissSheetGesture({
+        translationY: g.dy,
+        velocityY: g.vy,
+        translationX: g.dx,
+        velocityX: g.vx,
+        extent: sheetHeightRef.current,
+      });
+      if (dismiss) {
+        close(Math.max(g.vy, 0.5));
+      } else {
+        springSheet(0, g.vy);
+      }
+    },
+    onPanResponderTerminate: () => springSheet(0, 0),
+  });
 
   // Swipe up on the mini player opens the full player.
-  const miniPan = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_e, g) => g.dy < -10 && Math.abs(g.dy) > Math.abs(g.dx),
-        onPanResponderRelease: (_e, g) => {
-          if (g.dy < -24 || g.vy < -0.3) {
-            onExpand();
-          }
-        },
-      }),
-    [onExpand],
-  );
+  const miniPan = useStablePanResponder({
+    onMoveShouldSetPanResponder: (_e, g) => g.dy < -10 && Math.abs(g.dy) > Math.abs(g.dx),
+    onPanResponderRelease: (_e, g) => {
+      if (g.dy < -24 || g.vy < -0.3) {
+        onExpand();
+      }
+    },
+  });
 
   // ---- scrubber: tap to jump, drag to scrub (1:1 with the finger) ----
   const handleSeekPress = (event: GestureResponderEvent) => {
@@ -448,53 +444,45 @@ export function MiniPlayer({
     }
   };
 
-  const scrubPan = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponderCapture: (_e, g) => canSeek && Math.abs(g.dx) > 3 && Math.abs(g.dx) > Math.abs(g.dy),
-        onPanResponderGrant: () => {
-          scrubStartRef.current = ratio;
-          setScrubRatio(ratio);
-        },
-        onPanResponderMove: (_e, g) => {
-          if (seekWidth <= 0) {
-            return;
-          }
-          setScrubRatio(Math.min(Math.max(scrubStartRef.current + g.dx / seekWidth, 0), 1));
-        },
-        onPanResponderRelease: (_e, g) => {
-          const finalRatio = Math.min(Math.max(scrubStartRef.current + g.dx / Math.max(seekWidth, 1), 0), 1);
-          setScrubRatio(null);
-          if (durationSec > 0) {
-            onSeek(finalRatio * durationSec);
-          }
-        },
-        onPanResponderTerminate: () => setScrubRatio(null),
-      }),
-    [canSeek, durationSec, onSeek, ratio, seekWidth],
-  );
+  const scrubPan = useStablePanResponder({
+    onMoveShouldSetPanResponderCapture: (_e, g) => canSeek && Math.abs(g.dx) > 3 && Math.abs(g.dx) > Math.abs(g.dy),
+    onPanResponderGrant: () => {
+      scrubStartRef.current = ratio;
+      setScrubRatio(ratio);
+    },
+    onPanResponderMove: (_e, g) => {
+      if (seekWidth <= 0) {
+        return;
+      }
+      setScrubRatio(Math.min(Math.max(scrubStartRef.current + g.dx / seekWidth, 0), 1));
+    },
+    onPanResponderRelease: (_e, g) => {
+      const finalRatio = Math.min(Math.max(scrubStartRef.current + g.dx / Math.max(seekWidth, 1), 0), 1);
+      setScrubRatio(null);
+      if (durationSec > 0) {
+        onSeek(finalRatio * durationSec);
+      }
+    },
+    onPanResponderTerminate: () => setScrubRatio(null),
+  });
 
-  const tempoPan = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => canControlTempo,
-        onMoveShouldSetPanResponder: () => canControlTempo && tempoWidth > 0,
-        onPanResponderGrant: (event) => {
-          if (tempoWidth > 0) {
-            const startRatio = Math.min(Math.max(event.nativeEvent.locationX / tempoWidth, 0), 1);
-            tempoRatioRef.current = startRatio;
-            onTempoChange(ratioToTempoRate(startRatio));
-          }
-        },
-        onPanResponderMove: (_e, g) => {
-          if (tempoWidth <= 0) {
-            return;
-          }
-          onTempoChange(ratioToTempoRate(Math.min(Math.max(tempoRatioRef.current + g.dx / tempoWidth, 0), 1)));
-        },
-      }),
-    [canControlTempo, onTempoChange, tempoWidth],
-  );
+  const tempoPan = useStablePanResponder({
+    onStartShouldSetPanResponder: () => canControlTempo,
+    onMoveShouldSetPanResponder: () => canControlTempo && tempoWidth > 0,
+    onPanResponderGrant: (event) => {
+      if (tempoWidth > 0) {
+        const startRatio = Math.min(Math.max(event.nativeEvent.locationX / tempoWidth, 0), 1);
+        tempoRatioRef.current = startRatio;
+        onTempoChange(ratioToTempoRate(startRatio));
+      }
+    },
+    onPanResponderMove: (_e, g) => {
+      if (tempoWidth <= 0) {
+        return;
+      }
+      onTempoChange(ratioToTempoRate(Math.min(Math.max(tempoRatioRef.current + g.dx / tempoWidth, 0), 1)));
+    },
+  });
 
   const backdrop = useMemo(() => buildNowPlayingBackdrop(songId), [songId]);
   const sheetPalette = useMemo(() => getThemePalette("dark"), []);
