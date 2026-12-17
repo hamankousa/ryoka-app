@@ -19,6 +19,8 @@ type GlobalPlayerState = {
 
 const playerStore = createPlayerStore();
 const PREV_RESTART_THRESHOLD_SEC = 5;
+/** Stopped this close to the end counts as "the song is over". */
+const AT_END_TOLERANCE_SEC = 0.5;
 let state: GlobalPlayerState = {
   currentSong: null,
   source: "vocal",
@@ -35,6 +37,18 @@ function emit() {
   for (const listener of listeners) {
     listener(state);
   }
+}
+
+/**
+ * Play again from where it stopped. When the song has played to its end, start it over:
+ * the player stays at the last moment, and "continue" from there would make no sound.
+ */
+async function resumePlayback() {
+  const snap = audioEngine.getSnapshot();
+  if (snap.durationSec > 0 && snap.positionSec >= snap.durationSec - AT_END_TOLERANCE_SEC) {
+    await audioEngine.seek(0);
+  }
+  await audioEngine.resume();
 }
 
 function syncAudioLoopFlag() {
@@ -82,7 +96,7 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
     if (snap.isPlaying) {
       await audioEngine.pause();
     } else {
-      await audioEngine.resume();
+      await resumePlayback();
     }
     syncStateFromStore();
     return;
@@ -187,7 +201,7 @@ export async function playPauseGlobal() {
     return;
   }
   if (snap.uri) {
-    await audioEngine.resume();
+    await resumePlayback();
     return;
   }
   await playCurrentFromStore(false);
