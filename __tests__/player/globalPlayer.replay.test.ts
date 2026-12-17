@@ -33,7 +33,31 @@ jest.mock("../../src/features/download/downloadService", () => ({
 }));
 
 import { audioEngine } from "../../src/features/player/audioEngine";
-import { playPauseGlobal } from "../../src/features/player/globalPlayer";
+import { cycleLoopModeGlobal, getGlobalPlayerState, playPauseGlobal, playSongWithQueue } from "../../src/features/player/globalPlayer";
+
+// the player listens to the audio engine from the moment it is loaded
+const engineListener = (audioEngine.subscribe as jest.Mock).mock.calls[0][0] as (snap: typeof snapshot) => void;
+
+function song(id: string) {
+  return {
+    id,
+    title: id,
+    updatedAt: "2026-02-17T00:00:00Z",
+    audio: {
+      vocalMp3Url: `https://example.com/${id}.mp3`,
+      pianoMp3Url: `https://example.com/${id}.midi`,
+      defaultSource: "vocal" as const,
+    },
+    lyrics: { htmlUrl: `https://example.com/${id}.html` },
+    score: { pdfUrl: `https://example.com/${id}.pdf` },
+  };
+}
+
+async function finishSong(uri: string) {
+  engineListener({ ...snapshot, uri, isPlaying: true, positionSec: 100, durationSec: 120 });
+  engineListener({ ...snapshot, uri, isPlaying: false, positionSec: 120, durationSec: 120 });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
 
 describe("play after a song has finished", () => {
   beforeEach(() => {
@@ -52,5 +76,39 @@ describe("play after a song has finished", () => {
     await playPauseGlobal();
     expect(audioEngine.seek).not.toHaveBeenCalled();
     expect(audioEngine.resume).toHaveBeenCalled();
+  });
+});
+
+describe("when a song ends", () => {
+  const songs = [song("a"), song("b"), song("c")];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    while (getGlobalPlayerState().loopMode !== "off") {
+      cycleLoopModeGlobal();
+    }
+  });
+
+  it("goes on to the next song of the list, also with repeat off", async () => {
+    await playSongWithQueue(songs, songs[0], "vocal", false);
+    (audioEngine.play as jest.Mock).mockClear();
+    await finishSong("https://example.com/a.mp3");
+    expect(audioEngine.play).toHaveBeenCalledWith("https://example.com/b.mp3");
+  });
+
+  it("stops after the last song with repeat off", async () => {
+    await playSongWithQueue(songs, songs[2], "vocal", false);
+    (audioEngine.play as jest.Mock).mockClear();
+    await finishSong("https://example.com/c.mp3");
+    expect(audioEngine.play).not.toHaveBeenCalled();
+  });
+
+  it("starts the list again after the last song with repeat all", async () => {
+    cycleLoopModeGlobal();
+    expect(getGlobalPlayerState().loopMode).toBe("playlist");
+    await playSongWithQueue(songs, songs[2], "vocal", false);
+    (audioEngine.play as jest.Mock).mockClear();
+    await finishSong("https://example.com/c.mp3");
+    expect(audioEngine.play).toHaveBeenCalledWith("https://example.com/a.mp3");
   });
 });

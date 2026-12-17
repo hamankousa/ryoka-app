@@ -116,14 +116,20 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
   throw lastError instanceof Error ? lastError : new Error("playback failed");
 }
 
+/**
+ * What plays when a song ends, as in Spotify: the next song of the list, also with repeat off.
+ * Repeat off stops after the last song; repeat all starts the list again; repeat one never
+ * gets here (the song itself loops).
+ */
 async function handleTrackFinished() {
-  if (state.loopMode !== "playlist") {
+  if (state.loopMode === "track") {
     return;
   }
   const store = playerStore.getState();
   if (!store.currentSong || store.queue.length === 0) {
     return;
   }
+  const isLast = store.currentIndex >= store.queue.length - 1;
   if (state.shuffleEnabled && store.queue.length > 1) {
     const currentIndex = store.currentIndex;
     let randomIndex = currentIndex;
@@ -132,11 +138,13 @@ async function handleTrackFinished() {
     }
     playerStore.setQueue(store.queue, randomIndex);
     playerStore.setSource(store.source);
-  } else if (store.currentIndex < store.queue.length - 1) {
+  } else if (!isLast) {
     playerStore.next();
-  } else {
+  } else if (state.loopMode === "playlist") {
     playerStore.setQueue(store.queue, 0);
     playerStore.setSource(store.source);
+  } else {
+    return;
   }
   await playCurrentFromStore(false);
 }
