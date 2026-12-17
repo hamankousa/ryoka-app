@@ -5,6 +5,8 @@ const mockPlayers: Array<{
   remove: jest.Mock;
   setActiveForLockScreen: jest.Mock;
   clearLockScreenControls: jest.Mock;
+  replace: jest.Mock;
+  updateLockScreenMetadata: jest.Mock;
   loop: boolean;
   emit: (status: Record<string, unknown>) => void;
 }> = [];
@@ -20,6 +22,8 @@ jest.mock("expo-audio", () => ({
       remove: jest.fn(),
       setActiveForLockScreen: jest.fn(),
       clearLockScreenControls: jest.fn(),
+      replace: jest.fn(),
+      updateLockScreenMetadata: jest.fn(),
       loop: false,
       addListener: jest.fn((_event: string, callback: (status: Record<string, unknown>) => void) => {
         listener = callback;
@@ -183,10 +187,41 @@ describe("AudioEngine background playback", () => {
       expect.anything()
     );
 
-    // the next song takes the lock screen over from the old player
+    const { createAudioPlayer } = require("expo-audio");
+    expect(createAudioPlayer).toHaveBeenLastCalledWith(
+      { uri: "https://example.com/m45.mp3" },
+      expect.objectContaining({ keepAudioSessionActive: true })
+    );
+    const created = mockPlayers.length;
+
+    // The next song plays in the same player: the notification that keeps Android playing in
+    // the background is never taken down, so it also works with the screen off.
     await engine.play("https://example.com/m40.mp3", { title: "一帯ゆるき" });
-    expect(player.clearLockScreenControls).toHaveBeenCalled();
-    expect(mockPlayers[mockPlayers.length - 1].setActiveForLockScreen).toHaveBeenCalledWith(
+    expect(mockPlayers.length).toBe(created);
+    expect(player.replace).toHaveBeenCalledWith({ uri: "https://example.com/m40.mp3" });
+    expect(player.clearLockScreenControls).not.toHaveBeenCalled();
+    expect(player.remove).not.toHaveBeenCalled();
+    expect(player.play).toHaveBeenCalledTimes(2);
+    expect(player.updateLockScreenMetadata).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "一帯ゆるき" })
+    );
+  });
+
+  it("hands the lock screen to the piano and back", async () => {
+    const nativeMidi = createNativeMidiStub({ supported: true });
+    const engine = new AudioEngine({ webMidi: createWebMidiStub() as any, nativeMidi: nativeMidi as any });
+
+    await engine.play("https://example.com/m45.mp3", { title: "都ぞ弥生" });
+    const sung = mockPlayers[mockPlayers.length - 1];
+
+    await engine.play("https://example.com/m45.midi", { title: "都ぞ弥生" });
+    expect(sung.clearLockScreenControls).toHaveBeenCalled();
+    expect(sung.remove).toHaveBeenCalled();
+
+    await engine.play("https://example.com/m40.mp3", { title: "一帯ゆるき" });
+    const next = mockPlayers[mockPlayers.length - 1];
+    expect(next).not.toBe(sung);
+    expect(next.setActiveForLockScreen).toHaveBeenCalledWith(
       true,
       expect.objectContaining({ title: "一帯ゆるき" }),
       expect.anything()
@@ -307,8 +342,15 @@ describe("AudioEngine mp3 playback (expo-audio)", () => {
     expect(first.loop).toBe(true);
 
     await engine.play("https://example.com/t02.mp3");
+    expect(first.replace).toHaveBeenCalledWith({ uri: "https://example.com/t02.mp3" });
+    expect(first.remove).not.toHaveBeenCalled();
+    expect(mockPlayers[mockPlayers.length - 1]).toBe(first);
+    expect(first.loop).toBe(true);
+    expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, uri: "https://example.com/t02.mp3", positionSec: 0 });
+
+    // stopping for good (here: the piano takes over) releases the player
+    await engine.play("https://example.com/t02.midi");
     expect(first.remove).toHaveBeenCalled();
-    expect(mockPlayers[mockPlayers.length - 1].loop).toBe(true);
   });
 
   it("stops showing 'playing' when the song cannot load (offline, missing file)", async () => {

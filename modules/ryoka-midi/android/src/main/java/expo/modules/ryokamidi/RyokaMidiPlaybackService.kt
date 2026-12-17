@@ -50,6 +50,11 @@ class RyokaMidiPlaybackService : Service() {
     instance = this
     ensureChannel(this)
     session = MediaSession(this, "RyokaMidi").apply {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        // Android 7 still needs to be told that this session takes the headphone buttons
+        @Suppress("DEPRECATION")
+        setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
+      }
       setCallback(sessionCallback, Handler(Looper.getMainLooper()))
       isActive = true
     }
@@ -128,6 +133,15 @@ class RyokaMidiPlaybackService : Service() {
             current?.positionMs() ?: 0L,
             if (playing) 1f else 0f
           )
+          // Since Android 13 the buttons of a media notification come from here, not from the
+          // notification's own actions: without this the ✕ would not be shown.
+          .addCustomAction(
+            PlaybackState.CustomAction.Builder(
+              CUSTOM_ACTION_CLOSE,
+              "閉じる",
+              android.R.drawable.ic_menu_close_clear_cancel
+            ).build()
+          )
           .build()
       )
     }
@@ -163,20 +177,25 @@ class RyokaMidiPlaybackService : Service() {
       .addAction(playPause)
       .addAction(close)
       .setStyle(style)
+      // swiping the notification away (allowed while paused) also closes the piano
+      .setDeleteIntent(servicePendingIntent(ACTION_CLOSE, 4))
     openAppIntent()?.let { builder.setContentIntent(it) }
     return builder.build()
   }
 
   private fun action(icon: Int, title: String, action: String, requestCode: Int): Notification.Action {
+    @Suppress("DEPRECATION")
+    return Notification.Action.Builder(icon, title, servicePendingIntent(action, requestCode)).build()
+  }
+
+  private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent {
     val intent = Intent(this, RyokaMidiPlaybackService::class.java).setAction(action)
-    val pending = PendingIntent.getService(
+    return PendingIntent.getService(
       this,
       requestCode,
       intent,
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
-    @Suppress("DEPRECATION")
-    return Notification.Action.Builder(icon, title, pending).build()
   }
 
   private fun openAppIntent(): PendingIntent? {
@@ -206,6 +225,12 @@ class RyokaMidiPlaybackService : Service() {
     override fun onSeekTo(pos: Long) {
       controls?.seekTo(pos)
     }
+
+    override fun onCustomAction(action: String, extras: android.os.Bundle?) {
+      if (action == CUSTOM_ACTION_CLOSE) {
+        controls?.close() ?: stopSelf()
+      }
+    }
   }
 
   companion object {
@@ -214,6 +239,7 @@ class RyokaMidiPlaybackService : Service() {
     private const val ACTION_PLAY = "expo.modules.ryokamidi.PLAY"
     private const val ACTION_PAUSE = "expo.modules.ryokamidi.PAUSE"
     private const val ACTION_CLOSE = "expo.modules.ryokamidi.CLOSE"
+    private const val CUSTOM_ACTION_CLOSE = "close"
 
     /** Set by RyokaMidiModule while it exists. */
     var controls: RyokaMidiControls? = null
@@ -250,8 +276,9 @@ class RyokaMidiPlaybackService : Service() {
         return
       }
       val intent = Intent(context, RyokaMidiPlaybackService::class.java)
-      // Android refuses to start it while the app is in the background; the piano then simply
-      // plays on without it (as before), so the refusal is not an error worth stopping for.
+      // Android refuses to start it while the app is in the background (e.g. the first piano
+      // song started there). The piano then plays on without it, and RyokaMidiModule asks again
+      // when the app comes back to the screen, so the refusal is not an error worth stopping for.
       runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
           context.startForegroundService(intent)

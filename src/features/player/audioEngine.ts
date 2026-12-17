@@ -69,6 +69,8 @@ export class AudioEngine {
   private midiNotesCache = new Map<string, MidiPitchGuideNote[]>();
   private playRequestId = 0;
   private nowPlaying: NowPlayingInfo | undefined;
+  /** The player whose song is shown on the lock screen and in the notification. */
+  private lockScreenSound: AudioPlayer | null = null;
 
   constructor({
     webMidi = new WebMidiEngine(),
@@ -199,15 +201,27 @@ export class AudioEngine {
     if (!info || typeof sound.setActiveForLockScreen !== "function") {
       return;
     }
+    const metadata = { title: info.title, artist: info.artist, albumTitle: "恵迪寮 寮歌" };
     try {
-      sound.setActiveForLockScreen(
-        true,
-        { title: info.title, artist: info.artist, albumTitle: "恵迪寮 寮歌" },
-        { showSeekForward: false, showSeekBackward: false }
-      );
+      if (this.lockScreenSound === sound && typeof sound.updateLockScreenMetadata === "function") {
+        // same player, next song: only the name changes, the notification stays up
+        sound.updateLockScreenMetadata(metadata);
+        return;
+      }
+      sound.setActiveForLockScreen(true, metadata, { showSeekForward: false, showSeekBackward: false });
+      this.lockScreenSound = sound;
     } catch {
       // the song still plays; only the lock screen lacks it
     }
+  }
+
+  private createSound(uri: string) {
+    // keepAudioSessionActive: on iPhone the audio session stays open between two songs, so
+    // the next song can still start with the screen off
+    const sound = createAudioPlayer({ uri }, { updateInterval: 250, keepAudioSessionActive: true });
+    sound.loop = this.snapshot.loopEnabled;
+    sound.addListener("playbackStatusUpdate", this.onStatusUpdate);
+    return sound;
   }
 
   /**
@@ -254,9 +268,7 @@ export class AudioEngine {
       return false;
     }
     const wasPlaying = current.playing;
-    const next = createAudioPlayer({ uri: copyUrl }, { updateInterval: 250 });
-    next.loop = this.snapshot.loopEnabled;
-    next.addListener("playbackStatusUpdate", this.onStatusUpdate);
+    const next = this.createSound(copyUrl);
     this.sound = next;
     this.soundIsSeekableCopy = true;
     current.remove();
@@ -274,6 +286,9 @@ export class AudioEngine {
     }
     const sound = this.sound;
     this.sound = null;
+    if (this.lockScreenSound === sound) {
+      this.lockScreenSound = null;
+    }
     try {
       sound.pause();
       sound.clearLockScreenControls?.();
@@ -400,11 +415,21 @@ export class AudioEngine {
       this.activeBackend = "expo";
       await this.webMidi.stop();
       await this.nativeMidi.stop();
-      await this.stopExpoSound();
 
-      const sound = createAudioPlayer({ uri }, { updateInterval: 250 });
-      sound.loop = this.snapshot.loopEnabled;
-      sound.addListener("playbackStatusUpdate", this.onStatusUpdate);
+      // On the phone the player of the previous song is kept and only its file is swapped.
+      // Removing it took down the notification that lets Android play in the background, and
+      // the next song, started with the screen off, could not bring it back (Android allows a
+      // background app to keep that notification, not to start a new one).
+      const reused = Platform.OS !== "web" && this.sound ? this.sound : null;
+      let sound: AudioPlayer;
+      if (reused) {
+        sound = reused;
+        sound.loop = this.snapshot.loopEnabled;
+        sound.replace({ uri });
+      } else {
+        await this.stopExpoSound();
+        sound = this.createSound(uri);
+      }
       sound.play();
       this.sound = sound;
       this.soundIsSeekableCopy = false;

@@ -270,7 +270,10 @@ export default function SongsScreen() {
       let lastError: unknown = null;
       for (const uri of candidates) {
         try {
-          await audioEngine.play(uri);
+          await audioEngine.play(uri, {
+            title: song.title,
+            artist: song.yearLabel ?? (source === "piano" ? "ピアノ" : "歌"),
+          });
           played = true;
           break;
         } catch (error) {
@@ -301,7 +304,10 @@ export default function SongsScreen() {
     playerStore.setQueue(songs, index);
     playerStore.setSource("vocal");
     try {
-      await audioEngine.play(alternate.mp3Url);
+      await audioEngine.play(alternate.mp3Url, {
+        title: song.title,
+        artist: song.yearLabel ?? `歌（${alternate.label}）`,
+      });
       setPlaybackError(null);
       setCurrentSongTitle(song.title);
       setCurrentSource("vocal");

@@ -107,6 +107,14 @@ class RyokaMidiModule : Module() {
       RyokaMidiPlaybackService.controls = notificationControls
     }
 
+    // The notification can only be started while the app is on screen. If the piano started in
+    // the background (its start was refused), start it now that the app is back.
+    OnActivityEntersForeground {
+      if (runCatching { player?.isPlaying == true }.getOrDefault(false)) {
+        updateNotice()
+      }
+    }
+
     AsyncFunction("load") { options: LoadOptions ->
       load(options)
       updateNotice()
