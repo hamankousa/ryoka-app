@@ -93,7 +93,7 @@ describe("play after the song could not load", () => {
     try {
       await playPauseGlobal();
       expect(audioEngine.resume).not.toHaveBeenCalled();
-      expect(audioEngine.play).toHaveBeenCalledWith("https://example.com/m40.mp3");
+      expect(audioEngine.play).toHaveBeenCalledWith("https://example.com/m40.mp3", expect.objectContaining({ title: expect.any(String) }));
     } finally {
       delete (snapshot as { error?: string }).error;
     }
@@ -114,7 +114,7 @@ describe("when a song ends", () => {
     await playSongWithQueue(songs, songs[0], "vocal", false);
     (audioEngine.play as jest.Mock).mockClear();
     await finishSong("https://example.com/a.mp3");
-    expect(audioEngine.play).toHaveBeenCalledWith("https://example.com/b.mp3");
+    expect(audioEngine.play).toHaveBeenCalledWith("https://example.com/b.mp3", expect.objectContaining({ title: expect.any(String) }));
   });
 
   it("stops after the last song with repeat off", async () => {
@@ -130,6 +130,6 @@ describe("when a song ends", () => {
     await playSongWithQueue(songs, songs[2], "vocal", false);
     (audioEngine.play as jest.Mock).mockClear();
     await finishSong("https://example.com/c.mp3");
-    expect(audioEngine.play).toHaveBeenCalledWith("https://example.com/a.mp3");
+    expect(audioEngine.play).toHaveBeenCalledWith("https://example.com/a.mp3", expect.objectContaining({ title: expect.any(String) }));
   });
 });

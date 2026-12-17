@@ -15,8 +15,9 @@ import { ERA_ORDER, EraKey, getEraKey, getEraLabel } from "../../src/features/so
 import { createManifestRepository } from "../../src/infra/manifestRepository";
 import { Chip } from "../../src/ui/ios/Chip";
 import { GroupedSection } from "../../src/ui/ios/GroupedSection";
-import { Screen } from "../../src/ui/ios/Screen";
+import { NAV_BAR_HEIGHT, Screen } from "../../src/ui/ios/Screen";
 import { PAGE_INSET, type } from "../../src/ui/ios/typography";
+import { useSafeInsets } from "../../src/ui/ios/useSafeInsets";
 import { LoadingPulse } from "../../src/ui/loading/LoadingPulse";
 import { BulkDownloadMenu } from "../../src/ui/songs/BulkDownloadMenu";
 import { SongActionSheet } from "../../src/ui/songs/SongActionSheet";
@@ -53,15 +54,25 @@ export default function ListTabScreen() {
   const sectionOffsets = useRef<Partial<Record<EraKey, number>>>({});
   const requestedEra = useRequestedEra();
   const jumpedEra = useRef<EraKey | null>(null);
+  const insets = useSafeInsets();
+  // the era buttons stay below the bar, so a section is scrolled to just below them
+  const jumpRowHeight = useRef(0);
+  const scrollToSection = useCallback(
+    (y: number, animated: boolean) => {
+      const covered = insets.top + NAV_BAR_HEIGHT + jumpRowHeight.current;
+      scrollRef.current?.scrollTo({ y: Math.max(0, y - covered - 4), animated });
+    },
+    [insets.top]
+  );
 
   // The tab may already be open: jump when a different era is requested later.
   useEffect(() => {
     const y = requestedEra ? sectionOffsets.current[requestedEra] : undefined;
     if (requestedEra && y !== undefined) {
       jumpedEra.current = requestedEra;
-      scrollRef.current?.scrollTo({ y: Math.max(0, y - 100), animated: true });
+      scrollToSection(y, true);
     }
-  }, [requestedEra]);
+  }, [requestedEra, scrollToSection]);
 
   useEffect(() => {
     let mounted = true;
@@ -122,6 +133,34 @@ export default function ListTabScreen() {
       title="曲一覧"
       subtitle={songs.length > 0 ? `全${songs.length}曲 · 曲を押すと再生します` : undefined}
       scrollRef={scrollRef}
+      stickyHeader={
+        groupedSongs.length > 1 ? (
+          <ScrollView
+            onLayout={(event) => {
+              jumpRowHeight.current = event.nativeEvent.layout.height;
+            }}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.jumpRow}
+            accessibilityLabel="元号へ移動"
+          >
+            {groupedSongs.map((section) => (
+              <Chip
+                key={section.key}
+                label={section.label}
+                testID={`list-jump-${section.key}`}
+                accessibilityLabel={`${section.label}へ移動`}
+                onPress={() => {
+                  const y = sectionOffsets.current[section.key];
+                  if (typeof y === "number") {
+                    scrollToSection(y, true);
+                  }
+                }}
+              />
+            ))}
+          </ScrollView>
+        ) : null
+      }
       headerRight={
         <BulkDownloadMenu
           testIDPrefix="list"
@@ -131,33 +170,6 @@ export default function ListTabScreen() {
         />
       }
     >
-      {groupedSongs.length > 1 ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.jumpRow}
-          accessibilityLabel="元号へ移動"
-        >
-          {groupedSongs.map((section) => (
-            <Chip
-              key={section.key}
-              label={section.label}
-              testID={`list-jump-${section.key}`}
-              accessibilityLabel={`${section.label}へ移動`}
-              onPress={() => {
-                const y = sectionOffsets.current[section.key];
-                if (typeof y === "number") {
-                  scrollRef.current?.scrollTo({
-                    y: Math.max(0, y - 100),
-                    animated: true,
-                  });
-                }
-              }}
-            />
-          ))}
-        </ScrollView>
-      ) : null}
-
       {isLoading ? (
         <LoadingPulse
           label="曲を読み込み中..."
@@ -180,10 +192,7 @@ export default function ListTabScreen() {
                 sectionOffsets.current[section.key] = y;
                 if (requestedEra === section.key && jumpedEra.current !== section.key) {
                   jumpedEra.current = section.key;
-                  scrollRef.current?.scrollTo({
-                    y: Math.max(0, y - 100),
-                    animated: false,
-                  });
+                  scrollToSection(y, false);
                 }
               }}
             >
@@ -224,6 +233,7 @@ export default function ListTabScreen() {
 const styles = StyleSheet.create({
   jumpRow: {
     gap: 8,
+    paddingBottom: 8,
     paddingHorizontal: PAGE_INSET,
     paddingTop: 6,
   },

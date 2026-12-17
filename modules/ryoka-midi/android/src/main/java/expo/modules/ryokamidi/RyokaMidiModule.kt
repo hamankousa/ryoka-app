@@ -39,9 +39,10 @@ class LoadOptions : Record {
  * so this module only has to load, play, pause, seek and loop.
  *
  * Everything runs on the main thread: MediaPlayer is not thread safe, and its callbacks,
- * the audio focus callbacks and the activity lifecycle callbacks arrive there too.
- * Like the app's other audio (expo-audio with shouldPlayInBackground = false), playback
- * pauses while the app is in the background and continues when it comes back.
+ * the audio focus callbacks and the notification's buttons arrive there too.
+ * Like the sung tracks (expo-audio with shouldPlayInBackground = true), the piano keeps
+ * playing in the background and with the screen off; RyokaMidiPlaybackService keeps the app
+ * alive for that and shows the song in a notification with play/pause.
  */
 class RyokaMidiModule : Module() {
   private var player: MediaPlayer? = null
@@ -49,7 +50,6 @@ class RyokaMidiModule : Module() {
   private var lastError: String? = null
   private var fileSerial = 0
 
-  private var resumeOnForeground = false
   private var resumeOnFocusGain = false
   private var focusRequest: AudioFocusRequest? = null
 
@@ -75,6 +75,7 @@ class RyokaMidiModule : Module() {
           resumeOnFocusGain = false
           current.start()
           sendStatus()
+          updateNotice()
         }
       }
       AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> current.setVolume(DUCKED_VOLUME, DUCKED_VOLUME)
@@ -83,6 +84,7 @@ class RyokaMidiModule : Module() {
           current.pause()
           resumeOnFocusGain = true
           sendStatus()
+          updateNotice()
         }
       }
       AudioManager.AUDIOFOCUS_LOSS -> {
@@ -90,6 +92,7 @@ class RyokaMidiModule : Module() {
         if (current.isPlaying) {
           current.pause()
           sendStatus()
+          updateNotice()
         }
       }
     }
@@ -100,26 +103,35 @@ class RyokaMidiModule : Module() {
 
     Events(STATUS_EVENT)
 
+    OnCreate {
+      RyokaMidiPlaybackService.controls = notificationControls
+    }
+
     AsyncFunction("load") { options: LoadOptions ->
       load(options)
+      updateNotice()
       status()
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("pause") {
       pause()
+      updateNotice()
       status()
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("resume") {
       resume()
+      updateNotice()
       status()
     }.runOnQueue(Queues.MAIN)
 
-    // Pause and go back to the start; the file stays loaded.
+    // Pause and go back to the start; the file stays loaded. The app calls this when another
+    // kind of playback takes over, so the notification goes away too.
     AsyncFunction("stop") {
       pause()
       player?.seekTo(0)
       ended = false
+      stopNotice()
       status()
     }.runOnQueue(Queues.MAIN)
 
@@ -128,7 +140,15 @@ class RyokaMidiModule : Module() {
         current.seekTo(clampPosition(current, positionMs))
         ended = false
       }
+      updateNotice()
       status()
+    }.runOnQueue(Queues.MAIN)
+
+    // The song's name for the notification and the lock screen.
+    AsyncFunction("setNowPlaying") { title: String, artist: String ->
+      RyokaMidiPlaybackService.nowPlayingTitle = title
+      RyokaMidiPlaybackService.nowPlayingArtist = artist
+      updateNotice()
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("setLoop") { loop: Boolean ->
@@ -138,6 +158,7 @@ class RyokaMidiModule : Module() {
 
     AsyncFunction("unload") {
       releasePlayer()
+      stopNotice()
       status()
     }.runOnQueue(Queues.MAIN)
 
@@ -145,26 +166,12 @@ class RyokaMidiModule : Module() {
       status()
     }.runOnQueue(Queues.MAIN)
 
-    OnActivityEntersBackground {
-      val current = player
-      if (current != null && current.isPlaying) {
-        current.pause()
-        resumeOnForeground = true
-        sendStatus()
-      }
-    }
-
-    OnActivityEntersForeground {
-      val current = player
-      if (resumeOnForeground && current != null) {
-        resumeOnForeground = false
-        start(current)
-        sendStatus()
-      }
-    }
-
     OnDestroy {
       releasePlayer()
+      stopNotice()
+      if (RyokaMidiPlaybackService.controls === notificationControls) {
+        RyokaMidiPlaybackService.controls = null
+      }
     }
   }
 
@@ -189,6 +196,8 @@ class RyokaMidiModule : Module() {
           ended = true
           abandonFocus()
           sendStatus()
+          // the app starts the next song from here (also in the background), which updates it
+          updateNotice()
         }
       }
       next.setOnErrorListener { failed, what, extra ->
@@ -196,6 +205,7 @@ class RyokaMidiModule : Module() {
           releasePlayer()
           lastError = "MediaPlayer error $what ($extra)"
           sendStatus()
+          stopNotice()
         }
         true
       }
@@ -217,7 +227,6 @@ class RyokaMidiModule : Module() {
   }
 
   private fun pause() {
-    resumeOnForeground = false
     resumeOnFocusGain = false
     val current = player ?: return
     if (current.isPlaying) {
@@ -242,7 +251,6 @@ class RyokaMidiModule : Module() {
   }
 
   private fun releasePlayer() {
-    resumeOnForeground = false
     resumeOnFocusGain = false
     ended = false
     val current = player
@@ -283,6 +291,54 @@ class RyokaMidiModule : Module() {
       @Suppress("DEPRECATION")
       manager.abandonAudioFocus(focusListener)
     }
+  }
+
+  /** Buttons of the notification, the lock screen and headphones (see RyokaMidiPlaybackService). */
+  private val notificationControls = object : RyokaMidiControls {
+    override fun play() {
+      if (player == null) {
+        return
+      }
+      resume()
+      sendStatus()
+      updateNotice()
+    }
+
+    override fun pause() {
+      this@RyokaMidiModule.pause()
+      sendStatus()
+      updateNotice()
+    }
+
+    override fun close() {
+      this@RyokaMidiModule.pause()
+      sendStatus()
+      stopNotice()
+    }
+
+    override fun seekTo(positionMs: Long) {
+      val current = player ?: return
+      current.seekTo(clampPosition(current, positionMs.toDouble()))
+      ended = false
+      sendStatus()
+      updateNotice()
+    }
+
+    override fun isPlaying() = player?.isPlaying ?: false
+
+    override fun positionMs() = player?.let { if (ended) it.duration.toLong() else it.currentPosition.toLong() } ?: 0L
+
+    override fun durationMs() = player?.duration?.coerceAtLeast(0)?.toLong() ?: 0L
+  }
+
+  private fun updateNotice() {
+    val ctx = appContext.reactContext ?: return
+    RyokaMidiPlaybackService.update(ctx)
+  }
+
+  private fun stopNotice() {
+    val ctx = appContext.reactContext ?: return
+    RyokaMidiPlaybackService.stop(ctx)
   }
 
   private fun status(): Map<String, Any?> {

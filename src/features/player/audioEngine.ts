@@ -6,6 +6,7 @@ import { isMidiUrl } from "./audioSource";
 import { createNativeMidiEngine, NativeMidiEngine, NATIVE_MIDI_UNSUPPORTED_MESSAGE } from "./nativeMidiEngine";
 import { buildMidiSchedule } from "./midiParser";
 import { DEFAULT_NATIVE_MIDI_TIMBRE } from "./nativeMidiVoices";
+import { NowPlayingInfo } from "./nowPlayingInfo";
 import { MidiTimbre, WebMidiEngine } from "./webMidiEngine";
 import { prepareWebPlaybackSession } from "./webPlaybackSession";
 import { DEFAULT_DRUM_MODE, DrumMode, melodyNotesOnly } from "../../domain/midiPercussion";
@@ -67,6 +68,7 @@ export class AudioEngine {
   private activeBackend: BackendType = "expo";
   private midiNotesCache = new Map<string, MidiPitchGuideNote[]>();
   private playRequestId = 0;
+  private nowPlaying: NowPlayingInfo | undefined;
 
   constructor({
     webMidi = new WebMidiEngine(),
@@ -177,12 +179,35 @@ export class AudioEngine {
   private async ensureAudioMode() {
     await setAudioModeAsync({
       allowsRecording: false,
-      shouldPlayInBackground: false,
+      // keep playing with the screen off or another app in front, like a music app
+      shouldPlayInBackground: true,
       playsInSilentMode: true,
-      interruptionMode: "duckOthers",
-      interruptionModeAndroid: "duckOthers",
+      // the lock screen controls need the app to hold the audio on its own (not mixed)
+      interruptionMode: "doNotMix",
+      interruptionModeAndroid: "doNotMix",
       shouldRouteThroughEarpiece: false,
     });
+  }
+
+  /**
+   * Song name and play/pause on the lock screen and in the notification. On Android this is
+   * also what keeps the sound going in the background (without it, it stops after a few
+   * minutes). In the browser it fills in the media controls of the system.
+   */
+  private showOnLockScreen(sound: AudioPlayer) {
+    const info = this.nowPlaying;
+    if (!info || typeof sound.setActiveForLockScreen !== "function") {
+      return;
+    }
+    try {
+      sound.setActiveForLockScreen(
+        true,
+        { title: info.title, artist: info.artist, albumTitle: "恵迪寮 寮歌" },
+        { showSeekForward: false, showSeekBackward: false }
+      );
+    } catch {
+      // the song still plays; only the lock screen lacks it
+    }
   }
 
   /**
@@ -235,6 +260,7 @@ export class AudioEngine {
     this.sound = next;
     this.soundIsSeekableCopy = true;
     current.remove();
+    this.showOnLockScreen(next);
     await next.seekTo(positionSec);
     if (wasPlaying) {
       next.play();
@@ -250,6 +276,7 @@ export class AudioEngine {
     this.sound = null;
     try {
       sound.pause();
+      sound.clearLockScreenControls?.();
     } catch {
       // ignore stop errors when unloading
     }
@@ -319,7 +346,7 @@ export class AudioEngine {
     return true;
   }
 
-  private async useNativeMidiIfNeeded(uri: string) {
+  private async useNativeMidiIfNeeded(uri: string, info?: NowPlayingInfo) {
     const shouldUseNativeMidi = Platform.OS !== "web" && isMidiUrl(uri);
     if (!shouldUseNativeMidi) {
       return false;
@@ -338,19 +365,21 @@ export class AudioEngine {
     await this.nativeMidi.setOctaveShift(this.snapshot.octaveShift);
     await this.nativeMidi.setDrumMode(this.snapshot.drumMode);
     // the native engine reads the file itself and reports the notes for the pitch guide
-    await this.nativeMidi.play(uri);
+    await this.nativeMidi.play(uri, info);
     return true;
   }
 
-  async play(uri: string) {
+  /** `info`: the song's name for the lock screen and the playback notification. */
+  async play(uri: string, info?: NowPlayingInfo) {
     const requestId = ++this.playRequestId;
+    this.nowPlaying = info;
     await prepareWebPlaybackSession();
 
     try {
       if (await this.useWebMidiIfNeeded(uri, requestId)) {
         return;
       }
-      if (await this.useNativeMidiIfNeeded(uri)) {
+      if (await this.useNativeMidiIfNeeded(uri, info)) {
         return;
       }
     } catch (error) {
@@ -379,6 +408,7 @@ export class AudioEngine {
       sound.play();
       this.sound = sound;
       this.soundIsSeekableCopy = false;
+      this.showOnLockScreen(sound);
       this.prefetchSeekableWebCopy(uri);
       this.snapshot = {
         ...this.snapshot,

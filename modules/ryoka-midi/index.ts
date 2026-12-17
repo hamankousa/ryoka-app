@@ -29,6 +29,8 @@ export type RyokaMidiNativeModule = {
   setLoop(loop: boolean): Promise<RyokaMidiStatus>;
   unload(): Promise<RyokaMidiStatus>;
   getStatus(): Promise<RyokaMidiStatus>;
+  /** The song's name for the notification and the lock screen while the piano plays. */
+  setNowPlaying(title: string, artist: string): Promise<void>;
   /** "onStatus" fires when playback ends, fails, or is paused/resumed by the system. */
   addListener(eventName: "onStatus", listener: (status: RyokaMidiStatus) => void): { remove(): void };
 };

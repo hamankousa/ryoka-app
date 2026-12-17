@@ -78,7 +78,7 @@ describe("globalPlayer offline priority", () => {
     });
 
     await playSongWithQueue([song], song, "piano", false);
-    expect(audioEngine.play).toHaveBeenCalledWith("file:///offline/audio/piano/m45.midi");
+    expect(audioEngine.play).toHaveBeenCalledWith("file:///offline/audio/piano/m45.midi", expect.objectContaining({ title: expect.any(String) }));
   });
 });
 
@@ -103,6 +103,6 @@ describe("globalPlayer queue", () => {
     await playQueueIndexGlobal(2);
     expect(getGlobalPlayerState().currentSong?.id).toBe("c");
     expect(getGlobalPlayerState().queueIndex).toBe(2);
-    expect(audioEngine.play).toHaveBeenLastCalledWith("https://example.com/c.mp3");
+    expect(audioEngine.play).toHaveBeenLastCalledWith("https://example.com/c.mp3", expect.objectContaining({ title: expect.any(String) }));
   });
 });

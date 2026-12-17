@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 
 import { SongManifestItem } from "../../domain/manifest";
 import { downloadService } from "../../features/download/downloadService";
+import { hasSongUpdate } from "../../features/download/updateDetection";
 import { useSongLibraryState } from "../../features/songs/useSongLibraryState";
 import { ActionSheet } from "../ios/ActionSheet";
 import { HeaderButton } from "../ios/Screen";
@@ -25,11 +26,21 @@ export function BulkDownloadMenu({ testIDPrefix, songs, scopeLabel, downloadSnap
   const [open, setOpen] = useState(false);
   const ids = useMemo(() => songs.map((song) => song.id), [songs]);
   // the percentage moves only while the sheet is open; the list around it is not redrawn for it
-  const { downloadSnapshot: liveSnapshot } = useSongLibraryState({ withProgress: open });
+  const { downloadSnapshot: liveSnapshot, offlineEntries } = useSongLibraryState({ withProgress: open });
   const progress = useMemo(
     () => downloadService.getBulkDownloadProgress(ids),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [downloadSnapshot, liveSnapshot, ids]
+  );
+
+  // saved and up to date (an old save that needs fetching again does not count)
+  const savedCount = useMemo(
+    () =>
+      songs.filter((song) => {
+        const entry = offlineEntries[song.id];
+        return entry ? !hasSongUpdate(song, entry) : false;
+      }).length,
+    [songs, offlineEntries]
   );
 
   if (Platform.OS === "web" || songs.length === 0) {
@@ -37,10 +48,13 @@ export function BulkDownloadMenu({ testIDPrefix, songs, scopeLabel, downloadSnap
   }
 
   const active = progress.downloading + progress.queued;
+  const allSaved = savedCount === songs.length;
+  // Before anything was started there are no jobs, so count what is already saved instead
+  // (the old line read "完了 0 / 0 曲").
   const summary =
     active > 0
       ? `ダウンロード中 ${active}件 · 完了 ${progress.completed} · 失敗 ${progress.failed}（${progress.progress}%）`
-      : `完了 ${progress.completed} / ${progress.total} 曲${progress.failed > 0 ? ` · 失敗 ${progress.failed}` : ""}`;
+      : `ダウンロード済み ${savedCount} / ${songs.length} 曲${progress.failed > 0 ? ` · 失敗 ${progress.failed}` : ""}`;
 
   return (
     <>
@@ -59,8 +73,9 @@ export function BulkDownloadMenu({ testIDPrefix, songs, scopeLabel, downloadSnap
           [
             {
               key: "all",
-              label: `${scopeLabel}をダウンロード`,
+              label: allSaved ? "すべてダウンロード済み" : `${scopeLabel}をダウンロード`,
               icon: "download",
+              disabled: allSaved,
               testID: `${testIDPrefix}-bulk-download`,
               onPress: () => void downloadService.downloadSongsBulk(songs),
             },

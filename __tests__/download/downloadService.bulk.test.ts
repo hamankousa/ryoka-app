@@ -124,6 +124,43 @@ describe("downloadService bulk operations", () => {
     await waitForSongStatus(service, songB.id, ["completed", "failed", "cancelled"]);
   });
 
+  it("skips songs saved up to date, but fetches again saves that lack the score page images", async () => {
+    const adapter: DownloadAdapter = { download: async () => ({}), exists: async () => true };
+    const manager = createDownloadManager({ statusEmitMs: 0, adapter, concurrency: 1, retryLimit: 0, sleep: async () => {} });
+    const offlineRepo = createOfflineRepoStub();
+    const service = createDownloadService({
+      manager,
+      offlineRepo,
+      historyStorage: createHistoryStorageStub(),
+      measureFileSize: async () => 1,
+    });
+    const withImages = (song: SongManifestItem): SongManifestItem => ({
+      ...song,
+      score: { ...song.score, imageUrls: [`https://example.com/${song.id}-p1.png`] },
+    });
+    const current = withImages(songFixture("m45"));
+    const old = withImages(songFixture("m46"));
+    await offlineRepo.upsertEntry({
+      songId: current.id,
+      updatedAt: current.updatedAt,
+      downloadedAt: current.updatedAt,
+      files: { ...pathsFixture(current.id), scoreImagePaths: ["file:///offline/score/m45-p1.png"] },
+    });
+    // saved before the score images were saved too
+    await offlineRepo.upsertEntry({
+      songId: old.id,
+      updatedAt: old.updatedAt,
+      downloadedAt: old.updatedAt,
+      files: pathsFixture(old.id),
+    });
+
+    const jobIds = await service.downloadSongsBulk([current, old]);
+
+    expect(jobIds).toHaveLength(1);
+    expect(service.getJobBySongId(service.getSnapshot(), current.id)).toBeNull();
+    await waitForSongStatus(service, old.id, ["completed", "failed", "cancelled"]);
+  });
+
   it("cancels all active and queued jobs in bulk", async () => {
     const slot = deferred<void>();
     const adapter: DownloadAdapter = {

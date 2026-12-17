@@ -45,7 +45,11 @@ const TECH_SPECS = [
   { label: "アーキテクチャ", value: "Expo Router + Domain/Feature/Infra/UI 分割" },
   { label: "対象", value: "iOS / Android / Web" },
   { label: "主要技術", value: "Expo SDK 58, React Native, TypeScript" },
-  { label: "音声", value: "expo-audio + Web MIDI" },
+  { label: "歌の再生", value: "expo-audio（画面を消しても再生を続けます）" },
+  {
+    label: "ピアノの再生",
+    value: "Web 版: Web Audio で MIDI を鳴らす / Android 版: 端末内蔵の MIDI 音源",
+  },
   { label: "データ配信", value: "ryoka-content" },
 ] as const;
 

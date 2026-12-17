@@ -73,6 +73,15 @@ describe("hasSongUpdate", () => {
     expect(hasSongUpdate(target, entry())).toBe(true);
   });
 
+  it("treats a save without the score page images as needing an update", () => {
+    const target = song({ score: { pdfUrl: "s", sizeBytes: 20, sha256: "score-hash", imageUrls: ["p1.png", "p2.png"] } });
+    expect(hasSongUpdate(target, entry())).toBe(true);
+    const saved = entry();
+    expect(
+      hasSongUpdate(target, { ...saved, files: { ...saved.files, scoreImagePaths: ["/s/m45-p1.png", "/s/m45-p2.png"] } })
+    ).toBe(false);
+  });
+
   it("returns false when metadata and updatedAt match", () => {
     expect(hasSongUpdate(song(), entry())).toBe(false);
   });

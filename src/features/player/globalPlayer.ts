@@ -106,7 +106,10 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
   let lastError: unknown;
   for (const uri of candidates) {
     try {
-      await audioEngine.play(uri);
+      await audioEngine.play(uri, {
+        title: store.currentSong.title,
+        artist: store.currentSong.yearLabel ?? (store.source === "piano" ? "ピアノ" : "歌"),
+      });
       syncStateFromStore();
       return;
     } catch (error) {

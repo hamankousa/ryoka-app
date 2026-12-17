@@ -3,6 +3,8 @@ const mockPlayers: Array<{
   pause: jest.Mock;
   seekTo: jest.Mock;
   remove: jest.Mock;
+  setActiveForLockScreen: jest.Mock;
+  clearLockScreenControls: jest.Mock;
   loop: boolean;
   emit: (status: Record<string, unknown>) => void;
 }> = [];
@@ -16,6 +18,8 @@ jest.mock("expo-audio", () => ({
       pause: jest.fn(),
       seekTo: jest.fn(async () => {}),
       remove: jest.fn(),
+      setActiveForLockScreen: jest.fn(),
+      clearLockScreenControls: jest.fn(),
       loop: false,
       addListener: jest.fn((_event: string, callback: (status: Record<string, unknown>) => void) => {
         listener = callback;
@@ -159,6 +163,46 @@ function createNativeMidiStub({ supported }: { supported: boolean }) {
   };
 }
 
+describe("AudioEngine background playback", () => {
+  it("keeps the sung track playing in the background and shows it on the lock screen", async () => {
+    const { setAudioModeAsync } = require("expo-audio");
+    const engine = new AudioEngine({
+      webMidi: createWebMidiStub() as any,
+      nativeMidi: createNativeMidiStub({ supported: true }) as any,
+    });
+
+    await engine.play("https://example.com/m45.mp3", { title: "都ぞ弥生", artist: "明治四十五年寮歌" });
+
+    expect(setAudioModeAsync).toHaveBeenLastCalledWith(
+      expect.objectContaining({ shouldPlayInBackground: true, interruptionModeAndroid: "doNotMix" })
+    );
+    const player = mockPlayers[mockPlayers.length - 1];
+    expect(player.setActiveForLockScreen).toHaveBeenCalledWith(
+      true,
+      expect.objectContaining({ title: "都ぞ弥生", artist: "明治四十五年寮歌" }),
+      expect.anything()
+    );
+
+    // the next song takes the lock screen over from the old player
+    await engine.play("https://example.com/m40.mp3", { title: "一帯ゆるき" });
+    expect(player.clearLockScreenControls).toHaveBeenCalled();
+    expect(mockPlayers[mockPlayers.length - 1].setActiveForLockScreen).toHaveBeenCalledWith(
+      true,
+      expect.objectContaining({ title: "一帯ゆるき" }),
+      expect.anything()
+    );
+  });
+
+  it("passes the song's name on to the piano player", async () => {
+    const nativeMidi = createNativeMidiStub({ supported: true });
+    const engine = new AudioEngine({ webMidi: createWebMidiStub() as any, nativeMidi: nativeMidi as any });
+
+    await engine.play("https://example.com/m45.midi", { title: "都ぞ弥生" });
+
+    expect(nativeMidi.play).toHaveBeenCalledWith("https://example.com/m45.midi", { title: "都ぞ弥生" });
+  });
+});
+
 describe("AudioEngine native-midi backend", () => {
   const originalFetch = global.fetch;
 
@@ -184,7 +228,7 @@ describe("AudioEngine native-midi backend", () => {
 
     await engine.play("https://example.com/m45.midi");
 
-    expect(nativeMidi.play).toHaveBeenCalledWith("https://example.com/m45.midi");
+    expect(nativeMidi.play).toHaveBeenCalledWith("https://example.com/m45.midi", undefined);
     expect(engine.getSnapshot().backend).toBe("native-midi");
     expect(engine.getSnapshot().isPlaying).toBe(true);
   });

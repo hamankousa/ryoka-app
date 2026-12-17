@@ -44,6 +44,7 @@ function createBridge() {
     seek: jest.fn(async (_positionMs: number) => status),
     setLoop: jest.fn(async (_loop: boolean) => status),
     getStatus: jest.fn(async () => status),
+    setNowPlaying: jest.fn(async (_title: string, _artist: string) => {}),
     addListener: jest.fn((_name: "onStatus", listener: (next: RyokaMidiStatus) => void) => {
       statusListener = listener;
       return { remove: () => {} };
@@ -91,6 +92,14 @@ describe("native MIDI engine", () => {
 
     expect(engine.isSupported()).toBe(false);
     await expect(engine.play("https://example.com/a.midi")).rejects.toThrow(NATIVE_MIDI_UNSUPPORTED_MESSAGE);
+  });
+
+  it("hands the song's name to the player for the background-playback notification", async () => {
+    const { engine, bridge } = setup();
+
+    await engine.play("https://example.com/a.midi", { title: "都ぞ弥生", artist: "明治四十五年寮歌" });
+
+    expect(bridge.setNowPlaying).toHaveBeenCalledWith("都ぞ弥生", "明治四十五年寮歌");
   });
 
   it("loads the rendered song into the player and reports notes, length and drums", async () => {

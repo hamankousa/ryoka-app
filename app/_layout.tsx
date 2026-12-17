@@ -6,6 +6,7 @@ import { BackHandler, Platform } from "react-native";
 import { AppSettingsProvider, useAppSettings } from "../src/features/settings/SettingsContext";
 import { FontProvider } from "../src/ui/fonts/FontProvider";
 import { goBack } from "../src/ui/navigation/goBack";
+import { useSystemNavigationBar } from "../src/ui/system/useSystemNavigationBar";
 import { applyPageChromeColor } from "../src/ui/web/pageChrome";
 import {
   buildRoutePath,
@@ -30,6 +31,9 @@ function RootNavigator() {
       ),
     );
   }, [globalSearchParams, pathname]);
+
+  // Android: the system buttons at the bottom follow the app's theme too.
+  useSystemNavigationBar(resolvedTheme === "dark");
 
   // Browser: the page behind the app and the status bar follow the app's theme.
   useEffect(() => {

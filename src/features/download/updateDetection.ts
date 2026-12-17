@@ -40,6 +40,20 @@ function differsBySize(song: SongManifestItem, entry: OfflineEntry) {
   return checks.some(([remote, local]) => remote !== undefined && local !== undefined && remote !== local);
 }
 
+/**
+ * Songs saved before the score was also saved as page images have none, and Android can only
+ * show a saved score from those images; downloading the song again fills them in.
+ */
+function lacksScoreImages(song: SongManifestItem, entry: OfflineEntry) {
+  const expected = song.score.imageUrls?.length ?? 0;
+  return expected > 0 && (entry.files.scoreImagePaths?.length ?? 0) !== expected;
+}
+
 export function hasSongUpdate(song: SongManifestItem, entry: OfflineEntry) {
-  return hasNewerTimestamp(song, entry) || differsByHash(song, entry) || differsBySize(song, entry);
+  return (
+    hasNewerTimestamp(song, entry) ||
+    differsByHash(song, entry) ||
+    differsBySize(song, entry) ||
+    lacksScoreImages(song, entry)
+  );
 }

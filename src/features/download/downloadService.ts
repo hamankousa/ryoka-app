@@ -1,3 +1,4 @@
+import { hasSongUpdate } from "./updateDetection";
 import { SongManifestItem } from "../../domain/manifest";
 import {
   createOfflineRepo,
@@ -538,9 +539,8 @@ export function createDownloadService({
         continue;
       }
       const entry = existingEntries.get(song.id);
-      const alreadyDownloaded = Boolean(
-        entry && new Date(entry.updatedAt).getTime() >= new Date(song.updatedAt).getTime()
-      );
+      // saved and nothing newer to fetch (also catches saves made before score images existed)
+      const alreadyDownloaded = Boolean(entry && !hasSongUpdate(song, entry));
       if (!includeAlreadyDownloaded && alreadyDownloaded) {
         continue;
       }

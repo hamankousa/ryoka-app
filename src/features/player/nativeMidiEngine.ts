@@ -24,11 +24,13 @@ const POSITION_SETTLE_MS = 400;
 /** A song that stops by itself this close to its end has finished (see applyStatus). */
 const END_OF_SONG_TOLERANCE_MS = 300;
 
+import type { NowPlayingInfo } from "./nowPlayingInfo";
+
 export type NativeMidiBridge = Pick<
   RyokaMidiNativeModule,
   "load" | "pause" | "resume" | "stop" | "seek" | "setLoop" | "getStatus"
 > &
-  Partial<Pick<RyokaMidiNativeModule, "addListener">>;
+  Partial<Pick<RyokaMidiNativeModule, "addListener" | "setNowPlaying">>;
 
 export type NativeMidiSnapshot = {
   isPlaying: boolean;
@@ -312,11 +314,15 @@ export function createNativeMidiEngine({
         listeners.delete(listener);
       };
     },
-    async play(uri: string) {
+    async play(uri: string, info?: NowPlayingInfo) {
       if (!isSupported() || !bridge) {
         throw new Error(NATIVE_MIDI_UNSUPPORTED_MESSAGE);
       }
       const requestId = ++playRequestId;
+      if (info && bridge.setNowPlaying) {
+        // shown in the notification that keeps the piano playing in the background
+        void enqueue(() => bridge.setNowPlaying!(info.title, info.artist ?? "")).catch(() => undefined);
+      }
       if (source && snapshot.isPlaying) {
         // the song that is playing stops right away; the new one starts once it has been read
         stopTicker();

@@ -1,4 +1,4 @@
-import { ComponentRef, ReactNode, Ref, useRef } from "react";
+import { ComponentRef, ReactNode, Ref, useCallback, useRef, useState } from "react";
 import { Animated, NativeScrollEvent, NativeSyntheticEvent, Platform, ScrollView, StyleProp, StyleSheet, View, ViewStyle } from "react-native";
 import { Text } from "../fonts/Text";
 
@@ -7,6 +7,7 @@ import { IconifyIcon } from "../icons/IconifyIcon";
 import { IconifyIconName } from "../icons/iconifyXml";
 import { goBack } from "../navigation/goBack";
 import { SwipeBackContainer } from "../navigation/SwipeBackContainer";
+import { useScrollToTopSafe } from "../navigation/useScrollToTopSafe";
 import { useBottomChromeInset } from "./BottomChrome";
 import { Material } from "./Material";
 import { Tappable } from "./Tappable";
@@ -14,6 +15,8 @@ import { MIN_TOUCH, PAGE_INSET, type } from "./typography";
 import { useSafeInsets } from "./useSafeInsets";
 
 export const NAV_BAR_HEIGHT = 44;
+
+const STICKY_ON_WEB = Platform.OS === "web" ? ({ position: "sticky", top: 0, zIndex: 5 } as unknown as ViewStyle) : null;
 
 const AnimatedText = Animated.createAnimatedComponent(Text);
 
@@ -31,6 +34,11 @@ type Props = {
   scroll?: boolean;
   onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
+  /**
+   * A row under the large title that stays in view, just below the bar, once the page has
+   * scrolled up to it (the era buttons of the song list). Only with `scroll`.
+   */
+  stickyHeader?: ReactNode;
   contentStyle?: StyleProp<ViewStyle>;
   testID?: string;
   keyboardShouldPersistTaps?: "always" | "handled" | "never";
@@ -51,6 +59,7 @@ export function Screen({
   scroll = true,
   onScroll,
   scrollRef,
+  stickyHeader,
   contentStyle,
   testID,
   keyboardShouldPersistTaps = "handled",
@@ -59,6 +68,21 @@ export function Screen({
   const insets = useSafeInsets();
   const bottomInset = useBottomChromeInset();
   const scrollY = useRef(new Animated.Value(0)).current;
+  // own handle on the scroll view (for "press the open tab again to go to the top"),
+  // also handed to the page when it asked for one
+  const ownScrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const attachScrollRef = useCallback(
+    (node: ComponentRef<typeof ScrollView> | null) => {
+      ownScrollRef.current = node;
+      if (typeof scrollRef === "function") {
+        scrollRef(node);
+      } else if (scrollRef) {
+        (scrollRef as { current: ComponentRef<typeof ScrollView> | null }).current = node;
+      }
+    },
+    [scrollRef]
+  );
+  useScrollToTopSafe(ownScrollRef);
   const barHeight = insets.top + NAV_BAR_HEIGHT;
   const collapsible = scroll && largeTitle;
 
@@ -107,8 +131,39 @@ export function Screen({
     </View>
   );
 
+  // The sticky row reaches the top of the scroll area when the page has scrolled by the
+  // height of the large title; from there it is held just below the bar.
+  const [largeTitleHeight, setLargeTitleHeight] = useState(0);
+  const stickyBackdropOpacity = scrollY.interpolate({
+    inputRange: [Math.max(0, largeTitleHeight - 8), Math.max(1, largeTitleHeight)],
+    outputRange: [0, 1],
+    extrapolate: "clamp",
+  });
+  const hasSticky = scroll && stickyHeader != null;
+  const stickyBlock = hasSticky ? (
+    // Pulled up by the bar's height and padded by the same amount: the row itself stays where
+    // it was, but when held at the top of the scroll area it sits below the bar, not under it.
+    <View
+      pointerEvents="box-none"
+      style={[{ marginTop: -barHeight, paddingTop: barHeight }, STICKY_ON_WEB]}
+      testID="screen-sticky-header"
+    >
+      <View>
+        {/* solid (not see-through like the bar): the buttons must stay readable over the list */}
+        <Animated.View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: palette.screenBackground, opacity: stickyBackdropOpacity }]}
+        >
+          <View style={[styles.barHairline, { backgroundColor: palette.separator }]} />
+        </Animated.View>
+        {stickyHeader}
+      </View>
+    </View>
+  ) : null;
+
   const largeTitleBlock = largeTitle ? (
     <Animated.View
+      onLayout={hasSticky ? (event) => setLargeTitleHeight(event.nativeEvent.layout.height) : undefined}
       style={[
         styles.largeTitleBlock,
         { opacity: largeTitleOpacity, transform: [{ scale: largeTitleScale }] },
@@ -126,7 +181,7 @@ export function Screen({
     <View style={[styles.root, { backgroundColor: palette.screenBackground }]} testID={testID}>
       {scroll ? (
         <Animated.ScrollView
-          ref={scrollRef as never}
+          ref={attachScrollRef as never}
           style={styles.flex}
           contentContainerStyle={[
             { paddingTop: barHeight + (largeTitle ? 0 : 8), paddingBottom: bottomInset + 32 },
@@ -137,8 +192,12 @@ export function Screen({
           keyboardShouldPersistTaps={keyboardShouldPersistTaps}
           keyboardDismissMode="on-drag"
           scrollIndicatorInsets={{ top: barHeight, bottom: bottomInset }}
+          // Native scroll views hold the row themselves; in the browser the row is CSS sticky
+          // (STICKY_ON_WEB): the browser's own wrapper would cut off the room kept for the bar.
+          stickyHeaderIndices={hasSticky && Platform.OS !== "web" ? [largeTitleBlock ? 1 : 0] : undefined}
         >
           {largeTitleBlock}
+          {stickyBlock}
           {children}
         </Animated.ScrollView>
       ) : (

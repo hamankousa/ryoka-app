@@ -60,7 +60,7 @@ describe("audioEngine expo-go fallback", () => {
 
     await playSongWithQueue([song], song, "piano", false);
 
-    expect(audioEngine.play).toHaveBeenNthCalledWith(1, "https://example.com/m45-piano.midi");
-    expect(audioEngine.play).toHaveBeenNthCalledWith(2, "https://example.com/m45-vocal.mp3");
+    expect(audioEngine.play).toHaveBeenNthCalledWith(1, "https://example.com/m45-piano.midi", expect.objectContaining({ title: expect.any(String) }));
+    expect(audioEngine.play).toHaveBeenNthCalledWith(2, "https://example.com/m45-vocal.mp3", expect.objectContaining({ title: expect.any(String) }));
   });
 });
