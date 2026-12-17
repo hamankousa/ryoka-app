@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 
 import { SongManifestItem } from "../../domain/manifest";
 import { downloadService } from "../../features/download/downloadService";
+import { useSongLibraryState } from "../../features/songs/useSongLibraryState";
 import { ActionSheet } from "../ios/ActionSheet";
 import { HeaderButton } from "../ios/Screen";
 
@@ -23,10 +24,12 @@ type Props = {
 export function BulkDownloadMenu({ testIDPrefix, songs, scopeLabel, downloadSnapshot }: Props) {
   const [open, setOpen] = useState(false);
   const ids = useMemo(() => songs.map((song) => song.id), [songs]);
+  // the percentage moves only while the sheet is open; the list around it is not redrawn for it
+  const { downloadSnapshot: liveSnapshot } = useSongLibraryState({ withProgress: open });
   const progress = useMemo(
     () => downloadService.getBulkDownloadProgress(ids),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [downloadSnapshot, ids]
+    [downloadSnapshot, liveSnapshot, ids]
   );
 
   if (Platform.OS === "web" || songs.length === 0) {

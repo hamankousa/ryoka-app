@@ -17,6 +17,7 @@ import { encodePlaylistToYaml } from "../../../src/features/playlists/playlistSh
 import { useAppSettings } from "../../../src/features/settings/SettingsContext";
 import { loadSongs } from "../../../src/features/songs/loadSongs";
 import { useSongLibraryState } from "../../../src/features/songs/useSongLibraryState";
+import { useIsFocusedSafe } from "../../../src/ui/navigation/useIsFocusedSafe";
 import { createManifestRepository } from "../../../src/infra/manifestRepository";
 import { IconifyIcon } from "../../../src/ui/icons/IconifyIcon";
 import { IconifyIconName } from "../../../src/ui/icons/iconifyXml";
@@ -48,7 +49,9 @@ function canUseSystemShare() {
 export default function PlaylistDetailScreen() {
   const playChoice = usePlayChoice();
   const { palette } = useAppSettings();
-  const library = useSongLibraryState();
+  // hidden tabs stay mounted; they need not redraw for downloads until shown again
+  const focused = useIsFocusedSafe();
+  const library = useSongLibraryState({ active: focused });
   const params = useLocalSearchParams<{ playlistId?: string }>();
   const playlistId = typeof params.playlistId === "string" ? params.playlistId : "";
   const [playlist, setPlaylist] = useState<Playlist | null>(null);

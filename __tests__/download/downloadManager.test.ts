@@ -229,4 +229,38 @@ describe("DownloadManager", () => {
     expect(cancelled).toBe(true);
     expect(job?.status).toBe("cancelled");
   });
+
+  it("passes progress on a few times a second, not on every chunk the file system reports", async () => {
+    const gate = deferred<void>();
+    const adapter: DownloadAdapter = {
+      download: async (_url, _dest, onProgress) => {
+        // the file system reports every few kilobytes: thousands of times for one song
+        for (let i = 1; i <= 2000; i += 1) {
+          onProgress(i / 2000);
+        }
+        await gate.promise;
+        return {};
+      },
+      exists: async () => true,
+    };
+    const manager = createDownloadManager({ adapter, concurrency: 1, retryLimit: 0, progressEmitMs: 20 });
+    let notices = 0;
+    let lastProgress = 0;
+    manager.subscribe((snapshot) => {
+      notices += 1;
+      lastProgress = snapshot.jobs[0]?.progress ?? 0;
+    });
+    const jobId = manager.enqueue({
+      songId: "m45",
+      files: [{ kind: "vocal", sourceUrl: "https://example.com/a.mp3", destinationPath: "file:///a.mp3" }],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    // subscribe + queued + downloading + one gathered progress notice
+    expect(notices).toBeLessThanOrEqual(5);
+    expect(lastProgress).toBe(100);
+
+    gate.resolve();
+    await expect(waitForFinal(manager, jobId)).resolves.toBe("completed");
+  });
 });

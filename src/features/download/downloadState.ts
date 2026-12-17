@@ -83,3 +83,15 @@ export function getSongDownloadState(
     canDelete: true,
   };
 }
+
+/**
+ * Changes only when a job starts, finishes, fails or is cancelled, or the saved songs change;
+ * not with progress. Screens re-read the saved entries when this changes, instead of on every
+ * progress notice (which made the app heavy while downloading).
+ */
+export function downloadStatusKey(snapshot: {
+  savedRevision?: number;
+  jobs: ReadonlyArray<{ jobId: string; status: DownloadJobStatus }>;
+}): string {
+  return `${snapshot.savedRevision ?? 0}|${snapshot.jobs.map((job) => `${job.jobId}:${job.status}`).join(",")}`;
+}

@@ -1,4 +1,5 @@
 import { SongManifestItem } from "../../domain/manifest";
+import { compareSongIds } from "../../domain/songIdOrder";
 
 const OFFLINE_STORAGE_KEY = "offline_entries_v1";
 
@@ -206,9 +207,7 @@ export function createOfflineRepo({
     },
     listEntries: async () => {
       const entries = await readAll();
-      return Object.values(entries).sort((left, right) =>
-        left.songId.localeCompare(right.songId, "ja")
-      );
+      return Object.values(entries).sort((left, right) => compareSongIds(left.songId, right.songId));
     },
     deleteEntry: async (
       songId: string,

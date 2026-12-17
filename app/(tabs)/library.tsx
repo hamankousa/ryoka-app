@@ -12,6 +12,8 @@ import { playlistRepository } from "../../src/features/playlists/playlistReposit
 import { useAppSettings } from "../../src/features/settings/SettingsContext";
 import { loadSongs } from "../../src/features/songs/loadSongs";
 import { useSongLibraryState } from "../../src/features/songs/useSongLibraryState";
+import { compareSongIds } from "../../src/domain/songIdOrder";
+import { useIsFocusedSafe } from "../../src/ui/navigation/useIsFocusedSafe";
 import { createManifestRepository } from "../../src/infra/manifestRepository";
 import { IconifyIcon } from "../../src/ui/icons/IconifyIcon";
 import { ActionSheet } from "../../src/ui/ios/ActionSheet";
@@ -70,14 +72,24 @@ function formatBytes(value: number) {
 type AttentionItem = {
   songId: string;
   song: SongManifestItem | null;
+  /** Row title when there is no song (the "順番待ち" summary row). */
+  title?: string;
   label: string;
   canRetry: boolean;
   canCancel: boolean;
+  /** For the summary row: the waiting songs its 中止 button stops. */
+  cancelSongIds?: string[];
 };
+
+const QUEUED_ROW_ID = "queued";
 
 export default function LibraryTabScreen() {
   const { palette } = useAppSettings();
-  const library = useSongLibraryState();
+  // hidden tabs stay mounted; they need not redraw for downloads until shown again
+  const focused = useIsFocusedSafe();
+  // Not every progress step: during a bulk download that redrew the whole screen several
+  // times a second. It is redrawn as songs start and finish, which is often enough.
+  const library = useSongLibraryState({ active: focused });
   const playChoice = usePlayChoice();
   const isWeb = Platform.OS === "web";
   const [songs, setSongs] = useState<SongManifestItem[]>([]);
@@ -139,18 +151,22 @@ export default function LibraryTabScreen() {
       ...library.downloadSnapshot.jobs.map((job) => job.songId),
     ]);
     const items: AttentionItem[] = [];
+    // waiting songs make one row, not one each (a bulk download queues all 152)
+    const queuedIds: string[] = [];
     for (const songId of ids) {
       const song = songsById.get(songId) ?? null;
       const job = downloadService.getJobBySongId(library.downloadSnapshot, songId);
       const meta = library.downloadMetas[songId] ?? null;
-      const active = Boolean(
-        job && (job.status === "queued" || job.status === "downloading" || job.status === "retrying"),
-      );
+      if (job?.status === "queued") {
+        queuedIds.push(songId);
+        continue;
+      }
+      const active = Boolean(job && (job.status === "downloading" || job.status === "retrying"));
       if (active && job) {
         items.push({
           songId,
           song,
-          label: job.status === "queued" ? "順番待ち" : `ダウンロード中 ${Math.round(job.progress)}%`,
+          label: "ダウンロード中",
           canRetry: false,
           canCancel: true,
         });
@@ -169,7 +185,19 @@ export default function LibraryTabScreen() {
         });
       }
     }
-    return items.sort((left, right) => left.songId.localeCompare(right.songId, "ja"));
+    items.sort((left, right) => compareSongIds(left.songId, right.songId));
+    if (queuedIds.length > 0) {
+      items.push({
+        songId: QUEUED_ROW_ID,
+        song: null,
+        title: "順番待ち",
+        label: `${queuedIds.length}曲がダウンロードを待っています`,
+        canRetry: false,
+        canCancel: true,
+        cancelSongIds: queuedIds,
+      });
+    }
+    return items;
   }, [library.downloadMetas, library.downloadSnapshot, songsById]);
 
   const attentionIds = useMemo(() => new Set(attentionItems.map((item) => item.songId)), [attentionItems]);
@@ -178,7 +206,7 @@ export default function LibraryTabScreen() {
     () =>
       Object.values(library.offlineEntries)
         .filter((entry) => !attentionIds.has(entry.songId))
-        .sort((left, right) => left.songId.localeCompare(right.songId, "ja")),
+        .sort((left, right) => compareSongIds(left.songId, right.songId)),
     [attentionIds, library.offlineEntries],
   );
   const downloadedSongs = useMemo(
@@ -308,16 +336,18 @@ export default function LibraryTabScreen() {
             <ListRow
               key={item.songId}
               testID={`library-attention-${item.songId}`}
-              title={item.song?.title ?? item.songId}
+              title={item.song?.title ?? item.title ?? item.songId}
               subtitle={item.label}
               accessory={
                 item.canRetry || item.canCancel ? (
                   <Tappable
                     testID={`library-${item.canCancel ? "cancel" : "retry"}-${item.songId}`}
-                    accessibilityLabel={`${item.song?.title ?? item.songId}を${item.canCancel ? "中止" : "再試行"}`}
+                    accessibilityLabel={`${item.song?.title ?? item.title ?? item.songId}を${item.canCancel ? "中止" : "再試行"}`}
                     style={styles.inlineButton}
                     onPress={() => {
-                      if (item.canCancel) {
+                      if (item.cancelSongIds) {
+                        downloadService.cancelBulkDownloads(item.cancelSongIds);
+                      } else if (item.canCancel) {
                         downloadService.cancelSongDownload(item.songId);
                       } else if (item.song) {
                         void downloadService.retrySongDownload(item.song);

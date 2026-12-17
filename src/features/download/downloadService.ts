@@ -41,6 +41,13 @@ export type BulkDownloadProgress = {
   progress: number;
 };
 
+/**
+ * What screens get: the manager's snapshot plus `savedRevision`, which goes up each time the
+ * saved songs change (a download finished and was recorded, or a song was deleted). Screens
+ * re-read the saved entries only when it or a job's status changes, not on every progress step.
+ */
+export type ServiceDownloadSnapshot = DownloadSnapshot & { savedRevision: number };
+
 type DownloadHistoryData = {
   songs: Record<string, SongDownloadMeta>;
 };
@@ -391,7 +398,14 @@ export function createDownloadService({
   measureFileSize?: (path: string) => Promise<number | undefined>;
 } = {}) {
   const tracked = new Map<string, TrackedDownload>();
-  const listeners = new Set<(snapshot: DownloadSnapshot) => void>();
+  const listeners = new Set<(snapshot: ServiceDownloadSnapshot) => void>();
+  let savedRevision = 0;
+  const withRevision = (snapshot: DownloadSnapshot): ServiceDownloadSnapshot => ({ ...snapshot, savedRevision });
+  const notifySavedChanged = () => {
+    savedRevision += 1;
+    const latest = withRevision(manager.getSnapshot());
+    listeners.forEach((listener) => listener(latest));
+  };
   const lastSnapshotByJob = new Map<string, string>();
   let historyData: DownloadHistoryData = { songs: {} };
   let historyLoaded = false;
@@ -436,8 +450,13 @@ export function createDownloadService({
       await historyReady;
       let changed = false;
       for (const item of snapshot.jobs) {
-        const fingerprint = `${item.status}:${item.progress}:${item.attempts}:${item.error ?? ""}`;
+        // progress alone is kept in memory; only a change of status is worth writing down
+        const fingerprint = `${item.status}:${item.attempts}:${item.error ?? ""}`;
         if (lastSnapshotByJob.get(item.jobId) === fingerprint) {
+          const meta = historyData.songs[item.songId];
+          if (meta && meta.jobId === item.jobId) {
+            meta.progress = normalizeProgress(item.progress);
+          }
           continue;
         }
         lastSnapshotByJob.set(item.jobId, fingerprint);
@@ -454,10 +473,9 @@ export function createDownloadService({
               measureFileSize,
             });
             await offlineRepo.upsertEntry(entry);
-            // Screens re-read the saved entries when told; the "completed" notice reached them
-            // before this entry was written, so tell them again now that it is there.
-            const latest = manager.getSnapshot();
-            listeners.forEach((listener) => listener(latest));
+            // The "completed" notice reached the screens before this entry was written;
+            // tell them again now that it is there, so 未 turns into 済 at once.
+            notifySavedChanged();
           }
         }
 
@@ -617,15 +635,15 @@ export function createDownloadService({
   }
 
   return {
-    subscribe: (listener: (snapshot: DownloadSnapshot) => void) => {
+    subscribe: (listener: (snapshot: ServiceDownloadSnapshot) => void) => {
       listeners.add(listener);
-      const unsubscribe = manager.subscribe(listener);
+      const unsubscribe = manager.subscribe((snapshot) => listener(withRevision(snapshot)));
       return () => {
         listeners.delete(listener);
         unsubscribe();
       };
     },
-    getSnapshot: manager.getSnapshot,
+    getSnapshot: () => withRevision(manager.getSnapshot()),
     getJobBySongId,
     listOfflineEntries: () => offlineRepo.listEntries(),
     getOfflineEntry: (songId: string) => offlineRepo.getEntry(songId),
@@ -652,6 +670,7 @@ export function createDownloadService({
         delete historyData.songs[songId];
         await persistHistory();
       }
+      notifySavedChanged();
     },
     cancelSongDownload: (songId: string) => {
       const job = getJobBySongId(manager.getSnapshot(), songId);

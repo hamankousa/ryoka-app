@@ -97,6 +97,7 @@ describe("downloadService bulk operations", () => {
       exists: async () => true,
     };
     const manager = createDownloadManager({
+      statusEmitMs: 0,
       adapter,
       concurrency: 1,
       retryLimit: 0,
@@ -133,6 +134,7 @@ describe("downloadService bulk operations", () => {
       exists: async () => true,
     };
     const manager = createDownloadManager({
+      statusEmitMs: 0,
       adapter,
       concurrency: 1,
       retryLimit: 0,
@@ -182,6 +184,7 @@ describe("downloadService bulk operations", () => {
     };
 
     const manager = createDownloadManager({
+      statusEmitMs: 0,
       adapter,
       concurrency: 1,
       retryLimit: 0,

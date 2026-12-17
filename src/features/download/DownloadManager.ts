@@ -70,20 +70,55 @@ export function createDownloadManager({
   retryLimit = 3,
   sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
   retryBaseMs = 300,
+  progressEmitMs = 300,
+  statusEmitMs = 80,
 }: {
   adapter: DownloadAdapter;
   concurrency?: number;
   retryLimit?: number;
   sleep?: (ms: number) => Promise<void>;
   retryBaseMs?: number;
+  /**
+   * Progress notices are sent at most this often. The file system reports progress for every
+   * few kilobytes; passing each one on made every song list in the app re-read the saved
+   * entries and redraw, and the app used two CPU cores while downloading.
+   */
+  progressEmitMs?: number;
+  /**
+   * Status changes are gathered this long before they are told, so queuing all 152 songs
+   * at once reaches the screens as one notice instead of 152.
+   */
+  statusEmitMs?: number;
 }) {
   let activeCount = 0;
   let sequence = 0;
   const jobs = new Map<string, InternalJob>();
   const queue: string[] = [];
   const listeners = new Set<(snapshot: DownloadSnapshot) => void>();
+  let emitTimer: ReturnType<typeof setTimeout> | null = null;
+  let emitDueAt = Infinity;
 
-  const emit = () => {
+  /** Tell listeners within `delayMs`; one notice carries every change made meanwhile. */
+  const scheduleEmit = (delayMs: number) => {
+    const dueAt = Date.now() + delayMs;
+    if (emitTimer && emitDueAt <= dueAt) {
+      return;
+    }
+    if (emitTimer) {
+      clearTimeout(emitTimer);
+    }
+    emitDueAt = dueAt;
+    emitTimer = setTimeout(emitNow, delayMs);
+  };
+
+  const emit = () => scheduleEmit(statusEmitMs);
+
+  const emitNow = () => {
+    if (emitTimer) {
+      clearTimeout(emitTimer);
+      emitTimer = null;
+    }
+    emitDueAt = Infinity;
     const snapshot: DownloadSnapshot = {
       activeCount,
       jobs: Array.from(jobs.values()).map((item) => ({
@@ -103,6 +138,17 @@ export function createDownloadManager({
     if (!current) return;
     jobs.set(jobId, { ...current, ...patch });
     emit();
+  };
+
+  /** Progress only: kept at once, told to listeners a moment later, together with any other. */
+  const updateProgress = (jobId: string, progress: number) => {
+    const current = jobs.get(jobId);
+    if (!current) return;
+    const changed = Math.floor(current.progress) !== Math.floor(progress);
+    jobs.set(jobId, { ...current, progress });
+    if (changed) {
+      scheduleEmit(progressEmitMs);
+    }
   };
 
   const isStoppedStatus = (status: DownloadJobStatus) =>
@@ -150,7 +196,7 @@ export function createDownloadManager({
             return;
           }
           const progress = ((fileIndex + Math.max(0, Math.min(value, 1))) / total) * 100;
-          updateJob(internal.jobId, { progress: normalizeProgress(progress) });
+          updateProgress(internal.jobId, normalizeProgress(progress));
         },
         { jobId: internal.jobId, fileKind: file.kind }
       );
@@ -160,7 +206,7 @@ export function createDownloadManager({
       }
       await validateDownload(file, result);
       const finishedProgress = ((fileIndex + 1) / total) * 100;
-      updateJob(internal.jobId, { progress: normalizeProgress(finishedProgress) });
+      updateProgress(internal.jobId, normalizeProgress(finishedProgress));
     }
   };
 

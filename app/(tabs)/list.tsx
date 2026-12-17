@@ -9,6 +9,8 @@ import { AudioSource } from "../../src/features/player/playerStore";
 import { useAppSettings } from "../../src/features/settings/SettingsContext";
 import { loadSongs } from "../../src/features/songs/loadSongs";
 import { useSongLibraryState } from "../../src/features/songs/useSongLibraryState";
+import { useIsFocusedSafe } from "../../src/ui/navigation/useIsFocusedSafe";
+import { useStableHandlers } from "../../src/ui/hooks/useStableHandlers";
 import { ERA_ORDER, EraKey, getEraKey, getEraLabel } from "../../src/features/songs/yearFilters";
 import { createManifestRepository } from "../../src/infra/manifestRepository";
 import { Chip } from "../../src/ui/ios/Chip";
@@ -37,7 +39,10 @@ function useRequestedEra(): EraKey | null {
 
 export default function ListTabScreen() {
   const { palette } = useAppSettings();
-  const library = useSongLibraryState();
+  // hidden tabs stay mounted; they need not redraw for downloads until shown again
+  const focused = useIsFocusedSafe();
+  const library = useSongLibraryState({ active: focused });
+  const stable = useStableHandlers();
   const playChoice = usePlayChoice();
   const [songs, setSongs] = useState<SongManifestItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -191,12 +196,13 @@ export default function ListTabScreen() {
                     key={song.id}
                     song={song}
                     isCurrent={library.currentSongId === song.id}
-                    isPlaying={library.isPlaying}
+                    // only the current row shows playing; the others need not redraw on play/pause
+                    isPlaying={library.currentSongId === song.id && library.isPlaying}
                     downloadMark={library.getDownloadMark(song)}
-                    onPress={() =>
+                    onPress={stable(`play-${song.id}`, () =>
                       playChoice.ask({ title: song.title, songId: song.id }, (source) => void playSong(song, source))
-                    }
-                    onMore={() => setMenuSong(song)}
+                    )}
+                    onMore={stable(`more-${song.id}`, () => setMenuSong(song))}
                   />
                 ))}
               </GroupedSection>

@@ -13,7 +13,7 @@ import {
 
 import { SongManifestItem } from "../src/domain/manifest";
 import { downloadService } from "../src/features/download/downloadService";
-import { getSongDownloadState } from "../src/features/download/downloadState";
+import { downloadStatusKey, getSongDownloadState } from "../src/features/download/downloadState";
 import { OfflineEntry } from "../src/features/offline/offlineRepo";
 import { audioEngine, PlaybackSnapshot } from "../src/features/player/audioEngine";
 import { AudioSource, createPlayerStore, getPlayableAudioCandidates } from "../src/features/player/playerStore";
@@ -201,8 +201,14 @@ export default function SongsScreen() {
   }, []);
 
   useEffect(() => {
+    let lastKey: string | null = null;
     return downloadService.subscribe((snapshot) => {
       setDownloadSnapshot(snapshot);
+      const key = downloadStatusKey(snapshot);
+      if (key === lastKey) {
+        return;
+      }
+      lastKey = key;
       void downloadService.listOfflineEntries().then((offline) => {
         setOfflineEntries(Object.fromEntries(offline.map((entry) => [entry.songId, entry])));
       });

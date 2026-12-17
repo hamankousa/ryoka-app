@@ -16,6 +16,7 @@ import { prepareSceneTransition, sceneTransitionOptions } from "../../src/ui/nav
 import { type } from "../../src/ui/ios/typography";
 import { GlobalMiniPlayer } from "../../src/ui/player/GlobalMiniPlayer";
 import { useSafeInsets } from "../../src/ui/ios/useSafeInsets";
+import { InTabsContext } from "../../src/ui/navigation/useIsFocusedSafe";
 
 const PRIMARY_TABS: Array<{ name: string; title: string; icon: IconifyIconName }> = [
   { name: "home", title: "ホーム", icon: "tabHome" },
@@ -109,6 +110,7 @@ function FloatingTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
 export default function TabLayout() {
   return (
     <BottomChromeProvider>
+      <InTabsContext.Provider value={true}>
       <Tabs
         tabBar={(props) => <FloatingTabBar {...props} />}
         screenOptions={({ route }) => ({
@@ -130,6 +132,7 @@ export default function TabLayout() {
         <Tabs.Screen name="lyrics/[songId]" options={{ href: null, title: "歌詞" }} />
         <Tabs.Screen name="score/[songId]" options={{ href: null, title: "楽譜" }} />
       </Tabs>
+      </InTabsContext.Provider>
     </BottomChromeProvider>
   );
 }

@@ -118,6 +118,7 @@ describe("downloadService", () => {
       exists: async () => true,
     };
     const manager = createDownloadManager({
+      statusEmitMs: 0,
       adapter,
       concurrency: 1,
       retryLimit: 0,
@@ -164,6 +165,7 @@ describe("downloadService", () => {
   it("also saves the score page images, so the score shows offline on Android", async () => {
     const downloaded: Array<[string, string]> = [];
     const manager = createDownloadManager({
+      statusEmitMs: 0,
       adapter: {
         download: async (sourceUrl, destinationPath) => {
           downloaded.push([sourceUrl, destinationPath]);
@@ -207,6 +209,7 @@ describe("downloadService", () => {
   it("tells screens again once the finished song is saved, so 未 turns into 済 at once", async () => {
     const events: string[] = [];
     const manager = createDownloadManager({
+      statusEmitMs: 0,
       adapter: { download: async () => ({}), exists: async () => true },
       concurrency: 1,
       retryLimit: 0,
@@ -242,6 +245,47 @@ describe("downloadService", () => {
     expect(events.lastIndexOf("notice")).toBeGreaterThan(events.indexOf("saved"));
   });
 
+  it("writes the download history when a status changes, not on every progress step", async () => {
+    const gate = deferred<void>();
+    let report!: (value: number) => void;
+    const manager = createDownloadManager({
+      statusEmitMs: 0,
+      adapter: {
+        download: async (_url, _dest, onProgress) => {
+          report = onProgress;
+          await gate.promise;
+          return {};
+        },
+        exists: async () => true,
+      },
+      concurrency: 1,
+      retryLimit: 0,
+      sleep: async () => {},
+      progressEmitMs: 1,
+    });
+    const historyStorage = createHistoryStorageStub();
+    const service = createDownloadService({
+      manager,
+      offlineRepo: createOfflineRepoStub(),
+      historyStorage,
+      measureFileSize: async () => 1,
+    });
+    await service.downloadSong(songFixture());
+    await waitForSongStatus(service, "m45", ["downloading"]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const writesBefore = historyStorage.set.mock.calls.length;
+
+    for (let step = 1; step <= 20; step += 1) {
+      report(step / 40);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(historyStorage.set.mock.calls.length).toBe(writesBefore);
+    expect((await service.getSongDownloadMeta("m45"))?.progress).toBeGreaterThan(0);
+
+    gate.resolve();
+    await waitForSongStatus(service, "m45", ["completed"]);
+  });
+
   it("normalizes unfinished history into interrupted failed status", async () => {
     const offlineRepo = createOfflineRepoStub();
     const historyStorage = createHistoryStorageStub({
@@ -256,6 +300,7 @@ describe("downloadService", () => {
       },
     });
     const manager = createDownloadManager({
+      statusEmitMs: 0,
       adapter: {
         download: async () => ({}),
         exists: async () => true,
@@ -300,6 +345,7 @@ describe("downloadService", () => {
       exists: async () => true,
     };
     const manager = createDownloadManager({
+      statusEmitMs: 0,
       adapter,
       concurrency: 1,
       retryLimit: 0,
@@ -334,6 +380,7 @@ describe("downloadService", () => {
       exists: async () => true,
     };
     const manager = createDownloadManager({
+      statusEmitMs: 0,
       adapter,
       concurrency: 1,
       retryLimit: 0,
@@ -353,7 +400,8 @@ describe("downloadService", () => {
     await Promise.resolve();
     service.cancelSongDownload(song.id);
     slot.resolve();
-    await Promise.resolve();
+    // notices are gathered for a moment before they are passed on
+    await new Promise((resolve) => setTimeout(resolve, 10));
 
     const meta = await service.getSongDownloadMeta(song.id);
     expect(meta?.status).toBe("cancelled");

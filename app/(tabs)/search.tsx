@@ -16,6 +16,8 @@ import {
   SongSearchFilters,
 } from "../../src/features/songs/songSearchView";
 import { useSongLibraryState } from "../../src/features/songs/useSongLibraryState";
+import { useIsFocusedSafe } from "../../src/ui/navigation/useIsFocusedSafe";
+import { useStableHandlers } from "../../src/ui/hooks/useStableHandlers";
 import { ERA_FILTERS, EraFilter, EraKey, getEraLabel } from "../../src/features/songs/yearFilters";
 import { createManifestRepository } from "../../src/infra/manifestRepository";
 import { Chip } from "../../src/ui/ios/Chip";
@@ -49,7 +51,10 @@ function ChipRow({ children, label }: { children: ReactNode; label: string }) {
 
 export default function SearchTabScreen() {
   const { palette } = useAppSettings();
-  const library = useSongLibraryState();
+  // hidden tabs stay mounted; they need not redraw for downloads until shown again
+  const focused = useIsFocusedSafe();
+  const library = useSongLibraryState({ active: focused });
+  const stable = useStableHandlers();
   const playChoice = usePlayChoice();
   const [songs, setSongs] = useState<SongManifestItem[]>([]);
   const [filters, setFilters] = useState<SongSearchFilters>(EMPTY_SONG_SEARCH_FILTERS);
@@ -236,12 +241,13 @@ export default function SearchTabScreen() {
                   key={song.id}
                   song={song}
                   isCurrent={library.currentSongId === song.id}
-                  isPlaying={library.isPlaying}
+                  // only the current row shows playing; the others need not redraw on play/pause
+                  isPlaying={library.currentSongId === song.id && library.isPlaying}
                   downloadMark={library.getDownloadMark(song)}
-                  onPress={() =>
+                  onPress={stable(`play-${song.id}`, () =>
                     playChoice.ask({ title: song.title, songId: song.id }, (source) => void playSong(song, source))
-                  }
-                  onMore={() => setMenuSong(song)}
+                  )}
+                  onMore={stable(`more-${song.id}`, () => setMenuSong(song))}
                 />
               ))}
             </GroupedSection>

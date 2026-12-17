@@ -6,7 +6,7 @@ import { Text } from "../../../src/ui/fonts/Text";
 
 import { SongManifestItem } from "../../../src/domain/manifest";
 import { downloadService, SongDownloadMeta } from "../../../src/features/download/downloadService";
-import { getSongDownloadState } from "../../../src/features/download/downloadState";
+import { downloadStatusKey, getSongDownloadState } from "../../../src/features/download/downloadState";
 import { OfflineEntry } from "../../../src/features/offline/offlineRepo";
 import { playSongWithQueue } from "../../../src/features/player/globalPlayer";
 import { AudioSource } from "../../../src/features/player/playerStore";
@@ -133,8 +133,15 @@ export default function SongDetailScreen() {
   }, [songId]);
 
   useEffect(() => {
+    let lastKey: string | null = null;
     return downloadService.subscribe((snapshot) => {
       setDownloadSnapshot(snapshot);
+      // progress alone does not change what is saved: re-read only when a status changes
+      const key = downloadStatusKey(snapshot);
+      if (key === lastKey) {
+        return;
+      }
+      lastKey = key;
       void (async () => {
         const [nextOffline, nextMeta] = await Promise.all([
           downloadService.getOfflineEntry(songId),

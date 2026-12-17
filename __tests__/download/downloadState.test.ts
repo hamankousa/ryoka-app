@@ -2,6 +2,7 @@ import { SongManifestItem } from "../../src/domain/manifest";
 import { OfflineEntry } from "../../src/features/offline/offlineRepo";
 import {
   DownloadJobView,
+  downloadStatusKey,
   getSongDownloadState,
 } from "../../src/features/download/downloadState";
 
@@ -133,5 +134,29 @@ describe("getSongDownloadState", () => {
       canRetry: true,
       canCancel: false,
     });
+  });
+});
+
+describe("downloadStatusKey", () => {
+  const jobs = (progress: number, status: "downloading" | "completed") => [
+    { jobId: "m45-1", songId: "m45", status, progress, attempts: 0 },
+  ];
+
+  it("stays the same while only the progress moves", () => {
+    expect(downloadStatusKey({ savedRevision: 0, jobs: jobs(10, "downloading") })).toBe(
+      downloadStatusKey({ savedRevision: 0, jobs: jobs(80, "downloading") }),
+    );
+  });
+
+  it("changes when a job finishes", () => {
+    expect(downloadStatusKey({ savedRevision: 0, jobs: jobs(80, "downloading") })).not.toBe(
+      downloadStatusKey({ savedRevision: 0, jobs: jobs(100, "completed") }),
+    );
+  });
+
+  it("changes when the saved songs change (the song is recorded after it completes)", () => {
+    expect(downloadStatusKey({ savedRevision: 1, jobs: jobs(100, "completed") })).not.toBe(
+      downloadStatusKey({ savedRevision: 2, jobs: jobs(100, "completed") }),
+    );
   });
 });

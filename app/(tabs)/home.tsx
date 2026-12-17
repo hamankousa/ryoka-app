@@ -9,6 +9,7 @@ import { useAppSettings } from "../../src/features/settings/SettingsContext";
 import { pickSongOfTheDay } from "../../src/features/songs/dailyPick";
 import { loadSongs } from "../../src/features/songs/loadSongs";
 import { useSongLibraryState } from "../../src/features/songs/useSongLibraryState";
+import { useIsFocusedSafe } from "../../src/ui/navigation/useIsFocusedSafe";
 import { getEraKey, getEraLabel } from "../../src/features/songs/yearFilters";
 import { createManifestRepository } from "../../src/infra/manifestRepository";
 import { Text } from "../../src/ui/fonts/Text";
@@ -43,7 +44,9 @@ function navigate(href: string) {
 
 export default function HomeTabScreen() {
   const { palette } = useAppSettings();
-  const library = useSongLibraryState();
+  // hidden tabs stay mounted; they need not redraw for downloads until shown again
+  const focused = useIsFocusedSafe();
+  const library = useSongLibraryState({ active: focused });
   const playChoice = usePlayChoice();
   const [songs, setSongs] = useState<SongManifestItem[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
