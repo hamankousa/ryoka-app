@@ -144,7 +144,17 @@ export class AudioEngine {
   }
 
   private onStatusUpdate = (status: AudioStatus) => {
-    if (this.activeBackend !== "expo" || !status.isLoaded) {
+    if (this.activeBackend !== "expo") {
+      return;
+    }
+    // A failed load (offline, missing file) arrives as a status holding only `error`,
+    // without isLoaded; without this the player kept showing "playing" in silence.
+    if (status.error) {
+      this.snapshot = { ...this.snapshot, backend: "expo", isPlaying: false, error: status.error };
+      this.emit();
+      return;
+    }
+    if (!status.isLoaded) {
       return;
     }
     this.snapshot = {
@@ -336,12 +346,23 @@ export class AudioEngine {
     const requestId = ++this.playRequestId;
     await prepareWebPlaybackSession();
 
-    if (await this.useWebMidiIfNeeded(uri, requestId)) {
-      return;
-    }
-
-    if (await this.useNativeMidiIfNeeded(uri)) {
-      return;
+    try {
+      if (await this.useWebMidiIfNeeded(uri, requestId)) {
+        return;
+      }
+      if (await this.useNativeMidiIfNeeded(uri)) {
+        return;
+      }
+    } catch (error) {
+      // e.g. no piano engine on this device: say so instead of failing silently
+      this.snapshot = {
+        ...this.snapshot,
+        isPlaying: false,
+        uri,
+        error: error instanceof Error ? error.message : "playback failed",
+      };
+      this.emit();
+      throw error;
     }
 
     await this.ensureAudioMode();

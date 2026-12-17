@@ -7,7 +7,7 @@ import { WebView } from "react-native-webview";
 import { SongManifestItem } from "../../../src/domain/manifest";
 import { downloadService } from "../../../src/features/download/downloadService";
 import { loadSongs } from "../../../src/features/songs/loadSongs";
-import { resolveScoreSource } from "../../../src/features/score/resolveScoreSource";
+import { resolveScorePages, resolveScoreSource } from "../../../src/features/score/resolveScoreSource";
 import {
   buildNativeScoreViewerUrl,
   buildScoreZoomUrl,
@@ -26,6 +26,7 @@ import { HeaderButton, Screen } from "../../../src/ui/ios/Screen";
 import { Tappable } from "../../../src/ui/ios/Tappable";
 import { MIN_TOUCH, PAGE_INSET, type } from "../../../src/ui/ios/typography";
 import { LoadingPulse } from "../../../src/ui/loading/LoadingPulse";
+import { ScoreView } from "../../../src/ui/score/ScoreView";
 
 const manifestRepository = createManifestRepository({});
 
@@ -53,6 +54,7 @@ export default function ScoreScreen() {
   const params = useLocalSearchParams<{ songId?: string }>();
   const [song, setSong] = useState<SongManifestItem | null>(null);
   const [offlineScorePath, setOfflineScorePath] = useState<string | undefined>(undefined);
+  const [offlineScoreImages, setOfflineScoreImages] = useState<string[] | undefined>(undefined);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [zoomPercent, setZoomPercent] = useState<number>(SCORE_ZOOM_DEFAULT);
   const songId = typeof params.songId === "string" ? params.songId : "";
@@ -73,6 +75,7 @@ export default function ScoreScreen() {
         const offlineEntry = await downloadService.getOfflineEntry(found.id);
         if (mounted) {
           setOfflineScorePath(offlineEntry?.files.scorePath);
+          setOfflineScoreImages(offlineEntry?.files.scoreImagePaths);
         }
       } catch (error) {
         if (!mounted) return;
@@ -102,15 +105,22 @@ export default function ScoreScreen() {
 
   const isRemote = sourceUri ? /^https?:\/\//i.test(sourceUri) : false;
 
+  // Phones draw the score from its page images (saved ones once downloaded), as the player does.
+  const pages = useMemo(
+    () => (song ? resolveScorePages(song, { songId: song.id, scoreImagePaths: offlineScoreImages }) : []),
+    [offlineScoreImages, song]
+  );
+
   const nativeViewerUri = useMemo(() => {
-    if (!sourceUri) {
+    if (!sourceUri || !song) {
       return null;
     }
-    if (isRemote) {
-      return buildNativeScoreViewerUrl(sourceUri);
+    // Android's WebView cannot open a PDF saved on the phone: use the online viewer instead.
+    if (isRemote || Platform.OS === "android") {
+      return buildNativeScoreViewerUrl(isRemote ? sourceUri : song.score.pdfUrl);
     }
     return zoomedUri;
-  }, [isRemote, sourceUri, zoomedUri]);
+  }, [isRemote, song, sourceUri, zoomedUri]);
 
   const zoomOut = () => setZoomPercent((prev) => clampScoreZoom(prev - SCORE_ZOOM_STEP));
   const zoomIn = () => setZoomPercent((prev) => clampScoreZoom(prev + SCORE_ZOOM_STEP));
@@ -144,7 +154,8 @@ export default function ScoreScreen() {
   const isWeb = Platform.OS === "web";
   // The zoom buttons only work where the viewer honors "#zoom=" (browser PDF viewer, local files).
   // The online viewer used on phones ignores it, so there the reader pinches to zoom instead.
-  const showZoom = isWeb || !isRemote;
+  const usePageImages = !isWeb && pages.length > 0;
+  const showZoom = !usePageImages && (isWeb || (!isRemote && Platform.OS !== "android"));
 
   const headerRight = isWeb ? (
     <HeaderButton
@@ -180,10 +191,12 @@ export default function ScoreScreen() {
         style={[
           styles.viewer,
           // Keep the end of the score reachable above the floating tab bar (iOS uses contentInset instead).
-          { backgroundColor: palette.screenBackground, paddingBottom: Platform.OS === "ios" ? 0 : bottomInset },
+          { backgroundColor: palette.screenBackground, paddingBottom: Platform.OS === "ios" && !usePageImages ? 0 : bottomInset },
         ]}
       >
-        {isWeb ? (
+        {usePageImages ? (
+          <ScoreView pages={pages} testID="score-pages" />
+        ) : isWeb ? (
           <ScorePdfFrameOnWeb uri={zoomedUri} />
         ) : (
           <WebView

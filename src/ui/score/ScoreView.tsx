@@ -18,7 +18,10 @@ import { Tappable } from "../ios/Tappable";
 export type ScoreViewProps = {
   /** The score as page images. */
   pages: string[];
-  /** A downloaded score PDF on the phone; shown instead of the images so it works offline. */
+  /**
+   * A downloaded score PDF, for a song without page images. Only iOS can show it:
+   * Android's WebView neither renders PDFs nor opens files on the phone.
+   */
   offlinePdfUri?: string;
   testID?: string;
 };
@@ -29,7 +32,7 @@ const A4_RATIO = 841.89 / 595.28;
 const MAX_PAGE_WIDTH = 720;
 
 export function ScoreView({ pages, offlinePdfUri, testID }: ScoreViewProps) {
-  if (offlinePdfUri && Platform.OS !== "web") {
+  if (pages.length === 0 && offlinePdfUri && Platform.OS === "ios") {
     return (
       <View testID={testID} style={[styles.flex, styles.pdf]}>
         <WebView

@@ -55,6 +55,7 @@ interface OfflineRepoPort {
     vocalExt?: string;
     pianoExt?: string;
     vocalAlternateExtById?: Record<string, string | undefined>;
+    scoreImageExts?: string[];
   }): Promise<OfflineSongPaths>;
   upsertEntry(entry: OfflineEntry): Promise<void>;
   listEntries(): Promise<OfflineEntry[]>;
@@ -312,6 +313,14 @@ function buildDownloadFiles(song: SongManifestItem, files: OfflineSongPaths): Do
     },
   ];
 
+  // the score pages as images too: the only way to show the score offline on Android
+  (song.score.imageUrls ?? []).forEach((sourceUrl, index) => {
+    const destinationPath = files.scoreImagePaths?.[index];
+    if (destinationPath) {
+      downloadFiles.push({ kind: "score", sourceUrl, destinationPath });
+    }
+  });
+
   for (const alternate of song.audio.vocalAlternates ?? []) {
     const destinationPath = files.vocalAlternatePaths?.[alternate.id];
     if (!destinationPath) {
@@ -382,6 +391,7 @@ export function createDownloadService({
   measureFileSize?: (path: string) => Promise<number | undefined>;
 } = {}) {
   const tracked = new Map<string, TrackedDownload>();
+  const listeners = new Set<(snapshot: DownloadSnapshot) => void>();
   const lastSnapshotByJob = new Map<string, string>();
   let historyData: DownloadHistoryData = { songs: {} };
   let historyLoaded = false;
@@ -444,6 +454,10 @@ export function createDownloadService({
               measureFileSize,
             });
             await offlineRepo.upsertEntry(entry);
+            // Screens re-read the saved entries when told; the "completed" notice reached them
+            // before this entry was written, so tell them again now that it is there.
+            const latest = manager.getSnapshot();
+            listeners.forEach((listener) => listener(latest));
           }
         }
 
@@ -469,6 +483,7 @@ export function createDownloadService({
           getFileExtension(alternate.mp3Url, ".mp3"),
         ])
       ),
+      scoreImageExts: (song.score.imageUrls ?? []).map((url) => getFileExtension(url, ".png")),
     });
     const jobId = manager.enqueue({
       songId: song.id,
@@ -602,7 +617,14 @@ export function createDownloadService({
   }
 
   return {
-    subscribe: manager.subscribe,
+    subscribe: (listener: (snapshot: DownloadSnapshot) => void) => {
+      listeners.add(listener);
+      const unsubscribe = manager.subscribe(listener);
+      return () => {
+        listeners.delete(listener);
+        unsubscribe();
+      };
+    },
     getSnapshot: manager.getSnapshot,
     getJobBySongId,
     listOfflineEntries: () => offlineRepo.listEntries(),

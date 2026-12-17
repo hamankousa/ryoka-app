@@ -115,4 +115,31 @@ describe("offlineRepo", () => {
       entry.files.vocalAudioPath,
     ].sort());
   });
+
+  it("gives each score page image its own file and deletes them with the song", async () => {
+    const root = "file:///doc/offline";
+    const fileSystem = new FakeOfflineFileSystem();
+    const repo = createOfflineRepo({ rootDir: root, storage: new InMemoryOfflineStorage(), fileSystem });
+
+    const paths = await repo.prepareSongPaths("m45", { scoreImageExts: [".png", "jpg"] });
+    expect(paths.scoreImagePaths).toEqual([`${root}/score/m45-p1.png`, `${root}/score/m45-p2.jpg`]);
+
+    const entry = { ...buildEntry("m45", root), files: paths };
+    [paths.vocalAudioPath, paths.pianoAudioPath, paths.lyricsPath, paths.scorePath, ...paths.scoreImagePaths!].forEach(
+      (path) => fileSystem.seed(path)
+    );
+    await repo.upsertEntry(entry);
+    await repo.deleteEntry("m45", { deleteFiles: true });
+
+    expect(fileSystem.deletedFiles).toEqual(expect.arrayContaining(paths.scoreImagePaths!));
+  });
+
+  it("has no score image paths for a song without page images", async () => {
+    const repo = createOfflineRepo({
+      rootDir: "file:///doc/offline",
+      storage: new InMemoryOfflineStorage(),
+      fileSystem: new FakeOfflineFileSystem(),
+    });
+    expect((await repo.prepareSongPaths("m45")).scoreImagePaths).toBeUndefined();
+  });
 });

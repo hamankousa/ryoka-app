@@ -5,8 +5,7 @@ import { Text } from "../../../src/ui/fonts/Text";
 import { WebView } from "react-native-webview";
 
 import { SongManifestItem } from "../../../src/domain/manifest";
-import { downloadService } from "../../../src/features/download/downloadService";
-import { resolveLyricsSource } from "../../../src/features/lyrics/resolveLyricsSource";
+import { loadLyricsHtml } from "../../../src/features/lyrics/loadLyricsHtml";
 import { buildStyledLyricsHtml } from "../../../src/features/lyrics/sanitizeLyricsInlineHtml";
 import { loadSongs } from "../../../src/features/songs/loadSongs";
 import { createManifestRepository } from "../../../src/infra/manifestRepository";
@@ -88,9 +87,9 @@ export default function LyricsScreen() {
   const [song, setSong] = useState<SongManifestItem | null>(null);
   const [allSongs, setAllSongs] = useState<SongManifestItem[]>([]);
   const currentSongId = useCurrentSongId();
-  const [offlineLyricsPath, setOfflineLyricsPath] = useState<string | undefined>(undefined);
-  const [inlineHtml, setInlineHtml] = useState<string | null>(null);
+  const [lyricsHtml, setLyricsHtml] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [reloadCount, setReloadCount] = useState(0);
   const [fontIndex, setFontIndex] = useState(lastFontIndex);
   const webViewRef = useRef<ComponentRef<typeof WebView>>(null);
   const songId = typeof params.songId === "string" ? params.songId : "";
@@ -101,7 +100,7 @@ export default function LyricsScreen() {
 
     async function run() {
       setErrorMessage(null);
-      setInlineHtml(null);
+      setLyricsHtml(null);
 
       try {
         const result = await loadSongs(manifestRepository);
@@ -116,17 +115,11 @@ export default function LyricsScreen() {
 
         setSong(found);
         setAllSongs(result.songs);
-        const offlineEntry = await downloadService.getOfflineEntry(found.id);
+        // The saved copy of a downloaded song, else online. Native shows it as HTML text too:
+        // Android's WebView refuses to open the saved file itself.
+        const html = await loadLyricsHtml(found);
         if (mounted) {
-          setOfflineLyricsPath(offlineEntry?.files.lyricsPath);
-        }
-
-        if (Platform.OS === "web") {
-          const response = await fetch(found.lyrics.htmlUrl);
-          const html = await response.text();
-          if (mounted) {
-            setInlineHtml(html);
-          }
+          setLyricsHtml(html);
         }
       } catch (error) {
         if (!mounted) return;
@@ -138,18 +131,9 @@ export default function LyricsScreen() {
     return () => {
       mounted = false;
     };
-  }, [songId]);
+  }, [songId, reloadCount]);
 
-  const source = useMemo(() => {
-    if (!song) {
-      return null;
-    }
-    return resolveLyricsSource(
-      song,
-      offlineLyricsPath ? { songId: song.id, lyricsPath: offlineLyricsPath } : undefined,
-      inlineHtml ?? undefined
-    );
-  }, [song, inlineHtml, offlineLyricsPath]);
+  const source = useMemo(() => (lyricsHtml === null ? null : { type: "html" as const, html: lyricsHtml }), [lyricsHtml]);
 
   const colors = useMemo<ReaderColors>(
     () => ({
@@ -165,6 +149,9 @@ export default function LyricsScreen() {
 
   const styledInlineHtml = useMemo(() => {
     if (source?.type !== "html") {
+      return "";
+    }
+    if (Platform.OS !== "web") {
       return "";
     }
     const base = buildStyledLyricsHtml(source.html, {
@@ -258,16 +245,24 @@ export default function LyricsScreen() {
     return (
       <Screen title={title} showBack largeTitle={false}>
         <View style={styles.centered}>
-          <Text style={[styles.error, { color: palette.danger }]}>{errorMessage}</Text>
+          <Text style={[styles.error, { color: palette.danger }]} testID="lyrics-error">
+            {errorMessage}
+          </Text>
+          <Tappable
+            testID="lyrics-retry"
+            accessibilityLabel="歌詞をもう一度読み込む"
+            feedback="scale"
+            style={[styles.retryButton, { backgroundColor: palette.accent }]}
+            onPress={() => setReloadCount((count) => count + 1)}
+          >
+            <Text style={styles.retryLabel}>もう一度読み込む</Text>
+          </Tappable>
         </View>
       </Screen>
     );
   }
 
-  // On the web the lyrics are drawn from fetched HTML; until that arrives, keep showing
-  // "loading" instead of the native WebView (which only prints an error in a browser).
-  const waitingForWebHtml = Platform.OS === "web" && source?.type !== "html";
-  if (!song || !source || waitingForWebHtml) {
+  if (!song || !source) {
     return (
       <Screen title={title} showBack largeTitle={false}>
         <View style={styles.centered}>
@@ -282,7 +277,7 @@ export default function LyricsScreen() {
     );
   }
 
-  if (source.type === "html") {
+  if (Platform.OS === "web") {
     return (
       <View style={styles.fill}>
         <Screen title={title} showBack largeTitle={false} headerRight={headerRight}>
@@ -300,7 +295,7 @@ export default function LyricsScreen() {
       <Screen title={title} showBack largeTitle={false} headerRight={headerRight} scroll={false}>
         <WebView
           ref={webViewRef}
-          source={{ uri: source.uri }}
+          source={{ html: source.html, baseUrl: song.lyrics.htmlUrl }}
           style={[styles.webview, { backgroundColor: palette.screenBackground }]}
           injectedJavaScriptBeforeContentLoaded={nativeInjection}
           injectedJavaScript={nativeInjection}
@@ -380,6 +375,19 @@ const styles = StyleSheet.create({
   error: {
     ...type.body,
     textAlign: "center",
+  },
+  retryButton: {
+    alignItems: "center",
+    borderRadius: 22,
+    justifyContent: "center",
+    marginTop: 20,
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: 22,
+  },
+  retryLabel: {
+    ...type.body,
+    color: "#FFFFFF",
+    fontWeight: "600",
   },
   headerButtons: {
     flexDirection: "row",

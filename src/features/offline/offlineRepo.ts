@@ -7,12 +7,19 @@ export type OfflineSongPaths = {
   pianoAudioPath: string;
   lyricsPath: string;
   scorePath: string;
+  /**
+   * The score as page images, one file per page. Android's WebView cannot show a PDF,
+   * so the app draws the score from these. Missing in entries saved before they were added.
+   */
+  scoreImagePaths?: string[];
   vocalAlternatePaths?: Record<string, string>;
 };
 type AudioExtensions = {
   vocalExt?: string;
   pianoExt?: string;
   vocalAlternateExtById?: Record<string, string | undefined>;
+  /** One extension per score page image, in page order. */
+  scoreImageExts?: string[];
 };
 
 export type OfflineEntry = {
@@ -131,6 +138,12 @@ function createPathBuilder(rootDir: string) {
         pianoAudioPath: `${audio}/piano/${songId}${normalizeExtension(extensions.pianoExt, ".mp3")}`,
         lyricsPath: `${root}/lyrics/${songId}.html`,
         scorePath: `${root}/score/${songId}.pdf`,
+        scoreImagePaths:
+          extensions.scoreImageExts && extensions.scoreImageExts.length > 0
+            ? extensions.scoreImageExts.map(
+                (ext, index) => `${root}/score/${songId}-p${index + 1}${normalizeExtension(ext, ".png")}`
+              )
+            : undefined,
         vocalAlternatePaths: Object.keys(vocalAlternatePaths).length > 0 ? vocalAlternatePaths : undefined,
       };
     },
@@ -213,6 +226,7 @@ export function createOfflineRepo({
           current.files.pianoAudioPath,
           current.files.lyricsPath,
           current.files.scorePath,
+          ...(current.files.scoreImagePaths ?? []),
           ...Object.values(current.files.vocalAlternatePaths ?? {}),
         ];
 

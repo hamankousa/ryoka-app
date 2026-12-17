@@ -72,6 +72,8 @@ type Props = {
   resolvedTheme?: ResolvedThemeMode;
   yearLabel?: string;
   creditsText?: string;
+  /** Why the song cannot play, for the reader; shown instead of the source line. */
+  errorMessage?: string;
   lyricsHtml?: string;
   /** Score of the current song as page images; shows the 歌詞｜楽譜 switch when there is one. */
   scorePages?: string[];
@@ -257,6 +259,7 @@ export function MiniPlayer({
   resolvedTheme = "light",
   yearLabel,
   creditsText,
+  errorMessage,
   lyricsHtml,
   scorePages,
   scoreOfflinePdf,
@@ -518,9 +521,15 @@ export function MiniPlayer({
                 <Text numberOfLines={1} style={[styles.miniTitle, { color: palette.textPrimary }]}>
                   {title ?? "未選択"}
                 </Text>
-                <Text numberOfLines={1} style={[styles.miniSub, { color: palette.textSecondary }]}>
-                  {[sourceDisplay(sourceLabel), yearLabel].filter(Boolean).join(" · ")}
-                </Text>
+                {errorMessage ? (
+                  <Text numberOfLines={1} style={[styles.miniSub, { color: palette.danger }]} testID="mini-player-error">
+                    {errorMessage}
+                  </Text>
+                ) : (
+                  <Text numberOfLines={1} style={[styles.miniSub, { color: palette.textSecondary }]}>
+                    {[sourceDisplay(sourceLabel), yearLabel].filter(Boolean).join(" · ")}
+                  </Text>
+                )}
               </Appear>
             </Tappable>
             <Tappable
@@ -603,11 +612,16 @@ export function MiniPlayer({
                 <IconifyIcon name="chevronDown" size={24} color={NP.text} />
               </Tappable>
               <View style={styles.topCenter}>
-                <Text style={[styles.topEyebrow, { color: NP.sub }]}>再生中</Text>
-                <Text numberOfLines={1} style={[styles.topLabel, { color: NP.text }]}>
-                  {[sourceDisplay(sourceLabel) ? `${sourceDisplay(sourceLabel)}で再生` : "", yearLabel]
-                    .filter(Boolean)
-                    .join(" · ")}
+                <Text style={[styles.topEyebrow, { color: NP.sub }]}>{errorMessage ? "再生できません" : "再生中"}</Text>
+                <Text
+                  numberOfLines={errorMessage ? 2 : 1}
+                  style={[styles.topLabel, { color: NP.text }]}
+                  testID={errorMessage ? "now-playing-error" : undefined}
+                >
+                  {errorMessage ??
+                    [sourceDisplay(sourceLabel) ? `${sourceDisplay(sourceLabel)}で再生` : "", yearLabel]
+                      .filter(Boolean)
+                      .join(" · ")}
                 </Text>
               </View>
               {onMore ? (

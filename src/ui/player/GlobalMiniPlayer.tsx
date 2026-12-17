@@ -18,8 +18,9 @@ import { MidiTimbre } from "../../features/player/webMidiEngine";
 import { upcomingQueue } from "../../domain/queue";
 import { recentlyPlayedRepository } from "../../features/history/recentlyPlayed";
 import { useSongLibraryState } from "../../features/songs/useSongLibraryState";
-import { downloadService } from "../../features/download/downloadService";
-import { resolveScoreSource } from "../../features/score/resolveScoreSource";
+import { resolveScorePages, resolveScoreSource } from "../../features/score/resolveScoreSource";
+import { loadLyricsHtml } from "../../features/lyrics/loadLyricsHtml";
+import { describePlaybackError } from "../../domain/playbackError";
 import { SongActionSheet } from "../songs/SongActionSheet";
 import { MiniPlayer } from "./MiniPlayer";
 
@@ -73,52 +74,55 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
     [playerState.currentSong],
   );
 
-  useEffect(() => {
-    let mounted = true;
-    async function run() {
-      const song = playerState.currentSong;
-      if (!song) {
-        setLyricsHtml("");
-        return;
-      }
-      try {
-        const response = await fetch(song.lyrics.htmlUrl);
-        const html = await response.text();
-        if (mounted) {
-          setLyricsHtml(html);
-        }
-      } catch {
-        if (mounted) {
-          setLyricsHtml("<p>歌詞の読み込みに失敗しました。</p>");
-        }
-      }
-    }
-    void run();
-    return () => {
-      mounted = false;
-    };
-  }, [playerState.currentSong]);
-
-  // Score for the 歌詞｜楽譜 switch: page images, or the downloaded PDF when there is one.
-  const [scoreOfflinePdf, setScoreOfflinePdf] = useState<string | undefined>(undefined);
+  // Lyrics for the sheet: the downloaded copy when there is one (so they show offline), else online.
+  const currentOfflineEntry = currentSongId ? library.offlineEntries[currentSongId] : undefined;
+  const hasOfflineEntry = Boolean(currentOfflineEntry);
   useEffect(() => {
     let mounted = true;
     const song = playerState.currentSong;
-    setScoreOfflinePdf(undefined);
-    if (song) {
-      downloadService
-        .getOfflineEntry(song.id)
-        .then((entry) => {
-          if (mounted && entry?.files.scorePath) {
-            setScoreOfflinePdf(resolveScoreSource(song, { songId: song.id, scorePath: entry.files.scorePath }));
-          }
-        })
-        .catch(() => {});
+    if (!song) {
+      setLyricsHtml("");
+      return;
     }
+    loadLyricsHtml(song)
+      .then((html) => {
+        if (mounted) {
+          setLyricsHtml(html);
+        }
+      })
+      .catch((error: unknown) => {
+        if (mounted) {
+          const message = error instanceof Error ? error.message : "歌詞の読み込みに失敗しました。";
+          setLyricsHtml(`<p>${message}</p>`);
+        }
+      });
     return () => {
       mounted = false;
     };
-  }, [playerState.currentSong]);
+    // hasOfflineEntry: read again from the saved copy once the song has been downloaded
+  }, [playerState.currentSong, hasOfflineEntry]);
+
+  // Score for the 歌詞｜楽譜 switch: page images (the saved ones once downloaded). The PDF is only
+  // for a downloaded song without page images, and only iOS can show it.
+  const scorePages = useMemo(
+    () =>
+      playerState.currentSong
+        ? resolveScorePages(
+            playerState.currentSong,
+            currentOfflineEntry
+              ? { songId: currentOfflineEntry.songId, scoreImagePaths: currentOfflineEntry.files.scoreImagePaths }
+              : null,
+          )
+        : [],
+    [currentOfflineEntry, playerState.currentSong],
+  );
+  const scoreOfflinePdf =
+    playerState.currentSong && currentOfflineEntry?.files.scorePath && scorePages.length === 0
+      ? resolveScoreSource(playerState.currentSong, {
+          songId: playerState.currentSong.id,
+          scorePath: currentOfflineEntry.files.scorePath,
+        })
+      : undefined;
 
   // Nothing loaded yet: keep the bottom of the screen free (no empty "未選択" bar).
   if (!playerState.currentSong) {
@@ -187,8 +191,9 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
         }}
         yearLabel={playerState.currentSong?.yearLabel}
         creditsText={currentCreditsText}
+        errorMessage={describePlaybackError(playbackSnapshot.error, playbackSnapshot.uri)}
         lyricsHtml={lyricsHtml}
-        scorePages={playerState.currentSong.score?.imageUrls}
+        scorePages={scorePages}
         scoreOfflinePdf={scoreOfflinePdf}
         onSelectSource={(source) => {
           void selectSourceGlobal(source);

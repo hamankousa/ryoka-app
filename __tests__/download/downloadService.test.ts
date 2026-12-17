@@ -161,6 +161,87 @@ describe("downloadService", () => {
     ]);
   });
 
+  it("also saves the score page images, so the score shows offline on Android", async () => {
+    const downloaded: Array<[string, string]> = [];
+    const manager = createDownloadManager({
+      adapter: {
+        download: async (sourceUrl, destinationPath) => {
+          downloaded.push([sourceUrl, destinationPath]);
+          return {};
+        },
+        exists: async () => true,
+      },
+      concurrency: 1,
+      retryLimit: 0,
+      sleep: async () => {},
+    });
+    const offlineRepo = createOfflineRepoStub();
+    offlineRepo.prepareSongPaths.mockImplementation(async (songId: string) => ({
+      ...pathsFixture(songId),
+      scoreImagePaths: [`file:///offline/score/${songId}-p1.png`, `file:///offline/score/${songId}-p2.png`],
+    }));
+    const service = createDownloadService({
+      manager,
+      offlineRepo,
+      historyStorage: createHistoryStorageStub(),
+      measureFileSize: async () => 1,
+    });
+    const song = songFixture();
+    song.score.imageUrls = ["https://example.com/score/img/m45-1.png", "https://example.com/score/img/m45-2.png"];
+
+    await service.downloadSong(song);
+    await waitForSongStatus(service, song.id, ["completed"]);
+
+    expect(offlineRepo.prepareSongPaths).toHaveBeenCalledWith(
+      "m45",
+      expect.objectContaining({ scoreImageExts: [".png", ".png"] })
+    );
+    expect(downloaded).toEqual(
+      expect.arrayContaining([
+        ["https://example.com/score/img/m45-1.png", "file:///offline/score/m45-p1.png"],
+        ["https://example.com/score/img/m45-2.png", "file:///offline/score/m45-p2.png"],
+      ])
+    );
+  });
+
+  it("tells screens again once the finished song is saved, so 未 turns into 済 at once", async () => {
+    const events: string[] = [];
+    const manager = createDownloadManager({
+      adapter: { download: async () => ({}), exists: async () => true },
+      concurrency: 1,
+      retryLimit: 0,
+      sleep: async () => {},
+    });
+    const offlineRepo = createOfflineRepoStub();
+    const upsert = offlineRepo.upsertEntry.getMockImplementation()!;
+    offlineRepo.upsertEntry.mockImplementation(async (entry: OfflineEntry) => {
+      // saving takes a moment, as AsyncStorage does
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      await upsert(entry);
+      events.push("saved");
+    });
+    const service = createDownloadService({
+      manager,
+      offlineRepo,
+      historyStorage: createHistoryStorageStub(),
+      measureFileSize: async () => 1,
+    });
+    const unsubscribe = service.subscribe((snapshot) => {
+      const job = snapshot.jobs.find((item) => item.songId === "m45");
+      if (job?.status === "completed") {
+        events.push("notice");
+      }
+    });
+
+    await service.downloadSong(songFixture());
+    await waitForSongStatus(service, "m45", ["completed"]);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    unsubscribe();
+
+    // the first notice comes before the save; the one that matters comes after it
+    expect(events.lastIndexOf("notice")).toBeGreaterThan(events.indexOf("saved"));
+  });
+
   it("normalizes unfinished history into interrupted failed status", async () => {
     const offlineRepo = createOfflineRepoStub();
     const historyStorage = createHistoryStorageStub({

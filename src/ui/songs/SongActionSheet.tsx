@@ -12,6 +12,7 @@ import type { SongDownloadState } from "../../features/songs/useSongLibraryState
 import { ActionSheet, SheetAction } from "../ios/ActionSheet";
 import { Tappable } from "../ios/Tappable";
 import { MIN_TOUCH, PAGE_INSET, type } from "../ios/typography";
+import { useSingleFlight } from "../hooks/useSingleFlight";
 import { slidesHref } from "../slides/openSlides";
 import { SongArtwork } from "./SongArtwork";
 
@@ -55,6 +56,8 @@ export function SongActionSheet({
   const [playlists, setPlaylists] = useState<Array<{ id: string; name: string; count: number }>>([]);
   const [addedTo, setAddedTo] = useState<Record<string, boolean>>({});
   const [newName, setNewName] = useState("");
+  // a quick double tap must not add the song (or make the playlist) twice
+  const saving = useSingleFlight();
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -76,7 +79,7 @@ export function SongActionSheet({
     setPlaylists(list.map((item) => ({ id: item.id, name: item.name, count: item.items?.length ?? 0 })));
   };
 
-  const addTo = async (playlistId: string) => {
+  const addTo = (playlistId: string) => saving.run(async () => {
     if (!song) {
       return;
     }
@@ -88,9 +91,9 @@ export function SongActionSheet({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "追加に失敗しました。");
     }
-  };
+  });
 
-  const createAndAdd = async () => {
+  const createAndAdd = () => saving.run(async () => {
     if (!song) {
       return;
     }
@@ -105,7 +108,7 @@ export function SongActionSheet({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "作成に失敗しました。");
     }
-  };
+  });
 
   if (!song) {
     return <ActionSheet visible={false} onClose={onClose} />;

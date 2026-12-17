@@ -79,6 +79,27 @@ describe("play after a song has finished", () => {
   });
 });
 
+describe("play after the song could not load", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("loads it again instead of resuming the broken player (e.g. once back online)", async () => {
+    await playSongWithQueue([song("m40")], song("m40"), "vocal", false);
+    (audioEngine.play as jest.Mock).mockClear();
+    snapshot.uri = "https://example.com/m40.mp3";
+    snapshot.positionSec = 0;
+    (snapshot as { error?: string }).error = "Source error";
+    try {
+      await playPauseGlobal();
+      expect(audioEngine.resume).not.toHaveBeenCalled();
+      expect(audioEngine.play).toHaveBeenCalledWith("https://example.com/m40.mp3");
+    } finally {
+      delete (snapshot as { error?: string }).error;
+    }
+  });
+});
+
 describe("when a song ends", () => {
   const songs = [song("a"), song("b"), song("c")];
 

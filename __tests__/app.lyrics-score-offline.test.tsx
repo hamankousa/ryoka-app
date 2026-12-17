@@ -12,6 +12,11 @@ jest.mock("expo-router", () => ({
 
 const mockWebViewProps: Array<Record<string, unknown>> = [];
 
+const mockReadFile = jest.fn(async (_path: string) => "<p class=\"lyric-line\">都ぞ弥生の雲紫に</p>");
+jest.mock("expo-file-system/legacy", () => ({
+  readAsStringAsync: (path: string) => mockReadFile(path),
+}));
+
 jest.mock("react-native-webview", () => ({
   WebView: (props: Record<string, unknown>) => {
     mockWebViewProps.push(props);
@@ -114,7 +119,9 @@ describe("lyrics/score offline source", () => {
 
     await screen.findByTestId("lyrics-font-larger");
     const last = () => mockWebViewProps[mockWebViewProps.length - 1];
-    expect((last().source as { uri: string }).uri).toBe("file:///offline/lyrics/m45.html");
+    // the saved file is read and handed over as text: Android's WebView will not open it itself
+    expect(mockReadFile).toHaveBeenCalledWith("file:///offline/lyrics/m45.html");
+    expect((last().source as { html: string }).html).toContain("都ぞ弥生の雲紫に");
     const css = String(last().injectedJavaScript);
     expect(css).toContain("font-size: 19px");
     expect(css).toContain("rt { font-size: 0.6em");
@@ -158,5 +165,63 @@ describe("lyrics/score offline source", () => {
     expect(screen.getByText("125%")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("score-zoom-reset"));
     expect(screen.getByText("100%")).toBeTruthy();
+  });
+
+  it("explains in Japanese, with a retry, when offline lyrics were never downloaded", async () => {
+    const LyricsScreen = require("../app/(tabs)/lyrics/[songId]").default;
+    const { downloadService } = require("../src/features/download/downloadService");
+    downloadService.getOfflineEntry.mockResolvedValue(null);
+    const fetchMock = jest.fn(async () => {
+      throw new TypeError("Network request failed");
+    });
+    const originalFetch = global.fetch;
+    global.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      await render(<LyricsScreen />);
+      expect((await screen.findByTestId("lyrics-error")).props.children).toMatch(/電波がないため/);
+      const calls = fetchMock.mock.calls.length;
+      await fireEvent.press(screen.getByTestId("lyrics-retry"));
+      await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(calls));
+    } finally {
+      global.fetch = originalFetch;
+      downloadService.getOfflineEntry.mockReset();
+    }
+  });
+
+  it("draws a downloaded score from its saved page images on a phone", async () => {
+    const { loadSongs } = require("../src/features/songs/loadSongs");
+    const { downloadService } = require("../src/features/download/downloadService");
+    loadSongs.mockResolvedValueOnce({
+      version: "1",
+      songs: [
+        {
+          id: "m45",
+          title: "都ぞ弥生",
+          updatedAt: "2026-02-17T00:00:00Z",
+          audio: { vocalMp3Url: "https://example.com/vocal.mp3", pianoMp3Url: "https://example.com/piano.midi", defaultSource: "vocal" },
+          lyrics: { htmlUrl: "https://example.com/lyrics.html" },
+          score: { pdfUrl: "https://example.com/score.pdf", imageUrls: ["https://example.com/score/m45-1.png"] },
+        },
+      ],
+    });
+    downloadService.getOfflineEntry.mockResolvedValueOnce({
+      songId: "m45",
+      updatedAt: "2026-02-17T00:00:00Z",
+      downloadedAt: "2026-02-17T00:00:00Z",
+      files: {
+        vocalAudioPath: "file:///offline/audio/vocal/m45.mp3",
+        pianoAudioPath: "file:///offline/audio/piano/m45.midi",
+        lyricsPath: "file:///offline/lyrics/m45.html",
+        scorePath: "file:///offline/score/m45.pdf",
+        scoreImagePaths: ["file:///offline/score/m45-p1.png"],
+      },
+    });
+    const ScoreScreen = require("../app/(tabs)/score/[songId]").default;
+    await render(<ScoreScreen />);
+
+    const viewer = await screen.findByTestId("score-pages");
+    await fireEvent(viewer, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 640 } } });
+    const page = await screen.findByTestId("score-pages-page-1");
+    expect(page.props.source).toEqual({ uri: "file:///offline/score/m45-p1.png" });
   });
 });

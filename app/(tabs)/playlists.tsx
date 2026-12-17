@@ -15,6 +15,7 @@ import { HeaderButton, Screen } from "../../src/ui/ios/Screen";
 import { Tappable } from "../../src/ui/ios/Tappable";
 import { MIN_TOUCH, PAGE_INSET, type } from "../../src/ui/ios/typography";
 import { LoadingPulse } from "../../src/ui/loading/LoadingPulse";
+import { useSingleFlight } from "../../src/ui/hooks/useSingleFlight";
 
 /** Reads the router lazily so the screen still renders in tests that mock expo-router. */
 function navigate(href: string) {
@@ -32,6 +33,8 @@ export default function PlaylistsScreen() {
   const [importText, setImportText] = useState("");
   const [editing, setEditing] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Playlist | null>(null);
+  // a quick double tap must not make the playlist twice
+  const saving = useSingleFlight();
 
   const refresh = async () => {
     const next = await playlistRepository.listPlaylists();
@@ -66,7 +69,7 @@ export default function PlaylistsScreen() {
     };
   }, []);
 
-  const createPlaylist = async () => {
+  const createPlaylist = () => saving.run(async () => {
     try {
       const name = newName.trim().length > 0 ? newName : "新しいプレイリスト";
       await playlistRepository.createPlaylist(name);
@@ -77,9 +80,9 @@ export default function PlaylistsScreen() {
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "作成に失敗しました。");
     }
-  };
+  });
 
-  const deletePlaylist = async (playlistId: string) => {
+  const deletePlaylist = (playlistId: string) => saving.run(async () => {
     try {
       await playlistRepository.deletePlaylist(playlistId);
       setMessage("プレイリストを削除しました。");
@@ -88,9 +91,9 @@ export default function PlaylistsScreen() {
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "削除に失敗しました。");
     }
-  };
+  });
 
-  const importYaml = async () => {
+  const importYaml = () => saving.run(async () => {
     try {
       const decoded = decodePlaylistFromYaml(importText);
       const existing = await playlistRepository.listPlaylists();
@@ -110,7 +113,7 @@ export default function PlaylistsScreen() {
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "取り込みに失敗しました。");
     }
-  };
+  });
 
   return (
     <Screen
@@ -210,6 +213,7 @@ export default function PlaylistsScreen() {
           title="作成"
           icon="plus"
           tinted
+          disabled={saving.busy}
           onPress={() => void createPlaylist()}
         />
       </GroupedSection>

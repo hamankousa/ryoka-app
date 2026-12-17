@@ -92,7 +92,8 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
   const primaryUri = candidates[0];
   const snap = audioEngine.getSnapshot();
 
-  if (toggleIfSame && snap.uri === primaryUri) {
+  // After a failed load, play means "try again", not resume the broken player.
+  if (toggleIfSame && snap.uri === primaryUri && !snap.error) {
     if (snap.isPlaying) {
       await audioEngine.pause();
     } else {
@@ -208,7 +209,8 @@ export async function playPauseGlobal() {
     await audioEngine.pause();
     return;
   }
-  if (snap.uri) {
+  // After a failed load (e.g. offline), play means "load it again", not resume the broken player.
+  if (snap.uri && !snap.error) {
     await resumePlayback();
     return;
   }

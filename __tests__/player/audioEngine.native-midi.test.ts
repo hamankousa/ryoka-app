@@ -235,6 +235,8 @@ describe("AudioEngine native-midi backend", () => {
     });
 
     await expect(engine.play("https://example.com/m45.midi")).rejects.toThrow(NATIVE_MIDI_UNSUPPORTED_MESSAGE);
+    // and the player shows why, instead of nothing happening
+    expect(engine.getSnapshot()).toMatchObject({ isPlaying: false, error: NATIVE_MIDI_UNSUPPORTED_MESSAGE });
   });
 });
 
@@ -263,5 +265,23 @@ describe("AudioEngine mp3 playback (expo-audio)", () => {
     await engine.play("https://example.com/t02.mp3");
     expect(first.remove).toHaveBeenCalled();
     expect(mockPlayers[mockPlayers.length - 1].loop).toBe(true);
+  });
+
+  it("stops showing 'playing' when the song cannot load (offline, missing file)", async () => {
+    const engine = new AudioEngine({
+      webMidi: createWebMidiStub() as any,
+      nativeMidi: createNativeMidiStub({ supported: true }) as any,
+    });
+
+    await engine.play("https://example.com/m45.mp3");
+    expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, error: undefined });
+
+    // what expo-audio sends on Android when the load fails: the error alone, no isLoaded
+    mockPlayers[mockPlayers.length - 1].emit({ error: "Source error" });
+    expect(engine.getSnapshot()).toMatchObject({ isPlaying: false, error: "Source error" });
+
+    // a new attempt starts clean
+    await engine.play("https://example.com/m45.mp3");
+    expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, error: undefined });
   });
 });
