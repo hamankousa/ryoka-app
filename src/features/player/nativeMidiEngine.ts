@@ -2,17 +2,18 @@ import Constants from "expo-constants";
 import { Platform } from "react-native";
 
 import RyokaMidi, { RyokaMidiNativeModule, RyokaMidiStatus } from "../../../modules/ryoka-midi";
-import { MIDI_GUIDE_MAX_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
+import { MIDI_GUIDE_MAX_FPS, PLAYER_POSITION_PUBLISH_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
 import { DEFAULT_DRUM_MODE, DrumMode, hasPercussion, melodyNotesOnly } from "../../domain/midiPercussion";
 import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
 import { buildMidiSchedule } from "./midiParser";
 import { base64ToBytes, bytesToBase64, renderMidiForPlayback } from "./midiRender";
+import { MAX_MIDI_FILE_BYTES, MIDI_TOO_LARGE_MESSAGE, MidiFileError, assertMidiResponseSize } from "./midiSafety";
 import { clampTempoRate, clampPosition } from "./midiTransport";
 import { DEFAULT_NATIVE_MIDI_TIMBRE, NATIVE_MIDI_VOICES } from "./nativeMidiVoices";
 import { MAX_OCTAVE_SHIFT, MIN_OCTAVE_SHIFT, MidiTimbre } from "./webMidiEngine";
 
-export const NATIVE_MIDI_UNSUPPORTED_MESSAGE =
-  "Piano(MIDI)はExpo Goでは非対応です。Dev Clientで有効化するかVocalを選択してください。";
+/** Expo Go and iPhone have no piano player (modules/ryoka-midi is Android only). */
+export const NATIVE_MIDI_UNSUPPORTED_MESSAGE = "この端末ではピアノを再生できません。歌を選んでください。";
 
 /** How far the estimated position may drift from the player's before it is corrected. */
 const POSITION_DRIFT_TOLERANCE_SEC = 0.12;
@@ -30,7 +31,7 @@ export type NativeMidiBridge = Pick<
   RyokaMidiNativeModule,
   "load" | "pause" | "resume" | "stop" | "seek" | "setLoop" | "getStatus"
 > &
-  Partial<Pick<RyokaMidiNativeModule, "addListener" | "setNowPlaying">>;
+  Partial<Pick<RyokaMidiNativeModule, "addListener" | "setNowPlaying" | "unload">>;
 
 export type NativeMidiSnapshot = {
   isPlaying: boolean;
@@ -73,11 +74,18 @@ async function readMidiBytes(uri: string): Promise<Uint8Array> {
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
+    assertMidiResponseSize(response);
     return new Uint8Array(await response.arrayBuffer());
   }
   const fileSystem = require("expo-file-system/legacy") as {
     readAsStringAsync: (fileUri: string, options: { encoding: "base64" }) => Promise<string>;
+    getInfoAsync?: (fileUri: string) => Promise<{ exists: boolean; size?: number }>;
   };
+  const info = await fileSystem.getInfoAsync?.(uri).catch(() => null);
+  if (info?.exists && typeof info.size === "number" && info.size > MAX_MIDI_FILE_BYTES) {
+    // not read into memory at all (as text it would take even more room)
+    throw new MidiFileError(MIDI_TOO_LARGE_MESSAGE);
+  }
   return base64ToBytes(await fileSystem.readAsStringAsync(uri, { encoding: "base64" }));
 }
 
@@ -103,6 +111,7 @@ export function createNativeMidiEngine({
     hasDrums: false,
   };
   const listeners = new Set<(next: NativeMidiSnapshot) => void>();
+  const positionListeners = new Set<(positionSec: number) => void>();
   /** The song as downloaded; the player gets a re-rendered copy of it. */
   let source: { uri: string; bytes: Uint8Array } | null = null;
   let playRequestId = 0;
@@ -111,18 +120,29 @@ export function createNativeMidiEngine({
   /** While a (re)load is waiting or running, the player's reported position is stale. */
   let loadsInFlight = 0;
   let reloadWanted = false;
+  /** While a pause or resume is on its way, a report from the player may describe the time before it. */
+  let transportInFlight = 0;
 
   let tickerHandle: ReturnType<typeof setTimeout> | null = null;
   let tickerLastTimestampMs: number | null = null;
+  let lastPublishedMs: number | null = null;
   let tickCount = 0;
   let clockStartMs = 0;
   let clockStartSec = 0;
   let positionSettledAtMs = 0;
 
+  const emitPosition = () => {
+    for (const listener of positionListeners) {
+      listener(snapshot.positionSec);
+    }
+  };
+
   const emit = () => {
+    lastPublishedMs = null;
     for (const listener of listeners) {
       listener(snapshot);
     }
+    emitPosition();
   };
 
   const enqueue = <T>(command: () => Promise<T>): Promise<T> => {
@@ -154,12 +174,16 @@ export function createNativeMidiEngine({
       tickerHandle = null;
     }
     tickerLastTimestampMs = null;
+    lastPublishedMs = null;
     tickCount = 0;
   };
 
   /** Takes in what the player itself reports: ended, failed, paused by the system, real position. */
   const applyStatus = (status: RyokaMidiStatus) => {
     if (loadsInFlight > 0 || !source) {
+      return;
+    }
+    if (transportInFlight > 0 && !status.error) {
       return;
     }
     if (status.error) {
@@ -228,8 +252,14 @@ export function createNativeMidiEngine({
       if (shouldAdvanceFrame(tickerLastTimestampMs, now, MIDI_GUIDE_MAX_FPS)) {
         // The end of the song is announced by the player (applyStatus), not guessed here.
         snapshot = { ...snapshot, positionSec: estimatePositionSec() };
-        emit();
         tickerLastTimestampMs = now;
+        // the pitch guide follows every frame; the rest of the player only a few times a second
+        if (shouldAdvanceFrame(lastPublishedMs, now, PLAYER_POSITION_PUBLISH_FPS)) {
+          emit();
+          lastPublishedMs = now;
+        } else {
+          emitPosition();
+        }
       }
 
       tickCount += 1;
@@ -314,6 +344,13 @@ export function createNativeMidiEngine({
         listeners.delete(listener);
       };
     },
+    /** The position at every frame (for the pitch guide); subscribe() hears it a few times a second. */
+    subscribePosition(listener: (positionSec: number) => void) {
+      positionListeners.add(listener);
+      return () => {
+        positionListeners.delete(listener);
+      };
+    },
     async play(uri: string, info?: NowPlayingInfo) {
       if (!isSupported() || !bridge) {
         throw new Error(NATIVE_MIDI_UNSUPPORTED_MESSAGE);
@@ -375,20 +412,40 @@ export function createNativeMidiEngine({
       stopTicker();
       snapshot = { ...snapshot, isPlaying: false, positionSec };
       emit();
-      await enqueue(() => bridge.pause());
+      transportInFlight += 1;
+      try {
+        await enqueue(() => bridge.pause());
+      } finally {
+        transportInFlight -= 1;
+      }
     },
     async resume() {
-      if (!bridge || !source) {
+      if (!bridge || !source || snapshot.isPlaying) {
         return;
       }
       // after the song has ended, the player starts over from the top
       const positionSec =
         snapshot.durationSec > 0 && snapshot.positionSec >= snapshot.durationSec ? 0 : snapshot.positionSec;
-      await enqueue(() => bridge.resume());
+      // Playing from this moment on, before the player has answered: a pause tapped right after
+      // has to see "playing" and pause, not ask for a second resume (which left it playing).
       restartClock(positionSec);
       snapshot = { ...snapshot, isPlaying: true, positionSec };
       emit();
       startTicker();
+      transportInFlight += 1;
+      try {
+        await enqueue(() => bridge.resume());
+      } catch (error) {
+        stopTicker();
+        snapshot = {
+          ...snapshot,
+          isPlaying: false,
+          error: error instanceof Error ? error.message : "playback failed",
+        };
+        emit();
+      } finally {
+        transportInFlight -= 1;
+      }
     },
     async stop() {
       playRequestId += 1;
@@ -396,6 +453,27 @@ export function createNativeMidiEngine({
       snapshot = { ...snapshot, isPlaying: false, positionSec: 0 };
       emit();
       if (bridge) {
+        await enqueue(() => bridge.stop());
+      }
+    },
+    /**
+     * Another kind of playback takes over: stop, and let the player free the song and the
+     * synthesizer (stop() keeps them, to play the same song again).
+     */
+    async unload() {
+      playRequestId += 1;
+      reloadWanted = false;
+      stopTicker();
+      const hadSource = source !== null;
+      source = null;
+      snapshot = { ...snapshot, isPlaying: false, positionSec: 0 };
+      emit();
+      if (!bridge) {
+        return;
+      }
+      if (bridge.unload) {
+        await enqueue(() => bridge.unload!());
+      } else if (hadSource) {
         await enqueue(() => bridge.stop());
       }
     },

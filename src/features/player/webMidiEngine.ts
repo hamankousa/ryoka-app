@@ -5,8 +5,9 @@ import {
   computePositionFromContext,
   toContextTime,
 } from "./midiTransport";
-import { MIDI_GUIDE_MAX_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
+import { MIDI_GUIDE_MAX_FPS, PLAYER_POSITION_PUBLISH_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
 import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
+import { assertMidiResponseSize } from "./midiSafety";
 import { prepareWebPlaybackSession } from "./webPlaybackSession";
 import {
   DEFAULT_DRUM_MODE,
@@ -20,6 +21,10 @@ import {
 export type MidiTimbre = "sine" | "triangle" | "square" | "sawtooth" | "piano";
 export const MIN_OCTAVE_SHIFT = -2;
 export const MAX_OCTAVE_SHIFT = 2;
+/** The longest delay setTimeout takes; longer ones fire at once. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+/** After this long without sound, the audio device is let go (and taken again on play). */
+export const WEB_MIDI_IDLE_SUSPEND_MS = 30_000;
 
 export type MidiPlaybackSnapshot = {
   isPlaying: boolean;
@@ -82,11 +87,71 @@ export class WebMidiEngine {
   private tickerLastTimestampMs: number | null = null;
   private playStartContextSec = 0;
   private playStartScoreSec = 0;
+  /** Every play() gets a number; a load that finishes after a newer request is dropped. */
+  private loadRequestId = 0;
+  private loadAbort: AbortController | null = null;
+  private positionListeners = new Set<(positionSec: number) => void>();
+  private lastPublishedMs: number | null = null;
+  private idleSuspendTimer: ReturnType<typeof setTimeout> | null = null;
 
   private emit() {
+    this.lastPublishedMs = null;
     for (const listener of this.listeners) {
       listener(this.snapshot);
     }
+    this.emitPosition();
+  }
+
+  private emitPosition() {
+    for (const listener of this.positionListeners) {
+      listener(this.snapshot.positionSec);
+    }
+  }
+
+  /** Cancels a song that is still being downloaded (its sound must never start). */
+  private cancelLoad() {
+    this.loadRequestId += 1;
+    this.loadAbort?.abort();
+    this.loadAbort = null;
+  }
+
+  private cancelIdleSuspend() {
+    if (this.idleSuspendTimer !== null) {
+      clearTimeout(this.idleSuspendTimer);
+      this.idleSuspendTimer = null;
+    }
+  }
+
+  /**
+   * Nothing plays: after a while let the audio device rest (battery), as other players do. The
+   * context is kept, not closed: a new one could not start without a tap on some browsers, and
+   * the next song may start by itself.
+   */
+  private scheduleIdleSuspend() {
+    this.cancelIdleSuspend();
+    if (!this.context) {
+      return;
+    }
+    this.idleSuspendTimer = setTimeout(() => {
+      this.idleSuspendTimer = null;
+      const context = this.context;
+      if (context && !this.snapshot.isPlaying && context.state === "running") {
+        void context.suspend().catch(() => undefined);
+      }
+    }, WEB_MIDI_IDLE_SUSPEND_MS);
+  }
+
+  /** setTimeout, also for delays past its limit (about 24.8 days), which it would fire at once. */
+  private setLongTimer(delayMs: number, callback: () => void) {
+    if (delayMs > MAX_TIMER_DELAY_MS) {
+      const timer = window.setTimeout(() => {
+        this.timers = this.timers.filter((item) => item !== timer);
+        this.setLongTimer(delayMs - MAX_TIMER_DELAY_MS, callback);
+      }, MAX_TIMER_DELAY_MS);
+      this.timers.push(timer);
+      return;
+    }
+    this.timers.push(window.setTimeout(callback, Math.max(0, delayMs)));
   }
 
   private clearTimers() {
@@ -146,8 +211,14 @@ export class WebMidiEngine {
         this.snapshot.durationSec
       );
       this.snapshot = { ...this.snapshot, positionSec };
-      this.emit();
       this.tickerLastTimestampMs = timestampMs;
+      // the pitch guide follows every frame; the rest of the player only a few times a second
+      if (shouldAdvanceFrame(this.lastPublishedMs, timestampMs, PLAYER_POSITION_PUBLISH_FPS)) {
+        this.emit();
+        this.lastPublishedMs = timestampMs;
+      } else {
+        this.emitPosition();
+      }
     }
 
     this.ticker = window.requestAnimationFrame(this.runTickerFrame);
@@ -303,7 +374,7 @@ export class WebMidiEngine {
 
     const remainingSec = Math.max(0, (this.schedule.durationSec - startScoreSec) / tempoRate);
     const finishDelayMs = remainingSec * 1000 + 30;
-    const timer = window.setTimeout(() => {
+    this.setLongTimer(finishDelayMs, () => {
       this.stopAllVoices();
       if (this.snapshot.loopEnabled) {
         this.clearTimers();
@@ -323,24 +394,55 @@ export class WebMidiEngine {
         positionSec: this.snapshot.durationSec,
       };
       this.emit();
-    }, finishDelayMs);
-    this.timers.push(timer);
+      this.scheduleIdleSuspend();
+    });
   }
 
   async play(uri: string) {
-    await this.stop();
-    await prepareWebPlaybackSession("web");
-    const context = this.ensureContext();
-    if (context.state === "suspended") {
-      await context.resume();
-    }
+    // A song still downloading for an earlier request is dropped, so two never sound together.
+    this.cancelLoad();
+    const requestId = this.loadRequestId;
+    const abort = typeof AbortController === "function" ? new AbortController() : null;
+    this.loadAbort = abort;
+    const isCurrent = () => requestId === this.loadRequestId;
+
+    this.cancelIdleSuspend();
+    this.clearTimers();
+    this.stopAllVoices();
+    // nothing to resume while the new song loads (resume() would start the previous one)
+    this.schedule = null;
+    this.snapshot = {
+      ...this.snapshot,
+      uri,
+      error: undefined,
+      isPlaying: false,
+      positionSec: 0,
+      durationSec: 0,
+      midiNotes: undefined,
+    };
+    this.emit();
 
     try {
-      const response = await fetch(uri);
+      await prepareWebPlaybackSession("web");
+      if (!isCurrent()) {
+        return;
+      }
+      const context = this.ensureContext();
+      if (context.state === "suspended") {
+        await context.resume();
+      }
+      if (!isCurrent()) {
+        return;
+      }
+      const response = await fetch(uri, abort ? { signal: abort.signal } : undefined);
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
+      assertMidiResponseSize(response);
       const bytes = new Uint8Array(await response.arrayBuffer());
+      if (!isCurrent()) {
+        return;
+      }
       const schedule = buildMidiSchedule(bytes);
       this.schedule = schedule;
       this.snapshot = {
@@ -361,6 +463,10 @@ export class WebMidiEngine {
       this.startTicker();
       this.emit();
     } catch (error) {
+      if (!isCurrent()) {
+        // stopped or replaced while loading: the cancelled download is not a failure
+        return;
+      }
       this.schedule = null;
       this.snapshot = {
         ...this.snapshot,
@@ -371,6 +477,10 @@ export class WebMidiEngine {
       };
       this.emit();
       throw error;
+    } finally {
+      if (this.loadAbort === abort) {
+        this.loadAbort = null;
+      }
     }
   }
 
@@ -389,15 +499,22 @@ export class WebMidiEngine {
     this.stopAllVoices();
     this.snapshot = { ...this.snapshot, isPlaying: false, positionSec };
     this.emit();
+    this.scheduleIdleSuspend();
   }
 
   async resume() {
     if (!this.context || this.snapshot.isPlaying || !this.schedule) {
       return;
     }
+    this.cancelIdleSuspend();
+    const schedule = this.schedule;
     await prepareWebPlaybackSession("web");
     if (this.context.state === "suspended") {
       await this.context.resume();
+    }
+    if (this.schedule !== schedule || this.snapshot.isPlaying) {
+      // another song or another resume came first while the audio device woke up
+      return;
     }
     this.snapshot = { ...this.snapshot, isPlaying: true };
     this.scheduleFromPosition(this.snapshot.positionSec);
@@ -406,6 +523,7 @@ export class WebMidiEngine {
   }
 
   async stop() {
+    this.cancelLoad();
     this.clearTimers();
     this.stopAllVoices();
     this.snapshot = {
@@ -414,6 +532,7 @@ export class WebMidiEngine {
       positionSec: 0,
     };
     this.emit();
+    this.scheduleIdleSuspend();
   }
 
   async seek(positionSec: number) {
@@ -518,6 +637,14 @@ export class WebMidiEngine {
     listener(this.snapshot);
     return () => {
       this.listeners.delete(listener);
+    };
+  }
+
+  /** The position at every frame (for the pitch guide); subscribe() hears it a few times a second. */
+  subscribePosition(listener: (positionSec: number) => void) {
+    this.positionListeners.add(listener);
+    return () => {
+      this.positionListeners.delete(listener);
     };
   }
 

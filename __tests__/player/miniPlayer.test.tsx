@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 import { StyleSheet } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -294,6 +294,36 @@ describe("MiniPlayer", () => {
 
     expect(screen.getByTestId("mini-player-midi-pitch-guide")).toBeTruthy();
     expect(screen.getByTestId("mini-player-midi-pitch-bar-0")).toBeTruthy();
+  });
+
+  it("moves the pitch guide with every frame of the player, without new props", async () => {
+    const props = baseProps();
+    props.midiNotes = [{ noteNumber: 60, startSec: 12, endSec: 13 }];
+    let tell: (positionSec: number) => void = () => {};
+    const subscribeMidiPosition = jest.fn((listener: (positionSec: number) => void) => {
+      tell = listener;
+      return () => {};
+    });
+    await renderPlayer(<MiniPlayer {...props} isExpanded subscribeMidiPosition={subscribeMidiPosition} />);
+    const barLeft = () => StyleSheet.flatten(screen.getByTestId("mini-player-midi-pitch-bar-0").props.style).left;
+    // at 10 s the window is 9-15 s: the note at 12 s is halfway in
+    expect(barLeft()).toBe("50%");
+
+    await act(async () => {
+      tell(11.5);
+    });
+
+    expect(subscribeMidiPosition).toHaveBeenCalled();
+    // at 11.5 s the window is 10.5-16.5 s
+    expect(barLeft()).toBe("25%");
+  });
+
+  it("shows a notice about what plays (not an error) in place of the source line", async () => {
+    const props = baseProps();
+    await renderPlayer(<MiniPlayer {...props} isExpanded={false} noticeMessage="この端末ではピアノを再生できないため、歌を流しています。" />);
+
+    expect(screen.getByTestId("mini-player-notice")).toHaveTextContent("この端末ではピアノを再生できないため、歌を流しています。");
+    expect(screen.queryByTestId("mini-player-error")).toBeNull();
   });
 
   it("does not render midi pitch guide without midi notes", async () => {

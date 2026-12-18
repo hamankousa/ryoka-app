@@ -66,6 +66,8 @@ type Props = {
   canControlTimbre: boolean;
   canControlOctave: boolean;
   midiNotes?: MidiPitchGuideNote[];
+  /** The position at every frame, for the pitch guide only (positionSec comes a few times a second). */
+  subscribeMidiPosition?: (listener: (positionSec: number) => void) => () => void;
   liquidGlassEnabled?: boolean;
   midiGuideLookAheadSec?: number;
   palette?: ThemePalette;
@@ -74,6 +76,8 @@ type Props = {
   creditsText?: string;
   /** Why the song cannot play, for the reader; shown instead of the source line. */
   errorMessage?: string;
+  /** Something to know about what plays (not an error), shown instead of the source line. */
+  noticeMessage?: string;
   lyricsHtml?: string;
   /** Score of the current song as page images; shows the 歌詞｜楽譜 switch when there is one. */
   scorePages?: string[];
@@ -254,12 +258,14 @@ export function MiniPlayer({
   canControlTimbre,
   canControlOctave,
   midiNotes,
+  subscribeMidiPosition,
   midiGuideLookAheadSec = 5,
   palette = getThemePalette("light"),
   resolvedTheme = "light",
   yearLabel,
   creditsText,
   errorMessage,
+  noticeMessage,
   lyricsHtml,
   scorePages,
   scoreOfflinePdf,
@@ -525,6 +531,10 @@ export function MiniPlayer({
                   <Text numberOfLines={1} style={[styles.miniSub, { color: palette.danger }]} testID="mini-player-error">
                     {errorMessage}
                   </Text>
+                ) : noticeMessage ? (
+                  <Text numberOfLines={1} style={[styles.miniSub, { color: palette.textSecondary }]} testID="mini-player-notice">
+                    {noticeMessage}
+                  </Text>
                 ) : (
                   <Text numberOfLines={1} style={[styles.miniSub, { color: palette.textSecondary }]}>
                     {[sourceDisplay(sourceLabel), yearLabel].filter(Boolean).join(" · ")}
@@ -614,11 +624,12 @@ export function MiniPlayer({
               <View style={styles.topCenter}>
                 <Text style={[styles.topEyebrow, { color: NP.sub }]}>{errorMessage ? "再生できません" : "再生中"}</Text>
                 <Text
-                  numberOfLines={errorMessage ? 2 : 1}
+                  numberOfLines={errorMessage || noticeMessage ? 2 : 1}
                   style={[styles.topLabel, { color: NP.text }]}
-                  testID={errorMessage ? "now-playing-error" : undefined}
+                  testID={errorMessage ? "now-playing-error" : noticeMessage ? "now-playing-notice" : undefined}
                 >
                   {errorMessage ??
+                    noticeMessage ??
                     [sourceDisplay(sourceLabel) ? `${sourceDisplay(sourceLabel)}で再生` : "", yearLabel]
                       .filter(Boolean)
                       .join(" · ")}
@@ -955,6 +966,7 @@ export function MiniPlayer({
                 <MidiPitchGuide
                   notes={midiNotes}
                   positionSec={positionSec}
+                  subscribePosition={subscribeMidiPosition}
                   durationSec={durationSec}
                   lookAheadSec={midiGuideLookAheadSec}
                   palette={sheetPalette}

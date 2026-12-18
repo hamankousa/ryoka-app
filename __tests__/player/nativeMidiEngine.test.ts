@@ -3,10 +3,16 @@ jest.mock("expo-constants", () => ({
   default: { executionEnvironment: "standalone" },
 }));
 
+jest.mock("expo-file-system/legacy", () => ({
+  getInfoAsync: jest.fn(async () => ({ exists: true, size: 2 * 1024 * 1024 })),
+  readAsStringAsync: jest.fn(async () => ""),
+}));
+
 import { parseMidi, writeMidi } from "midi-file";
 
 import type { RyokaMidiLoadOptions, RyokaMidiStatus } from "../../modules/ryoka-midi";
 import { base64ToBytes } from "../../src/features/player/midiRender";
+import { MIDI_BROKEN_MESSAGE, MIDI_TOO_LARGE_MESSAGE } from "../../src/features/player/midiSafety";
 import { NATIVE_MIDI_UNSUPPORTED_MESSAGE, createNativeMidiEngine } from "../../src/features/player/nativeMidiEngine";
 
 type AnyEvent = Record<string, unknown> & { type: string };
@@ -44,6 +50,7 @@ function createBridge() {
     seek: jest.fn(async (_positionMs: number) => status),
     setLoop: jest.fn(async (_loop: boolean) => status),
     getStatus: jest.fn(async () => status),
+    unload: jest.fn(async () => status),
     setNowPlaying: jest.fn(async (_title: string, _artist: string) => {}),
     addListener: jest.fn((_name: "onStatus", listener: (next: RyokaMidiStatus) => void) => {
       statusListener = listener;
@@ -365,5 +372,103 @@ describe("native MIDI engine", () => {
     await engine.play("https://example.com/a.midi");
 
     expect(readBytes).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends up paused after pause, play, pause tapped quickly (the player has not answered yet)", async () => {
+    const { engine, bridge } = setup();
+    await engine.play("https://example.com/a.midi");
+
+    const taps = [engine.pause()];
+    expect(engine.getSnapshot().isPlaying).toBe(false);
+    taps.push(engine.resume());
+    // already "playing", so the next tap pauses instead of asking for a second resume
+    expect(engine.getSnapshot().isPlaying).toBe(true);
+    taps.push(engine.pause());
+    await Promise.all(taps);
+
+    expect(bridge.resume).toHaveBeenCalledTimes(1);
+    expect(bridge.pause).toHaveBeenCalledTimes(2);
+    const order = (fn: jest.Mock, index: number) => fn.mock.invocationCallOrder[index];
+    expect(order(bridge.resume, 0)).toBeLessThan(order(bridge.pause, 1));
+    expect(engine.getSnapshot().isPlaying).toBe(false);
+  });
+
+  it("does not resume twice, and ignores the player's reports while a pause is on its way", async () => {
+    const { engine, bridge, emitStatus } = setup();
+    await engine.play("https://example.com/a.midi");
+    let finishPause: () => void = () => {};
+    bridge.pause.mockImplementationOnce(
+      () => new Promise((resolve) => (finishPause = () => resolve({ isLoaded: true, isPlaying: false, positionMs: 0, durationMs: 2000, ended: false }))),
+    );
+
+    const pausing = engine.pause();
+    await Promise.resolve();
+    // a report sent before the pause arrives late: still "playing"
+    emitStatus({ isPlaying: true, positionMs: 300 });
+    expect(engine.getSnapshot().isPlaying).toBe(false);
+    finishPause();
+    await pausing;
+
+    await Promise.all([engine.resume(), engine.resume()]);
+    expect(bridge.resume).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the player free the song when another kind of playback takes over", async () => {
+    const { engine, bridge, readBytes } = setup();
+    await engine.play("https://example.com/a.midi");
+
+    await engine.unload();
+    expect(bridge.unload).toHaveBeenCalledTimes(1);
+    expect(engine.getSnapshot().isPlaying).toBe(false);
+
+    // nothing left to resume; playing the song again loads it again
+    await engine.resume();
+    expect(bridge.resume).not.toHaveBeenCalled();
+    await engine.play("https://example.com/a.midi");
+    expect(readBytes).toHaveBeenCalledTimes(2);
+    expect(bridge.load).toHaveBeenCalledTimes(2);
+  });
+
+  it("tells the whole player the position a few times a second, the pitch guide at every tick", async () => {
+    const { engine, advance } = setup();
+    await engine.play("https://example.com/a.midi");
+    let updates = 0;
+    let positions = 0;
+    engine.subscribe(() => {
+      updates += 1;
+    });
+    engine.subscribePosition(() => {
+      positions += 1;
+    });
+    updates = 0;
+
+    for (let tick = 0; tick < 125; tick += 1) {
+      advance(8);
+      jest.advanceTimersByTime(8);
+    }
+
+    expect(updates).toBeGreaterThanOrEqual(10);
+    expect(updates).toBeLessThanOrEqual(15);
+    expect(positions).toBeGreaterThanOrEqual(50);
+  });
+
+  it("refuses a broken song file with a message for the reader", async () => {
+    const fake = createBridge();
+    const engine = createNativeMidiEngine({
+      bridge: fake.bridge,
+      readBytes: async () => new Uint8Array([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, 1, 1, 0xe0, 0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 9, 0x8f, 0xff, 0xff, 0xff, 0x7f, 0x90, 60, 90, 0]),
+    });
+
+    await expect(engine.play("https://example.com/a.midi")).rejects.toThrow(MIDI_BROKEN_MESSAGE);
+    expect(fake.bridge.load).not.toHaveBeenCalled();
+  });
+
+  it("does not read a saved song file that is far too big", async () => {
+    const fake = createBridge();
+    const engine = createNativeMidiEngine({ bridge: fake.bridge });
+    const fileSystem = require("expo-file-system/legacy") as { readAsStringAsync: jest.Mock };
+
+    await expect(engine.play("file:///data/songs/a.midi")).rejects.toThrow(MIDI_TOO_LARGE_MESSAGE);
+    expect(fileSystem.readAsStringAsync).not.toHaveBeenCalled();
   });
 });

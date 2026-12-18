@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ResolvedThemeMode } from "../../domain/appSettings";
@@ -8,23 +8,38 @@ import { ThemePalette, getThemePalette } from "../../domain/themePalette";
 type Props = {
   notes: MidiPitchGuideNote[];
   positionSec: number;
+  /**
+   * The position at every frame. The guide follows it on its own, so the rest of the player
+   * (which hears positionSec a few times a second) is not redrawn that often.
+   */
+  subscribePosition?: (listener: (positionSec: number) => void) => () => void;
   durationSec?: number;
   lookAheadSec?: number;
   palette?: ThemePalette;
   resolvedTheme?: ResolvedThemeMode;
 };
 
-export function MidiPitchGuide({
+export const MidiPitchGuide = memo(function MidiPitchGuide({
   notes,
   positionSec,
+  subscribePosition,
   durationSec,
   lookAheadSec,
   palette = getThemePalette("light"),
   resolvedTheme = "light",
 }: Props) {
+  const [livePositionSec, setLivePositionSec] = useState<number | null>(null);
+  useEffect(() => {
+    if (!subscribePosition) {
+      setLivePositionSec(null);
+      return undefined;
+    }
+    return subscribePosition(setLivePositionSec);
+  }, [subscribePosition]);
+  const shownPositionSec = livePositionSec ?? positionSec;
   const frame = useMemo(
-    () => buildMidiPitchGuideFrame(notes, positionSec, { durationSec, lookAheadSec }),
-    [durationSec, lookAheadSec, notes, positionSec]
+    () => buildMidiPitchGuideFrame(notes, shownPositionSec, { durationSec, lookAheadSec }),
+    [durationSec, lookAheadSec, notes, shownPositionSec]
   );
   const isDark = resolvedTheme === "dark";
   if (notes.length === 0) {
@@ -61,7 +76,7 @@ export function MidiPitchGuide({
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   bar: {

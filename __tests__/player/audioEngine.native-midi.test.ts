@@ -85,6 +85,7 @@ function createNativeMidiStub({ supported }: { supported: boolean }) {
         loopEnabled: boolean;
       }) => void)
     | null = null;
+  let positionListener: ((positionSec: number) => void) | null = null;
   const emit = (patch: Record<string, unknown>) => {
     if (!listener) {
       return;
@@ -117,6 +118,9 @@ function createNativeMidiStub({ supported }: { supported: boolean }) {
     stop: jest.fn(async () => {
       emit({ isPlaying: false, positionSec: 0 });
     }),
+    unload: jest.fn(async () => {
+      emit({ isPlaying: false, positionSec: 0 });
+    }),
     seek: jest.fn(async (positionSec: number) => {
       emit({ positionSec });
     }),
@@ -135,6 +139,13 @@ function createNativeMidiStub({ supported }: { supported: boolean }) {
     setDrumMode: jest.fn(async (drumMode: string) => {
       emit({ drumMode });
     }),
+    subscribePosition: jest.fn((next: (positionSec: number) => void) => {
+      positionListener = next;
+      return () => {
+        positionListener = null;
+      };
+    }),
+    emitPosition: (positionSec: number) => positionListener?.(positionSec),
     subscribe: jest.fn(
       (
         next: (snapshot: {
@@ -420,5 +431,87 @@ describe("AudioEngine mp3 playback (expo-audio)", () => {
     // a new attempt starts clean
     await engine.play("https://example.com/m45.mp3");
     expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, error: undefined });
+  });
+});
+
+/** Lets the awaits that are already resolved run. */
+async function settle() {
+  for (let step = 0; step < 20; step += 1) {
+    await Promise.resolve();
+  }
+}
+
+describe("AudioEngine when choices come quickly one after another", () => {
+  it("plays the piano when it was chosen while the sung track was still getting ready", async () => {
+    const { setAudioModeAsync } = require("expo-audio");
+    const callsBefore = setAudioModeAsync.mock.calls.length;
+    let audioModeReady: () => void = () => {};
+    setAudioModeAsync.mockImplementationOnce(() => new Promise<void>((resolve) => (audioModeReady = resolve)));
+    const nativeMidi = createNativeMidiStub({ supported: true });
+    const engine = new AudioEngine({ webMidi: createWebMidiStub() as any, nativeMidi: nativeMidi as any });
+    const playersBefore = mockPlayers.length;
+
+    const sung = engine.play("https://example.com/m45.mp3");
+    await settle();
+    // the sung track is waiting for the audio mode
+    expect(setAudioModeAsync).toHaveBeenCalledTimes(callsBefore + 1);
+    await engine.play("https://example.com/m45.midi");
+    audioModeReady();
+    await sung;
+
+    // the sung track never started, and the piano was not stopped by it
+    expect(mockPlayers.length).toBe(playersBefore);
+    expect(nativeMidi.unload).not.toHaveBeenCalled();
+    expect(engine.getSnapshot()).toMatchObject({ backend: "native-midi", isPlaying: true, uri: "https://example.com/m45.midi" });
+  });
+
+  it("plays the sung track when it was chosen while the piano was still loading", async () => {
+    const nativeMidi = createNativeMidiStub({ supported: true });
+    let pianoLoaded: () => void = () => {};
+    nativeMidi.play.mockImplementationOnce(() => new Promise<void>((resolve) => (pianoLoaded = resolve)));
+    const engine = new AudioEngine({ webMidi: createWebMidiStub() as any, nativeMidi: nativeMidi as any });
+
+    const piano = engine.play("https://example.com/m45.midi");
+    await settle();
+    expect(nativeMidi.play).toHaveBeenCalledTimes(1);
+    await engine.play("https://example.com/m45.mp3");
+    pianoLoaded();
+    await piano;
+
+    expect(nativeMidi.unload).toHaveBeenCalled();
+    expect(engine.getSnapshot()).toMatchObject({ backend: "expo", isPlaying: true, uri: "https://example.com/m45.mp3" });
+  });
+});
+
+describe("AudioEngine pitch guide position", () => {
+  it("passes on every frame of the playing MIDI player, and only of that one", async () => {
+    const nativeMidi = createNativeMidiStub({ supported: true });
+    const engine = new AudioEngine({ webMidi: createWebMidiStub() as any, nativeMidi: nativeMidi as any });
+    const heard: number[] = [];
+    engine.subscribePosition((positionSec) => heard.push(positionSec));
+
+    await engine.play("https://example.com/m45.midi");
+    nativeMidi.emitPosition(1.25);
+    expect(heard[heard.length - 1]).toBe(1.25);
+
+    await engine.play("https://example.com/m45.mp3");
+    nativeMidi.emitPosition(3);
+    expect(heard).not.toContain(3);
+  });
+
+  it("keeps the notes of only the last few songs in memory", () => {
+    const engine = new AudioEngine({ webMidi: createWebMidiStub() as any, nativeMidi: createNativeMidiStub({ supported: true }) as any });
+    const internals = engine as unknown as {
+      rememberMidiNotes(uri: string, notes: unknown[]): void;
+      midiNotesCache: Map<string, unknown>;
+    };
+
+    for (let index = 0; index < 20; index += 1) {
+      internals.rememberMidiNotes(`https://example.com/${index}.midi`, []);
+    }
+
+    expect(internals.midiNotesCache.size).toBeLessThanOrEqual(8);
+    expect(internals.midiNotesCache.has("https://example.com/19.midi")).toBe(true);
+    expect(internals.midiNotesCache.has("https://example.com/0.midi")).toBe(false);
   });
 });
