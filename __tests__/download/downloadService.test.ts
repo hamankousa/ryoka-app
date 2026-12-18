@@ -327,6 +327,52 @@ describe("downloadService", () => {
     expect(meta?.error).toContain("中断");
   });
 
+  it("records a new job after a restart, although the last run's job had a bigger number", async () => {
+    // job numbers start again from 1 with each start of the app
+    const offlineRepo = createOfflineRepoStub();
+    const historyStorage = createHistoryStorageStub({
+      songs: {
+        m45: {
+          songId: "m45",
+          jobId: "m45-37",
+          status: "failed",
+          progress: 30,
+          updatedAt: "2026-02-17T01:00:00Z",
+          attempts: 1,
+          error: "ファイルを取得できませんでした（HTTP 503）。",
+        },
+      },
+    });
+    const manager = createDownloadManager({
+      statusEmitMs: 0,
+      adapter: {
+        download: async () => ({}),
+        exists: async () => true,
+      },
+      concurrency: 1,
+      retryLimit: 0,
+      sleep: async () => {},
+    });
+    const service = createDownloadService({
+      manager,
+      offlineRepo,
+      historyStorage,
+      now: () => "2026-02-17T02:00:00Z",
+      measureFileSize: async () => 10,
+    });
+
+    const jobId = await service.downloadSong(songFixture());
+    expect(jobId).toBe("m45-1");
+    await waitForSongStatus(service, "m45", ["completed"]);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const meta = await service.getSongDownloadMeta("m45");
+    expect(meta).toMatchObject({ jobId: "m45-1", status: "completed", error: undefined });
+    expect(historyStorage.set).toHaveBeenLastCalledWith(
+      expect.objectContaining({ songs: expect.objectContaining({ m45: expect.objectContaining({ status: "completed" }) }) })
+    );
+  });
+
   it("retries failed songs as a new job", async () => {
     let calls = 0;
     const adapter: DownloadAdapter = {
@@ -579,6 +625,29 @@ describe("downloadService", () => {
 
       await expect(service.downloadSong({ ...songFixture(), id: "../../Library" })).rejects.toThrow("曲の ID");
       expect(offlineRepo.prepareSongPaths).not.toHaveBeenCalled();
+    });
+
+    it("skips a song with a bad id in a bulk download, and still queues the songs after it", async () => {
+      const offlineRepo = createOfflineRepoStub();
+      const service = createDownloadService({
+        manager: createDownloadManager({
+          statusEmitMs: 0,
+          adapter: { download: async () => ({}), exists: async () => true },
+        }),
+        offlineRepo,
+        historyStorage: createHistoryStorageStub(),
+        measureFileSize: async () => 1,
+        getFreeDiskBytes: async () => undefined,
+      });
+
+      const jobIds = await service.downloadSongsBulk([
+        { ...songFixture(), id: "m44" },
+        { ...songFixture(), id: "../../Library" },
+        songFixture(),
+      ]);
+
+      expect(jobIds).toHaveLength(2);
+      expect(offlineRepo.prepareSongPaths.mock.calls.map((call) => call[0])).toEqual(["m44", "m45"]);
     });
 
     it("takes only known file extensions from the URLs", async () => {

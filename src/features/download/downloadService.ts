@@ -584,6 +584,9 @@ export function createDownloadService({
   async function recordSnapshot(snapshot: DownloadSnapshot) {
     await historyReady;
     let changed = false;
+    // Job numbers start again from 1 with each start of the app, so the history's job is
+    // compared by number only while the manager still lists it (it is of this run).
+    const listedJobIds = new Set(snapshot.jobs.map((job) => job.jobId));
     for (const item of snapshot.jobs) {
       // progress alone is kept in memory; only a change of status is worth writing down
       const fingerprint = `${item.status}:${item.attempts}:${item.error ?? ""}`;
@@ -597,7 +600,12 @@ export function createDownloadService({
       lastSnapshotByJob.set(item.jobId, fingerprint);
       // an older job of the song reporting late must not overwrite the newer one's state
       const current = historyData.songs[item.songId];
-      if (current && current.jobId !== item.jobId && jobSequence(current.jobId) > jobSequence(item.jobId)) {
+      if (
+        current &&
+        current.jobId !== item.jobId &&
+        listedJobIds.has(current.jobId) &&
+        jobSequence(current.jobId) > jobSequence(item.jobId)
+      ) {
         continue;
       }
       updateSongMetaFromJob(item);
@@ -605,9 +613,8 @@ export function createDownloadService({
     }
     // jobs the manager no longer lists need no memory here either
     if (lastSnapshotByJob.size > snapshot.jobs.length) {
-      const listed = new Set(snapshot.jobs.map((job) => job.jobId));
       for (const jobId of [...lastSnapshotByJob.keys()]) {
-        if (!listed.has(jobId)) {
+        if (!listedJobIds.has(jobId)) {
           lastSnapshotByJob.delete(jobId);
         }
       }
@@ -696,7 +703,8 @@ export function createDownloadService({
     const targets: SongManifestItem[] = [];
     const songIds = new Set<string>();
     for (const song of songs) {
-      if (songIds.has(song.id)) {
+      // a song that cannot be saved is left out, instead of stopping the songs after it
+      if (songIds.has(song.id) || !isSafeOfflineId(song.id)) {
         continue;
       }
       songIds.add(song.id);
