@@ -21,7 +21,8 @@ import { recentlyPlayedRepository } from "../../features/history/recentlyPlayed"
 import { useSongLibraryState } from "../../features/songs/useSongLibraryState";
 import { useUsableOfflineFiles } from "../../features/download/useUsableOfflineFiles";
 import { resolveScorePages, resolveScoreSource } from "../../features/score/resolveScoreSource";
-import { loadLyricsHtml } from "../../features/lyrics/loadLyricsHtml";
+import { escapeHtmlText } from "../../features/lyrics/sanitizeLyricsInlineHtml";
+import { useLyricsHtml } from "../../features/lyrics/useLyricsHtml";
 import { describePlaybackError } from "../../domain/playbackError";
 import { SongActionSheet } from "../songs/SongActionSheet";
 import { MiniPlayer } from "./MiniPlayer";
@@ -36,7 +37,6 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
   const [playbackSnapshot, setPlaybackSnapshot] = useState<PlaybackSnapshot>(audioEngine.getSnapshot());
   const [playerState, setPlayerState] = useState(getGlobalPlayerState());
   const [isExpanded, setIsExpanded] = useState(false);
-  const [lyricsHtml, setLyricsHtml] = useState<string>("");
   const [menuOpen, setMenuOpen] = useState(false);
   const library = useSongLibraryState();
   const currentSongId = playerState.currentSong?.id;
@@ -79,30 +79,11 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
   // Lyrics for the sheet: the downloaded copy when there is one (so they show offline), else online.
   const currentOfflineEntry = currentSongId ? library.offlineEntries[currentSongId] : undefined;
   const hasOfflineEntry = Boolean(currentOfflineEntry);
-  useEffect(() => {
-    let mounted = true;
-    const song = playerState.currentSong;
-    if (!song) {
-      setLyricsHtml("");
-      return;
-    }
-    loadLyricsHtml(song)
-      .then((html) => {
-        if (mounted) {
-          setLyricsHtml(html);
-        }
-      })
-      .catch((error: unknown) => {
-        if (mounted) {
-          const message = error instanceof Error ? error.message : "歌詞の読み込みに失敗しました。";
-          setLyricsHtml(`<p>${message}</p>`);
-        }
-      });
-    return () => {
-      mounted = false;
-    };
-    // hasOfflineEntry: read again from the saved copy once the song has been downloaded
-  }, [playerState.currentSong, hasOfflineEntry]);
+  // Only ever this song's lyrics: while the next song's lyrics load, the sheet says "loading" instead
+  // of keeping the previous song's. hasOfflineEntry: read again from the saved copy once downloaded.
+  const lyrics = useLyricsHtml(playerState.currentSong, hasOfflineEntry);
+  const lyricsHtml =
+    lyrics.status === "ready" ? lyrics.html : lyrics.status === "error" ? `<p>${escapeHtmlText(lyrics.message)}</p>` : "";
 
   // Score for the 歌詞｜楽譜 switch: page images (the saved ones once downloaded). The PDF is only
   // for a downloaded song without page images, and only iOS can show it. Saved files count only

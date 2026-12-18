@@ -5,8 +5,13 @@ import { Text } from "../../../src/ui/fonts/Text";
 import { WebView } from "react-native-webview";
 
 import { getAvailableAudioSources, SongManifestItem } from "../../../src/domain/manifest";
-import { loadLyricsHtml } from "../../../src/features/lyrics/loadLyricsHtml";
-import { buildStyledLyricsHtml } from "../../../src/features/lyrics/sanitizeLyricsInlineHtml";
+import { lyricsWebViewNavigationProps } from "../../../src/features/lyrics/lyricsWebView";
+import {
+  buildLyricsDocument,
+  buildStyledLyricsHtml,
+  LYRICS_READER_STYLE_ID,
+} from "../../../src/features/lyrics/sanitizeLyricsInlineHtml";
+import { useLyricsHtml } from "../../../src/features/lyrics/useLyricsHtml";
 import { loadSongs } from "../../../src/features/songs/loadSongs";
 import { createManifestRepository } from "../../../src/infra/manifestRepository";
 import { cssFontStack } from "../../../src/domain/appFonts";
@@ -34,6 +39,15 @@ const LYRICS_MAX_WIDTH = 680;
 // Remembered while the app is open, so every song opens at the size the reader chose.
 let lastFontIndex = DEFAULT_FONT_INDEX;
 
+type LoadedSong = {
+  songId: string;
+  song: SongManifestItem | null;
+  allSongs: SongManifestItem[];
+  errorMessage?: string;
+};
+
+const EMPTY_SONGS: SongManifestItem[] = [];
+
 type ReaderColors = { text: string; subText: string; border: string; background: string; fontStack: string };
 
 /**
@@ -59,19 +73,31 @@ ${sel(".verse-label")} { color: ${colors.subText}${imp}; font-size: 0.8em${imp};
 `.trim();
 }
 
-/** Native page CSS: full-page colors and a centered, width-limited column. */
+/**
+ * Native page CSS: full-page colors and a centered, width-limited column. The page holds only the
+ * sanitized lyrics (not the content site's own <style>), so the few rules of that style the reader
+ * CSS does not already set are repeated here, keeping the page looking as it did.
+ */
 function buildNativePageCss(colors: ReaderColors, fontSizePx: number, bottomPadding: number) {
   return `
 html { -webkit-text-size-adjust: 100%; background-color: ${colors.background} !important; }
 body { background-color: ${colors.background} !important; box-sizing: border-box; margin: 0 auto !important; max-width: ${LYRICS_MAX_WIDTH}px; padding: 20px ${PAGE_INSET + 4}px ${bottomPadding}px !important; }
+.song-credits { align-items: start; }
+.song-credits dt { font-weight: 700; }
+.song-credits dd { overflow-wrap: anywhere; }
+.verse-label { letter-spacing: 0.03em; }
 ${buildReaderCss("", colors, fontSizePx, true)}
 `.trim();
 }
 
+/**
+ * Sets the reader CSS on the page. Every style element with the reader id is updated: the page
+ * carries one from the start, and the script run before the page loads may have added another.
+ */
 function buildStyleInjection(css: string) {
-  return `(function(){var id="ryoka-reader-style";var s=document.getElementById(id);if(!s){s=document.createElement("style");s.id=id;(document.head||document.documentElement).appendChild(s);}s.textContent=${JSON.stringify(
+  return `(function(){var id="${LYRICS_READER_STYLE_ID}";var list=document.querySelectorAll('style[id="'+id+'"]');if(list.length===0){var s=document.createElement("style");s.id=id;(document.head||document.documentElement).appendChild(s);list=[s];}for(var i=0;i<list.length;i++){list[i].textContent=${JSON.stringify(
     css
-  )};})();true;`;
+  )};}})();true;`;
 }
 
 function LyricsHtmlOnWeb({ html }: { html: string }) {
@@ -83,54 +109,56 @@ export default function LyricsScreen() {
   const { lyricsFont, textScale } = useAppFonts();
   const bottomInset = useBottomChromeInset();
   const params = useLocalSearchParams<{ songId?: string }>();
-  const [song, setSong] = useState<SongManifestItem | null>(null);
-  const [allSongs, setAllSongs] = useState<SongManifestItem[]>([]);
+  const songId = typeof params.songId === "string" ? params.songId : "";
+  // Kept with the id they belong to, so opening another song never shows this one's title or
+  // lyrics, not even for the first frame before the new song has loaded.
+  const [loaded, setLoaded] = useState<LoadedSong | null>(null);
   const currentSongId = useCurrentSongId();
-  const [lyricsHtml, setLyricsHtml] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
   const [fontIndex, setFontIndex] = useState(lastFontIndex);
   const webViewRef = useRef<ComponentRef<typeof WebView>>(null);
-  const songId = typeof params.songId === "string" ? params.songId : "";
   const fontSizePx = Math.round(LYRICS_FONT_SIZES[fontIndex] * textScale);
 
   useEffect(() => {
     let mounted = true;
 
     async function run() {
-      setErrorMessage(null);
-      setLyricsHtml(null);
-
       try {
         const result = await loadSongs(manifestRepository);
-        const found = result.songs.find((item) => item.id === songId) ?? null;
         if (!mounted) return;
-
-        if (!found) {
-          setErrorMessage("曲が見つかりません。");
-          setSong(null);
-          return;
-        }
-
-        setSong(found);
-        setAllSongs(result.songs);
-        // The saved copy of a downloaded song, else online. Native shows it as HTML text too:
-        // Android's WebView refuses to open the saved file itself.
-        const html = await loadLyricsHtml(found);
-        if (mounted) {
-          setLyricsHtml(html);
-        }
+        const found = result.songs.find((item) => item.id === songId) ?? null;
+        setLoaded(
+          found
+            ? { songId, song: found, allSongs: result.songs }
+            : { songId, song: null, allSongs: [], errorMessage: "曲が見つかりません。" }
+        );
       } catch (error) {
         if (!mounted) return;
-        setErrorMessage(error instanceof Error ? error.message : "歌詞の読み込みに失敗しました。");
+        setLoaded({
+          songId,
+          song: null,
+          allSongs: [],
+          errorMessage: error instanceof Error ? error.message : "歌詞の読み込みに失敗しました。",
+        });
       }
     }
 
+    // a retry shows "loading" again rather than the old error
+    setLoaded((previous) => (previous?.songId === songId && previous.song ? previous : null));
     run();
     return () => {
       mounted = false;
     };
   }, [songId, reloadCount]);
+
+  const current = loaded?.songId === songId ? loaded : null;
+  const song = current?.song ?? null;
+  const allSongs = current?.allSongs ?? EMPTY_SONGS;
+  // The saved copy of a downloaded song, else online. Native shows it as HTML text too:
+  // Android's WebView refuses to open the saved file itself.
+  const lyrics = useLyricsHtml(song, reloadCount);
+  const lyricsHtml = lyrics.status === "ready" ? lyrics.html : null;
+  const errorMessage = current?.errorMessage ?? (lyrics.status === "error" ? lyrics.message : null);
 
   const source = useMemo(() => (lyricsHtml === null ? null : { type: "html" as const, html: lyricsHtml }), [lyricsHtml]);
 
@@ -163,9 +191,18 @@ export default function LyricsScreen() {
     return `${base}<style>${buildReaderCss(".lyrics-root", colors, fontSizePx, false)}</style>`;
   }, [colors, fontSizePx, source]);
 
-  const nativeInjection = useMemo(
-    () => buildStyleInjection(buildNativePageCss(colors, fontSizePx, bottomInset + 32 + PLAY_BAR_SPACE)),
+  const nativePageCss = useMemo(
+    () => buildNativePageCss(colors, fontSizePx, bottomInset + 32 + PLAY_BAR_SPACE),
     [bottomInset, colors, fontSizePx]
+  );
+  const nativeInjection = useMemo(() => buildStyleInjection(nativePageCss), [nativePageCss]);
+  // The page starts with the CSS of the moment; later changes are injected, so changing the size
+  // or theme does not reload the page (which would lose the reader's place).
+  const nativePageCssRef = useRef(nativePageCss);
+  nativePageCssRef.current = nativePageCss;
+  const nativeSource = useMemo(
+    () => (Platform.OS !== "web" && source ? { html: buildLyricsDocument(source.html, nativePageCssRef.current) } : null),
+    [source]
   );
 
   // Re-apply the reader CSS when the size, theme or bottom bar changes (the page itself stays loaded).
@@ -296,7 +333,10 @@ export default function LyricsScreen() {
       <Screen title={title} showBack largeTitle={false} headerRight={headerRight} scroll={false}>
         <WebView
           ref={webViewRef}
-          source={{ html: source.html, baseUrl: song.lyrics.htmlUrl }}
+          // Only the sanitized lyrics, as a page of their own (about:blank): the reader CSS below
+          // is the one script that runs in it, and it cannot open anything.
+          source={nativeSource ?? { html: "" }}
+          {...lyricsWebViewNavigationProps}
           style={[styles.webview, { backgroundColor: palette.screenBackground }]}
           injectedJavaScriptBeforeContentLoaded={nativeInjection}
           injectedJavaScript={nativeInjection}

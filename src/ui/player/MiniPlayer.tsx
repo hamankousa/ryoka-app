@@ -24,6 +24,7 @@ import { SPRING_DEFAULT, SPRING_SHEET, rubberband, shouldDismissByProjection } f
 import { ResolvedThemeMode } from "../../domain/appSettings";
 import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
 import { getThemePalette, ThemePalette } from "../../domain/themePalette";
+import { lyricsWebViewNavigationProps } from "../../features/lyrics/lyricsWebView";
 import { buildStyledLyricsHtml } from "../../features/lyrics/sanitizeLyricsInlineHtml";
 import {
   MAX_TEMPO_RATE,
@@ -739,7 +740,9 @@ export function MiniPlayer({
                         </ScrollView>
                       ) : (
                         <WebView
-                          originWhitelist={["*"]}
+                          // sanitized lyrics only: no script runs and nothing can be opened from it
+                          {...lyricsWebViewNavigationProps}
+                          javaScriptEnabled={false}
                           source={{
                             html: `<meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;padding:8px 4px 40px;background:transparent">${inlineLyricsHtml}</body>`,
                           }}
