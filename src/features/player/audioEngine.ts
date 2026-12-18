@@ -5,6 +5,7 @@ import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
 import { isMidiUrl } from "./audioSource";
 import { createNativeMidiEngine, NativeMidiEngine, NATIVE_MIDI_UNSUPPORTED_MESSAGE } from "./nativeMidiEngine";
 import { buildMidiSchedule } from "./midiParser";
+import { assertMidiResponseSize } from "./midiSafety";
 import { DEFAULT_NATIVE_MIDI_TIMBRE } from "./nativeMidiVoices";
 import { NowPlayingInfo } from "./nowPlayingInfo";
 import { MidiTimbre, WebMidiEngine } from "./webMidiEngine";
@@ -13,6 +14,8 @@ import { DEFAULT_DRUM_MODE, DrumMode, melodyNotesOnly } from "../../domain/midiP
 
 /** How many downloaded songs the web player keeps in memory for seeking. */
 const MAX_WEB_COPIES = 3;
+/** How many songs' notes (for the pitch guide) are kept in memory. */
+const MAX_CACHED_MIDI_NOTES = 8;
 /** How long after a song swap a report that is past the start belongs to the previous song. */
 const STALE_REPORT_WINDOW_MS = 1500;
 
@@ -65,6 +68,7 @@ export class AudioEngine {
     canControlDrums: false,
   };
   private listeners = new Set<(snapshot: PlaybackSnapshot) => void>();
+  private positionListeners = new Set<(positionSec: number) => void>();
   private webMidi: WebMidiEngine;
   private nativeMidi: NativeMidiEngine;
   private activeBackend: BackendType = "expo";
@@ -85,6 +89,18 @@ export class AudioEngine {
   } = {}) {
     this.webMidi = webMidi;
     this.nativeMidi = nativeMidi;
+
+    // the pitch guide hears every frame of the MIDI players; everything else a few times a second
+    this.webMidi.subscribePosition?.((positionSec) => {
+      if (this.activeBackend === "web-midi") {
+        this.emitPosition(positionSec);
+      }
+    });
+    this.nativeMidi.subscribePosition?.((positionSec) => {
+      if (this.activeBackend === "native-midi") {
+        this.emitPosition(positionSec);
+      }
+    });
 
     this.webMidi.subscribe((snapshot) => {
       if (this.activeBackend !== "web-midi") {
@@ -148,6 +164,26 @@ export class AudioEngine {
   private emit() {
     for (const listener of this.listeners) {
       listener(this.snapshot);
+    }
+    this.emitPosition(this.snapshot.positionSec);
+  }
+
+  private emitPosition(positionSec: number) {
+    for (const listener of this.positionListeners) {
+      listener(positionSec);
+    }
+  }
+
+  private isCurrentRequest(requestId: number) {
+    return requestId === this.playRequestId;
+  }
+
+  private rememberMidiNotes(uri: string, notes: MidiPitchGuideNote[]) {
+    this.midiNotesCache.delete(uri);
+    this.midiNotesCache.set(uri, notes);
+    while (this.midiNotesCache.size > MAX_CACHED_MIDI_NOTES) {
+      // a Map keeps the order things were put in: the first is the one used longest ago
+      this.midiNotesCache.delete(this.midiNotesCache.keys().next().value as string);
     }
   }
 
@@ -321,6 +357,7 @@ export class AudioEngine {
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
+    assertMidiResponseSize(response);
     const bytes = new Uint8Array(await response.arrayBuffer());
     const schedule = buildMidiSchedule(bytes);
     return melodyNotesOnly(schedule.notes).map((note) => ({
@@ -337,6 +374,7 @@ export class AudioEngine {
 
     const cached = this.midiNotesCache.get(uri);
     if (cached) {
+      this.rememberMidiNotes(uri, cached);
       if (
         this.activeBackend === backend &&
         this.playRequestId === requestId &&
@@ -351,7 +389,7 @@ export class AudioEngine {
 
     try {
       const midiNotes = await this.readMidiNotes(uri);
-      this.midiNotesCache.set(uri, midiNotes);
+      this.rememberMidiNotes(uri, midiNotes);
       if (this.activeBackend === backend && this.playRequestId === requestId && this.snapshot.uri === uri) {
         this.snapshot = { ...this.snapshot, midiNotes };
         this.emit();
@@ -369,17 +407,26 @@ export class AudioEngine {
 
     this.activeBackend = "web-midi";
     await this.stopExpoSound();
-    await this.nativeMidi.stop();
+    await this.nativeMidi.unload();
+    if (!this.isCurrentRequest(requestId)) {
+      // a newer choice (another song, or the sung track) is already on its way
+      return true;
+    }
     await this.webMidi.setLoopEnabled(this.snapshot.loopEnabled);
     await this.webMidi.setTempo(this.snapshot.tempoRate);
     await this.webMidi.setTimbre(this.snapshot.timbre);
     await this.webMidi.setOctaveShift(this.snapshot.octaveShift);
+    if (!this.isCurrentRequest(requestId)) {
+      return true;
+    }
     await this.webMidi.play(uri);
-    void this.loadMidiNotesForPlayback(uri, requestId, "web-midi");
+    if (this.isCurrentRequest(requestId)) {
+      void this.loadMidiNotesForPlayback(uri, requestId, "web-midi");
+    }
     return true;
   }
 
-  private async useNativeMidiIfNeeded(uri: string, info?: NowPlayingInfo) {
+  private async useNativeMidiIfNeeded(uri: string, requestId: number, info?: NowPlayingInfo) {
     const shouldUseNativeMidi = Platform.OS !== "web" && isMidiUrl(uri);
     if (!shouldUseNativeMidi) {
       return false;
@@ -392,11 +439,17 @@ export class AudioEngine {
     this.activeBackend = "native-midi";
     await this.stopExpoSound();
     await this.webMidi.stop();
+    if (!this.isCurrentRequest(requestId)) {
+      return true;
+    }
     await this.nativeMidi.setLoopEnabled(this.snapshot.loopEnabled);
     await this.nativeMidi.setTempo(this.snapshot.tempoRate);
     await this.nativeMidi.setTimbre(this.snapshot.timbre);
     await this.nativeMidi.setOctaveShift(this.snapshot.octaveShift);
     await this.nativeMidi.setDrumMode(this.snapshot.drumMode);
+    if (!this.isCurrentRequest(requestId)) {
+      return true;
+    }
     // the native engine reads the file itself and reports the notes for the pitch guide
     await this.nativeMidi.play(uri, info);
     return true;
@@ -404,18 +457,26 @@ export class AudioEngine {
 
   /** `info`: the song's name for the lock screen and the playback notification. */
   async play(uri: string, info?: NowPlayingInfo) {
+    // Every await below may let a newer choice in (another song, 歌⇔ピアノ tapped quickly);
+    // from then on this one must not start anything, so that only the last choice sounds.
     const requestId = ++this.playRequestId;
     this.nowPlaying = info;
     await prepareWebPlaybackSession();
+    if (!this.isCurrentRequest(requestId)) {
+      return;
+    }
 
     try {
       if (await this.useWebMidiIfNeeded(uri, requestId)) {
         return;
       }
-      if (await this.useNativeMidiIfNeeded(uri, info)) {
+      if (await this.useNativeMidiIfNeeded(uri, requestId, info)) {
         return;
       }
     } catch (error) {
+      if (!this.isCurrentRequest(requestId)) {
+        return;
+      }
       // e.g. no piano engine on this device: say so instead of failing silently
       this.snapshot = {
         ...this.snapshot,
@@ -428,11 +489,18 @@ export class AudioEngine {
     }
 
     await this.ensureAudioMode();
+    if (!this.isCurrentRequest(requestId)) {
+      return;
+    }
 
     try {
       this.activeBackend = "expo";
       await this.webMidi.stop();
-      await this.nativeMidi.stop();
+      // the piano lets go of its song and synthesizer, not only pauses
+      await this.nativeMidi.unload();
+      if (!this.isCurrentRequest(requestId)) {
+        return;
+      }
 
       // On the phone the player of the previous song is kept and only its file is swapped.
       // Removing it took down the notification that lets Android play in the background, and
@@ -631,6 +699,18 @@ export class AudioEngine {
       this.listeners.delete(listener);
     };
   }
+
+  /**
+   * The position at every frame of a MIDI song, for the pitch guide. subscribe() hears it only a
+   * few times a second, so that the whole player is not redrawn at every frame.
+   */
+  subscribePosition = (listener: (positionSec: number) => void) => {
+    this.positionListeners.add(listener);
+    listener(this.snapshot.positionSec);
+    return () => {
+      this.positionListeners.delete(listener);
+    };
+  };
 
   getSnapshot() {
     return this.snapshot;

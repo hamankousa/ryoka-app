@@ -2,6 +2,7 @@ import { getAvailableAudioSources, SongManifestItem } from "../../domain/manifes
 import { Platform } from "react-native";
 import { downloadService } from "../download/downloadService";
 import { audioEngine } from "./audioEngine";
+import { NATIVE_MIDI_UNSUPPORTED_MESSAGE } from "./nativeMidiEngine";
 import {
   AudioSource,
   createPlayerStore,
@@ -21,7 +22,12 @@ type GlobalPlayerState = {
   /** The songs the player is working through, and where it is in them. */
   queue: SongManifestItem[];
   queueIndex: number;
+  /** Something the listener should know about what plays (e.g. the sung track instead of the piano). */
+  notice?: string;
 };
+
+export const PIANO_UNAVAILABLE_NOTICE = "この端末ではピアノを再生できないため、歌を流しています。";
+export const PIANO_FAILED_NOTICE = "ピアノを再生できなかったため、歌を流しています。";
 
 const playerStore = createPlayerStore();
 /**
@@ -43,6 +49,8 @@ let state: GlobalPlayerState = {
 };
 const listeners = new Set<(snapshot: GlobalPlayerState) => void>();
 let lastAudioSnapshot = audioEngine.getSnapshot();
+/** Every request to play gets a number; one overtaken by a newer request stops where it is. */
+let playGeneration = 0;
 
 function emit() {
   for (const listener of listeners) {
@@ -80,6 +88,7 @@ function syncStateFromStore() {
 }
 
 async function playCurrentFromStore(toggleIfSame: boolean) {
+  const generation = ++playGeneration;
   const store = playerStore.getState();
   if (!store.currentSong) {
     return;
@@ -96,6 +105,10 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
 
   // only saved files that are really there; a missing one is streamed instead
   const offlineFiles = await downloadService.getUsableOfflineFiles(store.currentSong.id);
+  if (generation !== playGeneration) {
+    // 歌⇔ピアノ or another song was chosen meanwhile: only the last choice plays
+    return;
+  }
   const candidates = getPlayableAudioCandidates(
     store.currentSong,
     offlineFiles
@@ -125,15 +138,36 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
   }
 
   let lastError: unknown;
-  for (const uri of candidates) {
+  for (const [index, uri] of candidates.entries()) {
     try {
+      // only the first candidate is the piano; the next one is the sung track instead of it
+      const playsPiano = source === "piano" && index === 0;
       await audioEngine.play(uri, {
         title: store.currentSong.title,
-        artist: store.currentSong.yearLabel ?? (source === "piano" ? "ピアノ" : "歌"),
+        artist: store.currentSong.yearLabel ?? (playsPiano ? "ピアノ" : "歌"),
       });
+      if (generation !== playGeneration) {
+        return;
+      }
+      let notice: string | undefined;
+      if (index > 0 && source === "piano") {
+        // The piano could not play (no piano player on iPhone and in Expo Go) and the sung
+        // track plays instead: show that, rather than "ピアノ" over the singing.
+        playerStore.setSource("vocal");
+        const unsupported = lastError instanceof Error && lastError.message === NATIVE_MIDI_UNSUPPORTED_MESSAGE;
+        if (unsupported) {
+          // this phone cannot play the piano at all: the next songs are chosen as sung ones
+          preferredSource = "vocal";
+        }
+        notice = unsupported ? PIANO_UNAVAILABLE_NOTICE : PIANO_FAILED_NOTICE;
+      }
+      state = { ...state, notice };
       syncStateFromStore();
       return;
     } catch (error) {
+      if (generation !== playGeneration) {
+        return;
+      }
       lastError = error;
     }
   }
@@ -268,6 +302,25 @@ export async function nextGlobal() {
     playerStore.setQueue(store.queue, randomIndex);
     playerStore.setSource(store.source);
     await playCurrentFromStore(false);
+    return;
+  }
+  if (store.queue.length > 0 && store.currentIndex >= store.queue.length - 1) {
+    if (state.loopMode === "playlist") {
+      // repeat all: past the last song comes the first one again
+      playerStore.setQueue(store.queue, 0);
+      playerStore.setSource(store.source);
+      await playCurrentFromStore(false);
+      return;
+    }
+    // Nothing comes after the last song: stop there (as at its natural end), instead of
+    // starting the same song over.
+    const snap = audioEngine.getSnapshot();
+    if (snap.isPlaying) {
+      await audioEngine.pause();
+    }
+    if (snap.durationSec > 0) {
+      await audioEngine.seek(snap.durationSec);
+    }
     return;
   }
   playerStore.next();

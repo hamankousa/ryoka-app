@@ -1,4 +1,10 @@
-import { parseMidi } from "midi-file";
+import {
+  MAX_MIDI_DURATION_SEC,
+  MIDI_TOO_LONG_MESSAGE,
+  MIDI_UNSUPPORTED_MESSAGE,
+  MidiFileError,
+  parseMidiSafely,
+} from "./midiSafety";
 
 type MidiEventLike = {
   deltaTime?: number;
@@ -52,19 +58,26 @@ function createTickToSeconds(points: TempoPoint[], ticksPerBeat: number) {
     startSec[i] = startSec[i - 1] + (points[i].tick - points[i - 1].tick) * secondsPerTick[i - 1];
   }
   return (tick: number) => {
-    let index = points.length - 1;
-    while (index > 0 && points[index].tick > tick) {
-      index -= 1;
+    // the last tempo that starts at or before this tick (binary search: a file may hold thousands)
+    let low = 0;
+    let high = points.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (points[middle].tick <= tick) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
     }
-    return startSec[index] + (tick - points[index].tick) * secondsPerTick[index];
+    return startSec[low] + (tick - points[low].tick) * secondsPerTick[low];
   };
 }
 
 export function buildMidiSchedule(midiBytes: Uint8Array): MidiSchedule {
-  const midi = parseMidi(midiBytes);
+  const midi = parseMidiSafely(midiBytes);
   const ticksPerBeat = midi.header.ticksPerBeat;
   if (!ticksPerBeat || ticksPerBeat <= 0) {
-    throw new Error("Unsupported MIDI timing format");
+    throw new MidiFileError(MIDI_UNSUPPORTED_MESSAGE);
   }
 
   const tickToSeconds = createTickToSeconds(collectTempoPoints(midi.tracks as MidiEventLike[][]), ticksPerBeat);
@@ -116,7 +129,16 @@ export function buildMidiSchedule(midiBytes: Uint8Array): MidiSchedule {
     }
   }
 
-  const durationSec = Math.max(tickToSeconds(maxTick), ...notes.map((note) => note.endSec), 0);
+  // a loop, not Math.max(...notes): spreading a long list overflows the call stack
+  let durationSec = Math.max(tickToSeconds(maxTick), 0);
+  for (const note of notes) {
+    if (note.endSec > durationSec) {
+      durationSec = note.endSec;
+    }
+  }
+  if (!Number.isFinite(durationSec) || durationSec > MAX_MIDI_DURATION_SEC) {
+    throw new MidiFileError(MIDI_TOO_LONG_MESSAGE);
+  }
   return { notes, durationSec };
 }
 

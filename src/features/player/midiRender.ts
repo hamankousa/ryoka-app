@@ -1,6 +1,7 @@
-import { parseMidi, writeMidi } from "midi-file";
+import { writeMidi } from "midi-file";
 
 import { DrumMode, PERCUSSION_CHANNEL, isPercussionNote } from "../../domain/midiPercussion";
+import { MAX_MIDI_VARIABLE_LENGTH, parseMidiSafely } from "./midiSafety";
 
 /**
  * Prepares a song's MIDI file for a player that can only "play this file" (Android's
@@ -37,6 +38,20 @@ type MidiEvent = {
   [key: string]: unknown;
 };
 
+/**
+ * Adds an event `deltaTime` ticks after the previous one. A gap longer than the format can
+ * hold (dropped events add theirs up) is bridged with empty text events: the writer
+ * (midi-file) cannot write larger numbers, and from 2^31 on it never finishes trying.
+ */
+function pushAfter(track: MidiEvent[], deltaTime: number, event: MidiEvent) {
+  let remaining = deltaTime;
+  while (remaining > MAX_MIDI_VARIABLE_LENGTH) {
+    track.push({ deltaTime: MAX_MIDI_VARIABLE_LENGTH, meta: true, type: "text", text: "" });
+    remaining -= MAX_MIDI_VARIABLE_LENGTH;
+  }
+  track.push({ ...event, deltaTime: remaining });
+}
+
 function scaleTempo(microsecondsPerBeat: number, tempoRate: number) {
   const scaled = Math.round(microsecondsPerBeat / tempoRate);
   return Math.min(MAX_MICROSECONDS_PER_BEAT, Math.max(1, scaled));
@@ -64,7 +79,7 @@ function findMelodyChannels(tracks: MidiEvent[][]) {
 }
 
 export function renderMidiForPlayback(midiBytes: Uint8Array, options: MidiRenderOptions): Uint8Array {
-  const midi = parseMidi(midiBytes);
+  const midi = parseMidiSafely(midiBytes);
   const sourceTracks = midi.tracks as unknown as MidiEvent[][];
   const tempoRate = Number.isFinite(options.tempoRate) && options.tempoRate > 0 ? options.tempoRate : 1;
   const semitones = Math.round(options.octaveShift) * 12;
@@ -137,12 +152,12 @@ export function renderMidiForPlayback(midiBytes: Uint8Array, options: MidiRender
         continue;
       }
       const { running: _running, ...rest } = event;
-      track.push({ ...rest, deltaTime: tick - lastKeptTick });
+      pushAfter(track, tick - lastKeptTick, rest as MidiEvent);
       lastKeptTick = tick;
       ended = event.type === "endOfTrack";
     }
     if (!ended) {
-      track.push({ deltaTime: tick - lastKeptTick, meta: true, type: "endOfTrack" });
+      pushAfter(track, tick - lastKeptTick, { deltaTime: 0, meta: true, type: "endOfTrack" });
     }
     // keep the conductor track (first) even when only its end marker is left
     if (track.length > 1 || tracks.length === 0) {

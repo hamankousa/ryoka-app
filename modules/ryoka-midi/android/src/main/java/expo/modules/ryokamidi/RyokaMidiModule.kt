@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.util.Base64
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Queues
@@ -39,13 +40,18 @@ class LoadOptions : Record {
  * so this module only has to load, play, pause, seek and loop.
  *
  * Everything runs on the main thread: MediaPlayer is not thread safe, and its callbacks,
- * the audio focus callbacks and the notification's buttons arrive there too.
+ * the audio focus callbacks and the notification's buttons arrive there too. Only the slow part,
+ * preparing the file for the synthesizer, runs elsewhere (prepareAsync), so the screen does not
+ * freeze ("app not responding") while a song loads.
  * Like the sung tracks (expo-audio with shouldPlayInBackground = true), the piano keeps
  * playing in the background and with the screen off; RyokaMidiPlaybackService keeps the app
  * alive for that and shows the song in a notification with play/pause.
  */
 class RyokaMidiModule : Module() {
   private var player: MediaPlayer? = null
+  /** The next song while it is being prepared, and the app's call waiting for it. */
+  private var preparing: MediaPlayer? = null
+  private var pendingLoad: Promise? = null
   private var ended = false
   private var lastError: String? = null
   private var fileSerial = 0
@@ -71,6 +77,9 @@ class RyokaMidiModule : Module() {
     when (change) {
       AudioManager.AUDIOFOCUS_GAIN -> {
         current.setVolume(1f, 1f)
+        // Only a song that was playing when the call (or other short interruption) began plays
+        // on, also with the app in the background, as the sung tracks and music apps do. A song
+        // paused before it, or paused by the user meanwhile (pause() clears the flag), stays paused.
         if (resumeOnFocusGain) {
           resumeOnFocusGain = false
           current.start()
@@ -115,10 +124,9 @@ class RyokaMidiModule : Module() {
       }
     }
 
-    AsyncFunction("load") { options: LoadOptions ->
-      load(options)
-      updateNotice()
-      status()
+    // Answers once the song is prepared (or could not be).
+    AsyncFunction("load") { options: LoadOptions, promise: Promise ->
+      load(options, promise)
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("pause") {
@@ -183,7 +191,7 @@ class RyokaMidiModule : Module() {
     }
   }
 
-  private fun load(options: LoadOptions) {
+  private fun load(options: LoadOptions, promise: Promise) {
     releasePlayer()
     lastError = null
 
@@ -193,13 +201,15 @@ class RyokaMidiModule : Module() {
     fileSerial += 1
     val file = File(directory, "song-$fileSerial.mid")
 
-    val next = MediaPlayer()
+    var next: MediaPlayer? = null
     try {
       file.writeBytes(Base64.decode(options.midiBase64, Base64.DEFAULT))
-      next.setAudioAttributes(audioAttributes)
-      next.setDataSource(file.absolutePath)
-      next.isLooping = options.loop
-      next.setOnCompletionListener { finished ->
+      val created = MediaPlayer()
+      next = created
+      created.setAudioAttributes(audioAttributes)
+      created.setDataSource(file.absolutePath)
+      created.isLooping = options.loop
+      created.setOnCompletionListener { finished ->
         if (finished === player) {
           ended = true
           abandonFocus()
@@ -208,8 +218,12 @@ class RyokaMidiModule : Module() {
           updateNotice()
         }
       }
-      next.setOnErrorListener { failed, what, extra ->
-        if (failed === player) {
+      created.setOnErrorListener { failed, what, extra ->
+        if (failed === preparing) {
+          failPreparing(
+            CodedException("ERR_RYOKA_MIDI_LOAD", "Could not prepare the MIDI file: MediaPlayer error $what ($extra)", null)
+          )
+        } else if (failed === player) {
           releasePlayer()
           lastError = "MediaPlayer error $what ($extra)"
           sendStatus()
@@ -217,21 +231,61 @@ class RyokaMidiModule : Module() {
         }
         true
       }
-      next.prepare()
-      val startMs = clampPosition(next, options.positionMs)
-      if (startMs > 0) {
-        next.seekTo(startMs)
+      created.setOnPreparedListener { prepared ->
+        if (prepared !== preparing) {
+          return@setOnPreparedListener
+        }
+        val waiting = pendingLoad
+        preparing = null
+        pendingLoad = null
+        try {
+          val startMs = clampPosition(prepared, options.positionMs)
+          if (startMs > 0) {
+            prepared.seekTo(startMs)
+          }
+          player = prepared
+          if (options.autoPlay) {
+            start(prepared)
+          }
+          updateNotice()
+          waiting?.resolve(status())
+        } catch (error: Exception) {
+          releasePlayer()
+          waiting?.reject(CodedException("ERR_RYOKA_MIDI_LOAD", "Could not start the MIDI file: ${error.message}", error))
+        }
       }
+      preparing = created
+      pendingLoad = promise
+      created.prepareAsync()
     } catch (error: Exception) {
-      next.release()
-      file.delete()
-      throw CodedException("ERR_RYOKA_MIDI_LOAD", "Could not load the MIDI file: ${error.message}", error)
+      abortLoad(next, file, promise, CodedException("ERR_RYOKA_MIDI_LOAD", "Could not load the MIDI file: ${error.message}", error))
+    } catch (error: OutOfMemoryError) {
+      // the message is shown as it is (the app shows Japanese messages without change)
+      abortLoad(next, file, promise, CodedException("ERR_RYOKA_MIDI_MEMORY", "メモリが足りないため、ピアノを再生できません。", error))
     }
+  }
 
-    player = next
-    if (options.autoPlay) {
-      start(next)
+  private fun abortLoad(next: MediaPlayer?, file: File, promise: Promise, error: CodedException) {
+    if (next != null && next === preparing) {
+      preparing = null
+      pendingLoad = null
     }
+    next?.let { runCatching { it.release() } }
+    runCatching { file.delete() }
+    promise.reject(error)
+  }
+
+  /** The song being prepared failed: the app's waiting load() gets the error. */
+  private fun failPreparing(error: CodedException) {
+    val failed = preparing ?: return
+    val waiting = pendingLoad
+    preparing = null
+    pendingLoad = null
+    failed.setOnPreparedListener(null)
+    failed.setOnCompletionListener(null)
+    failed.setOnErrorListener(null)
+    runCatching { failed.release() }
+    waiting?.reject(error)
   }
 
   private fun pause() {
@@ -259,6 +313,7 @@ class RyokaMidiModule : Module() {
   }
 
   private fun releasePlayer() {
+    failPreparing(CodedException("ERR_RYOKA_MIDI_CANCELLED", "The MIDI file was replaced or unloaded while it was prepared", null))
     resumeOnFocusGain = false
     ended = false
     val current = player

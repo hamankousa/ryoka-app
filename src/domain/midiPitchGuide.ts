@@ -35,6 +35,54 @@ const DEFAULT_LOOK_AHEAD_SEC = 5;
 const MIN_NOTE_FALLBACK = 60;
 const MIN_VISIBLE_WIDTH_RATIO = 0.006;
 const LANE_HEIGHT_FILL_RATIO = 0.84;
+/** More bars than this in the few seconds on screen cannot be told apart; drawing them only costs. */
+export const MAX_PITCH_GUIDE_BARS = 240;
+
+/** The notes sorted by start, with what every frame needs, worked out once per song. */
+type PitchGuideIndex = {
+  sorted: MidiPitchGuideNote[];
+  /** The longest note: how far before the window a note can start and still reach into it. */
+  maxLengthSec: number;
+  minNote: number;
+  maxNote: number;
+  lastEndSec: number;
+};
+
+const indexCache = new WeakMap<MidiPitchGuideNote[], PitchGuideIndex>();
+
+function indexNotes(notes: MidiPitchGuideNote[]): PitchGuideIndex {
+  const cached = indexCache.get(notes);
+  if (cached) {
+    return cached;
+  }
+  const sorted = notes
+    .filter((note) => Number.isFinite(note.startSec) && Number.isFinite(note.endSec))
+    .sort((a, b) => a.startSec - b.startSec);
+  let maxLengthSec = 0;
+  let lastEndSec = 0;
+  for (const note of sorted) {
+    maxLengthSec = Math.max(maxLengthSec, note.endSec - note.startSec);
+    lastEndSec = Math.max(lastEndSec, note.endSec);
+  }
+  const index: PitchGuideIndex = { sorted, maxLengthSec, lastEndSec, ...readPitchRange(notes) };
+  indexCache.set(notes, index);
+  return index;
+}
+
+/** The first position in `sorted` whose start is at or after `sec`. */
+function firstStartingAtOrAfter(sorted: MidiPitchGuideNote[], sec: number) {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sorted[middle].startSec < sec) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low;
+}
 
 function clampRatio(value: number) {
   if (!Number.isFinite(value)) {
@@ -57,21 +105,12 @@ function sanitizeDuration(durationSec: number | undefined) {
   return durationSec;
 }
 
-function readTrackEndSec(notes: MidiPitchGuideNote[], durationSec: number | undefined) {
+function readTrackEndSec(index: PitchGuideIndex, durationSec: number | undefined) {
   const safeDuration = sanitizeDuration(durationSec);
   if (safeDuration !== null) {
     return safeDuration;
   }
-  if (notes.length === 0) {
-    return null;
-  }
-  let maxEndSec = 0;
-  for (const note of notes) {
-    if (Number.isFinite(note.endSec)) {
-      maxEndSec = Math.max(maxEndSec, note.endSec);
-    }
-  }
-  return maxEndSec > 0 ? maxEndSec : null;
+  return index.lastEndSec > 0 ? index.lastEndSec : null;
 }
 
 function readPitchRange(notes: MidiPitchGuideNote[]) {
@@ -97,7 +136,8 @@ export function buildMidiPitchGuideFrame(
   const lookAheadSec = sanitizeWindow(options.lookAheadSec, DEFAULT_LOOK_AHEAD_SEC);
   const windowDurationSec = lookBehindSec + lookAheadSec;
   const safePositionSec = Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0;
-  const trackEndSec = readTrackEndSec(notes, options.durationSec);
+  const index = indexNotes(notes);
+  const trackEndSec = readTrackEndSec(index, options.durationSec);
   let windowStartSec = Math.max(0, safePositionSec - lookBehindSec);
   let windowEndSec = windowStartSec + windowDurationSec;
   if (trackEndSec !== null && windowEndSec > trackEndSec) {
@@ -105,14 +145,20 @@ export function buildMidiPitchGuideFrame(
     windowStartSec = Math.max(0, windowEndSec - windowDurationSec);
   }
   const visibleWindowDurationSec = Math.max(0.001, windowEndSec - windowStartSec);
-  const { minNote, maxNote } = readPitchRange(notes);
+  const { minNote, maxNote } = index;
   const laneCount = Math.max(1, maxNote - minNote + 1);
   const laneHeightRatio = LANE_HEIGHT_FILL_RATIO / laneCount;
   const lanePaddingRatio = (1 - LANE_HEIGHT_FILL_RATIO) / laneCount / 2;
 
+  // Only the notes near the window are looked at, not the whole song, at every frame.
   const bars: MidiPitchGuideBar[] = [];
-  for (const note of notes) {
-    if (note.endSec <= windowStartSec || note.startSec >= windowEndSec) {
+  const firstCandidate = firstStartingAtOrAfter(index.sorted, windowStartSec - index.maxLengthSec);
+  for (let position = firstCandidate; position < index.sorted.length; position += 1) {
+    const note = index.sorted[position];
+    if (note.startSec >= windowEndSec || bars.length >= MAX_PITCH_GUIDE_BARS) {
+      break;
+    }
+    if (note.endSec <= windowStartSec) {
       continue;
     }
     const clippedStartSec = Math.max(windowStartSec, note.startSec);
