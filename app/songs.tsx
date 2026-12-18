@@ -18,6 +18,8 @@ import { OfflineEntry } from "../src/features/offline/offlineRepo";
 import { audioEngine, PlaybackSnapshot } from "../src/features/player/audioEngine";
 import { AudioSource, createPlayerStore, getPlayableAudioCandidates } from "../src/features/player/playerStore";
 import { MidiTimbre } from "../src/features/player/webMidiEngine";
+import { escapeHtmlText } from "../src/features/lyrics/sanitizeLyricsInlineHtml";
+import { useLyricsHtml } from "../src/features/lyrics/useLyricsHtml";
 import { loadSongs } from "../src/features/songs/loadSongs";
 import { filterSongsByQuery } from "../src/features/songs/searchSongs";
 import {
@@ -61,7 +63,6 @@ export default function SongsScreen() {
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [isPlayerExpanded, setIsPlayerExpanded] = useState(false);
   const [currentSongId, setCurrentSongId] = useState<string | null>(null);
-  const [lyricsHtml, setLyricsHtml] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState("");
   const [liquidGlassEnabled, setLiquidGlassEnabled] = useState(false);
   const [eraFilter, setEraFilter] = useState<EraFilter>("all");
@@ -224,30 +225,10 @@ export default function SongsScreen() {
     });
   }, []);
 
-  useEffect(() => {
-    let mounted = true;
-    async function loadLyricsText() {
-      if (!currentSong) {
-        setLyricsHtml("");
-        return;
-      }
-      try {
-        const response = await fetch(currentSong.lyrics.htmlUrl);
-        const html = await response.text();
-        if (mounted) {
-          setLyricsHtml(html);
-        }
-      } catch {
-        if (mounted) {
-          setLyricsHtml("<p>歌詞の読み込みに失敗しました。</p>");
-        }
-      }
-    }
-    void loadLyricsText();
-    return () => {
-      mounted = false;
-    };
-  }, [currentSong]);
+  // The saved copy once downloaded, never another song's lyrics, and no error page shown as lyrics.
+  const lyrics = useLyricsHtml(currentSong, currentSong ? Boolean(offlineEntries[currentSong.id]) : false);
+  const lyricsHtml =
+    lyrics.status === "ready" ? lyrics.html : lyrics.status === "error" ? `<p>${escapeHtmlText(lyrics.message)}</p>` : "";
 
   const playSongWithSource = async (song: SongManifestItem, source: AudioSource) => {
     const index = songs.findIndex((item) => item.id === song.id);

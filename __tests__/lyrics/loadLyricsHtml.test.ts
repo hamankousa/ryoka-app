@@ -1,5 +1,10 @@
 import { SongManifestItem } from "../../src/domain/manifest";
-import { LYRICS_OFFLINE_MESSAGE, loadLyricsHtml } from "../../src/features/lyrics/loadLyricsHtml";
+import {
+  isLyricsLoadAborted,
+  LYRICS_OFFLINE_MESSAGE,
+  LYRICS_TIMEOUT_MESSAGE,
+  loadLyricsHtml,
+} from "../../src/features/lyrics/loadLyricsHtml";
 
 const song = {
   id: "m45",
@@ -72,5 +77,61 @@ describe("loadLyricsHtml", () => {
         fetchText: online("Not Found", 404),
       }),
     ).rejects.toThrow("（404）");
+  });
+
+  it("gives up on a stalled connection after the time limit, in Japanese", async () => {
+    let seenSignal: AbortSignal | undefined;
+    const pending = loadLyricsHtml(song, {
+      platformOs: "android",
+      getOfflineLyricsPath: async () => undefined,
+      readFile: async () => "",
+      timeoutMs: 20,
+      // never answers, and ignores the signal too
+      fetchText: (_url, init) => {
+        seenSignal = init.signal;
+        return new Promise(() => {});
+      },
+    });
+    await expect(pending).rejects.toThrow(LYRICS_TIMEOUT_MESSAGE);
+    expect(seenSignal?.aborted).toBe(true);
+  });
+
+  it("also gives up when the body never finishes arriving", async () => {
+    await expect(
+      loadLyricsHtml(song, {
+        platformOs: "web",
+        timeoutMs: 20,
+        fetchText: async () => ({ ok: true, status: 200, text: () => new Promise<string>(() => {}) }),
+      }),
+    ).rejects.toThrow(LYRICS_TIMEOUT_MESSAGE);
+  });
+
+  it("stops when the caller no longer wants the lyrics, and says so as an abort", async () => {
+    const controller = new AbortController();
+    let seenSignal: AbortSignal | undefined;
+    const pending = loadLyricsHtml(song, {
+      platformOs: "web",
+      signal: controller.signal,
+      fetchText: (_url, init) => {
+        seenSignal = init.signal;
+        return new Promise(() => {});
+      },
+    });
+    await Promise.resolve();
+    controller.abort();
+    const error = await pending.catch((e: unknown) => e);
+    expect(isLyricsLoadAborted(error)).toBe(true);
+    expect(seenSignal?.aborted).toBe(true);
+  });
+
+  it("does not start when already cancelled", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const fetchText = online("<p>online</p>");
+    const error = await loadLyricsHtml(song, { platformOs: "web", signal: controller.signal, fetchText }).catch(
+      (e: unknown) => e,
+    );
+    expect(isLyricsLoadAborted(error)).toBe(true);
+    expect(fetchText).not.toHaveBeenCalled();
   });
 });

@@ -48,38 +48,56 @@ function openInBrowser(uri: string) {
   void Linking.openURL(uri).catch(() => {});
 }
 
+type LoadedScore = {
+  songId: string;
+  song: SongManifestItem | null;
+  offlineScorePath?: string;
+  offlineScoreImages?: string[];
+  errorMessage?: string;
+};
+
 export default function ScoreScreen() {
   const { palette } = useAppSettings();
   const bottomInset = useBottomChromeInset();
   const params = useLocalSearchParams<{ songId?: string }>();
-  const [song, setSong] = useState<SongManifestItem | null>(null);
-  const [offlineScorePath, setOfflineScorePath] = useState<string | undefined>(undefined);
-  const [offlineScoreImages, setOfflineScoreImages] = useState<string[] | undefined>(undefined);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [zoomPercent, setZoomPercent] = useState<number>(SCORE_ZOOM_DEFAULT);
   const songId = typeof params.songId === "string" ? params.songId : "";
+  // Kept with the id it belongs to, and set in one go once the saved files are known: opening
+  // another song never shows this one's score, nor the new song with the old song's saved files.
+  const [loaded, setLoaded] = useState<LoadedScore | null>(null);
+  const [zoomPercent, setZoomPercent] = useState<number>(SCORE_ZOOM_DEFAULT);
 
   useEffect(() => {
     let mounted = true;
     async function run() {
-      setErrorMessage(null);
       try {
         const result = await loadSongs(manifestRepository);
         if (!mounted) return;
         const found = result.songs.find((item) => item.id === songId) ?? null;
         if (!found) {
-          setErrorMessage("曲が見つかりません。");
+          setLoaded({ songId, song: null, errorMessage: "曲が見つかりません。" });
           return;
         }
-        setSong(found);
-        const offlineEntry = await downloadService.getOfflineEntry(found.id);
+        let offlineEntry: Awaited<ReturnType<typeof downloadService.getOfflineEntry>> = null;
+        try {
+          offlineEntry = await downloadService.getOfflineEntry(found.id);
+        } catch {
+          // an unreadable download record only means the score is shown from online
+        }
         if (mounted) {
-          setOfflineScorePath(offlineEntry?.files.scorePath);
-          setOfflineScoreImages(offlineEntry?.files.scoreImagePaths);
+          setLoaded({
+            songId,
+            song: found,
+            offlineScorePath: offlineEntry?.files.scorePath,
+            offlineScoreImages: offlineEntry?.files.scoreImagePaths,
+          });
         }
       } catch (error) {
         if (!mounted) return;
-        setErrorMessage(error instanceof Error ? error.message : "楽譜の読み込みに失敗しました。");
+        setLoaded({
+          songId,
+          song: null,
+          errorMessage: error instanceof Error ? error.message : "楽譜の読み込みに失敗しました。",
+        });
       }
     }
     run();
@@ -87,6 +105,12 @@ export default function ScoreScreen() {
       mounted = false;
     };
   }, [songId]);
+
+  const current = loaded?.songId === songId ? loaded : null;
+  const song = current?.song ?? null;
+  const offlineScorePath = current?.offlineScorePath;
+  const offlineScoreImages = current?.offlineScoreImages;
+  const errorMessage = current?.errorMessage ?? null;
 
   const sourceUri = useMemo(() => {
     if (!song) return null;
