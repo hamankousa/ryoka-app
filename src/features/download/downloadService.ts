@@ -292,40 +292,54 @@ async function defaultMeasureFileSize(path: string) {
 }
 
 function buildDownloadFiles(song: SongManifestItem, files: OfflineSongPaths): DownloadFile[] {
-  const downloadFiles: DownloadFile[] = [
-    {
+  // Only what the song has: the list leaves out a missing vocal, piano part or score.
+  const downloadFiles: DownloadFile[] = [];
+  if (song.audio.vocalMp3Url) {
+    downloadFiles.push({
       kind: "vocal",
       sourceUrl: song.audio.vocalMp3Url,
       destinationPath: files.vocalAudioPath,
-      sizeBytes: song.audio.sizeBytes,
-      sha256: song.audio.sha256,
-    },
-    {
+      sizeBytes: song.audio.vocalSizeBytes,
+      sha256: song.audio.vocalSha256,
+    });
+  }
+  if (song.audio.pianoMp3Url) {
+    downloadFiles.push({
       kind: "piano",
       sourceUrl: song.audio.pianoMp3Url,
       destinationPath: files.pianoAudioPath,
-    },
-    {
-      kind: "lyrics",
-      sourceUrl: song.lyrics.htmlUrl,
-      destinationPath: files.lyricsPath,
-      sizeBytes: song.lyrics.sizeBytes,
-      sha256: song.lyrics.sha256,
-    },
-    {
+      sizeBytes: song.audio.pianoSizeBytes,
+      sha256: song.audio.pianoSha256,
+    });
+  }
+  downloadFiles.push({
+    kind: "lyrics",
+    sourceUrl: song.lyrics.htmlUrl,
+    destinationPath: files.lyricsPath,
+    sizeBytes: song.lyrics.sizeBytes,
+    sha256: song.lyrics.sha256,
+  });
+  if (song.score.pdfUrl) {
+    downloadFiles.push({
       kind: "score",
       sourceUrl: song.score.pdfUrl,
       destinationPath: files.scorePath,
       sizeBytes: song.score.sizeBytes,
       sha256: song.score.sha256,
-    },
-  ];
+    });
+  }
 
   // the score pages as images too: the only way to show the score offline on Android
   (song.score.imageUrls ?? []).forEach((sourceUrl, index) => {
     const destinationPath = files.scoreImagePaths?.[index];
     if (destinationPath) {
-      downloadFiles.push({ kind: "score", sourceUrl, destinationPath });
+      downloadFiles.push({
+        kind: "score",
+        sourceUrl,
+        destinationPath,
+        sizeBytes: song.score.imageSizeBytes?.[index],
+        sha256: song.score.imageSha256?.[index],
+      });
     }
   });
 
@@ -338,6 +352,8 @@ function buildDownloadFiles(song: SongManifestItem, files: OfflineSongPaths): Do
       kind: "vocal",
       sourceUrl: alternate.mp3Url,
       destinationPath,
+      sizeBytes: alternate.sizeBytes,
+      sha256: alternate.sha256,
     });
   }
 
@@ -363,14 +379,15 @@ async function buildCompletedEntry({
   };
 
   const sizes = compactRecord<number>({
-    vocal: song.audio.sizeBytes ?? measured.vocal,
-    piano: measured.piano,
+    // only the parts the song has (a left-over file of a part it lacks does not count)
+    vocal: song.audio.vocalMp3Url ? song.audio.vocalSizeBytes ?? measured.vocal : undefined,
+    piano: song.audio.pianoMp3Url ? song.audio.pianoSizeBytes ?? measured.piano : undefined,
     lyrics: song.lyrics.sizeBytes ?? measured.lyrics,
-    score: song.score.sizeBytes ?? measured.score,
+    score: song.score.pdfUrl ? song.score.sizeBytes ?? measured.score : undefined,
   }) as OfflineEntry["sizes"];
   const hashes = compactRecord<string>({
-    vocal: song.audio.sha256,
-    piano: song.audio.sha256,
+    vocal: song.audio.vocalSha256,
+    piano: song.audio.pianoSha256,
     lyrics: song.lyrics.sha256,
     score: song.score.sha256,
   }) as OfflineEntry["hashes"];
@@ -494,8 +511,8 @@ export function createDownloadService({
   const downloadSong = async (song: SongManifestItem) => {
     await historyReady;
     const files = await offlineRepo.prepareSongPaths(song.id, {
-      vocalExt: getFileExtension(song.audio.vocalMp3Url, ".mp3"),
-      pianoExt: getFileExtension(song.audio.pianoMp3Url, ".mp3"),
+      vocalExt: getFileExtension(song.audio.vocalMp3Url ?? "", ".mp3"),
+      pianoExt: getFileExtension(song.audio.pianoMp3Url ?? "", ".mp3"),
       vocalAlternateExtById: Object.fromEntries(
         (song.audio.vocalAlternates ?? []).map((alternate) => [
           alternate.id,

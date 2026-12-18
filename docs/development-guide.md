@@ -5,7 +5,7 @@
 ## 1. 目的
 
 - 寮歌の `音源（vocal mp3 / piano midi）` `歌詞（html）` `楽譜（pdf）` を再生・閲覧できる
-- `manifest.json` 更新でアプリ更新なしに曲データを反映できる
+- 曲一覧（`manifest.v2.json`。ryoka-content の `rebuild-manifest.js` で作る）の更新で、アプリ更新なしに曲データを反映できる
 - iOS/Android は曲単位のオフライン保存 + 一括保存に対応する
 
 ## 2. 画面構成

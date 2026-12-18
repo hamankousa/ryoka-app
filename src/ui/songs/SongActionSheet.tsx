@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { Text, TextInput } from "../fonts/Text";
 
-import { SongManifestItem } from "../../domain/manifest";
+import { hasAudioSource, hasScore, SongManifestItem } from "../../domain/manifest";
 import { downloadService } from "../../features/download/downloadService";
 import { playlistRepository } from "../../features/playlists/playlistRepository";
 import { AudioSource } from "../../features/player/playerStore";
@@ -160,12 +160,34 @@ export function SongActionSheet({
 
   const actionGroups: SheetAction[][] = [
     [
-      { key: "vocal", label: "歌で再生", icon: "sourceVocal", testID: "song-action-play-vocal", onPress: () => onPlay(song, "vocal") },
-      { key: "piano", label: "ピアノで再生", icon: "sourcePiano", testID: "song-action-play-piano", onPress: () => onPlay(song, "piano") },
+      // A part the song does not have stays in the list, greyed out with "ありません".
+      {
+        key: "vocal",
+        label: "歌で再生",
+        icon: "sourceVocal",
+        testID: "song-action-play-vocal",
+        onPress: () => onPlay(song, "vocal"),
+        ...(hasAudioSource(song, "vocal") ? {} : { disabled: true, detail: "ありません" }),
+      },
+      {
+        key: "piano",
+        label: "ピアノで再生",
+        icon: "sourcePiano",
+        testID: "song-action-play-piano",
+        onPress: () => onPlay(song, "piano"),
+        ...(hasAudioSource(song, "piano") ? {} : { disabled: true, detail: "ありません" }),
+      },
     ],
     [
       { key: "lyrics", label: "歌詞を見る", icon: "lyrics", testID: "song-action-lyrics", onPress: () => go(`/lyrics/${song.id}`) },
-      { key: "score", label: "楽譜を見る", icon: "score", testID: "song-action-score", onPress: () => go(`/score/${song.id}`) },
+      {
+        key: "score",
+        label: "楽譜を見る",
+        icon: "score",
+        testID: "song-action-score",
+        onPress: () => go(`/score/${song.id}`),
+        ...(hasScore(song) ? {} : { disabled: true, detail: "ありません" }),
+      },
       // Big-screen lyrics (projector / TV) need the browser's fullscreen and vertical writing.
       ...(Platform.OS === "web"
         ? [

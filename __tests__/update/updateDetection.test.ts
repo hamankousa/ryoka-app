@@ -11,8 +11,8 @@ function song(overrides?: Partial<SongManifestItem>): SongManifestItem {
       vocalMp3Url: "v",
       pianoMp3Url: "p",
       defaultSource: "vocal",
-      sizeBytes: 100,
-      sha256: "audio-hash",
+      vocalSizeBytes: 100,
+      vocalSha256: "audio-hash",
     },
     lyrics: {
       htmlUrl: "l",
@@ -99,4 +99,19 @@ describe("hasSongUpdate", () => {
     const base = entry({ sizes: undefined, hashes: undefined });
     expect(hasSongUpdate(target, base)).toBe(false);
   });
+
+  it("compares the piano part too, now that the list gives its size and hash", () => {
+    const base = song();
+    const target = song({ audio: { ...base.audio, pianoSizeBytes: 30, pianoSha256: "piano-hash" } });
+    expect(hasSongUpdate(target, entry({ sizes: { vocal: 100, piano: 30, lyrics: 10, score: 20 } }))).toBe(false);
+    expect(hasSongUpdate(target, entry({ sizes: { vocal: 100, piano: 31, lyrics: 10, score: 20 } }))).toBe(true);
+    expect(hasSongUpdate(target, entry({ hashes: { vocal: "audio-hash", piano: "old-piano" } }))).toBe(true);
+  });
+
+  it("does not report an update for songs saved before the list had hashes, when their sizes match", () => {
+    const base = song();
+    const target = song({ audio: { ...base.audio, pianoSizeBytes: 30, pianoSha256: "piano-hash" } });
+    expect(hasSongUpdate(target, entry({ hashes: undefined, sizes: { vocal: 100, piano: 30, lyrics: 10, score: 20 } }))).toBe(false);
+  });
 });
+

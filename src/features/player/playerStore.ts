@@ -1,7 +1,10 @@
-import { SongManifestItem } from "../../domain/manifest";
+import { hasAudioSource, SongManifestItem } from "../../domain/manifest";
 import { isMidiUrl } from "./audioSource";
 
 export type AudioSource = "vocal" | "piano";
+
+/** Shown when a song has neither a vocal recording nor a piano part. */
+export const NO_AUDIO_MESSAGE = "この曲には音源（歌・ピアノ）がありません。";
 
 export type OfflineAudioEntry = {
   songId: string;
@@ -22,11 +25,30 @@ export type PlayableAudioUrlOptions = {
   platformOs?: string;
 };
 
+/**
+ * The source to play: the one asked for when the song has it, else the other one, else null
+ * (the song has no recording at all).
+ */
+export function resolveAudioSource(song: SongManifestItem, requested: AudioSource): AudioSource | null {
+  if (hasAudioSource(song, requested)) {
+    return requested;
+  }
+  const other: AudioSource = requested === "piano" ? "vocal" : "piano";
+  return hasAudioSource(song, other) ? other : null;
+}
+
+/**
+ * Where to play this source from: the saved copy when there is one, else online. Undefined when
+ * the song has no such source (a saved file of a part the list no longer has is not used).
+ */
 export function getPreferredAudioUrl(
   song: SongManifestItem,
   offline?: OfflineAudioEntry,
   source: AudioSource = song.audio.defaultSource
-) {
+): string | undefined {
+  if (!hasAudioSource(song, source)) {
+    return undefined;
+  }
   if (offline && offline.songId === song.id) {
     if (source === "vocal" && offline.vocalPath) {
       return offline.vocalPath;
@@ -44,17 +66,25 @@ export function getPlayableAudioUrl(
   offline?: OfflineAudioEntry,
   source: AudioSource = song.audio.defaultSource,
   options?: PlayableAudioUrlOptions
-) {
+): string | undefined {
   return getPlayableAudioCandidates(song, offline, source, options)[0];
 }
 
+/**
+ * The URLs to try in order for this source. Empty when the song does not have it: pick another
+ * source first (resolveAudioSource). On phones a piano (MIDI) part that fails falls back to the
+ * vocal recording, when the song has one.
+ */
 export function getPlayableAudioCandidates(
   song: SongManifestItem,
   offline?: OfflineAudioEntry,
   source: AudioSource = song.audio.defaultSource,
   options?: PlayableAudioUrlOptions
-) {
+): string[] {
   const preferred = getPreferredAudioUrl(song, offline, source);
+  if (!preferred) {
+    return [];
+  }
   if (source !== "piano" || !isMidiUrl(preferred)) {
     return [preferred];
   }
@@ -65,7 +95,7 @@ export function getPlayableAudioCandidates(
   }
 
   const fallbackVocal = getPreferredAudioUrl(song, offline, "vocal");
-  if (fallbackVocal === preferred) {
+  if (!fallbackVocal || fallbackVocal === preferred) {
     return [preferred];
   }
 

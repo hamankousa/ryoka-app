@@ -16,6 +16,7 @@ import {
 import { useAppSettings } from "../../features/settings/SettingsContext";
 import { MidiTimbre } from "../../features/player/webMidiEngine";
 import { upcomingQueue } from "../../domain/queue";
+import { getAvailableAudioSources } from "../../domain/manifest";
 import { recentlyPlayedRepository } from "../../features/history/recentlyPlayed";
 import { useSongLibraryState } from "../../features/songs/useSongLibraryState";
 import { resolveScorePages, resolveScoreSource } from "../../features/score/resolveScoreSource";
@@ -198,6 +199,7 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
         onSelectSource={(source) => {
           void selectSourceGlobal(source);
         }}
+        availableSources={playerState.currentSong ? getAvailableAudioSources(playerState.currentSong) : undefined}
         drumMode={playbackSnapshot.drumMode}
         hasDrums={playbackSnapshot.hasDrums}
         canControlDrums={playbackSnapshot.canControlDrums}

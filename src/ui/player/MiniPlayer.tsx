@@ -80,6 +80,8 @@ type Props = {
   /** Downloaded score PDF (phone app), shown instead of the images so it works offline. */
   scoreOfflinePdf?: string;
   onSelectSource: (source: "vocal" | "piano") => void;
+  /** The sources the current song has; the other one is greyed out. Leave out for both. */
+  availableSources?: Array<"vocal" | "piano">;
   isExpanded: boolean;
   onExpand: () => void;
   onCollapse: () => void;
@@ -264,6 +266,7 @@ export function MiniPlayer({
   scorePages,
   scoreOfflinePdf,
   onSelectSource,
+  availableSources,
   isExpanded,
   onExpand,
   onCollapse,
@@ -910,14 +913,17 @@ export function MiniPlayer({
                   />
                   {(["vocal", "piano"] as const).map((source) => {
                     const selected = source === "piano" ? isPiano : !isPiano;
+                    const available = !availableSources || availableSources.includes(source);
+                    const name = source === "vocal" ? "歌" : "ピアノ";
                     return (
                       <Tappable
                         key={source}
                         testID={`mini-player-source-${source}`}
                         accessibilityRole="tab"
-                        accessibilityLabel={source === "vocal" ? "歌で再生" : "ピアノで再生"}
-                        accessibilityState={{ selected }}
-                        style={styles.sourceSegment}
+                        accessibilityLabel={available ? `${name}で再生` : `この曲には${name}がありません`}
+                        accessibilityState={{ selected, disabled: !available }}
+                        disabled={!available}
+                        style={[styles.sourceSegment, !available && styles.sourceUnavailable]}
                         onPress={() => onSelectSource(source)}
                       >
                         <IconifyIcon
@@ -1494,6 +1500,9 @@ const styles = StyleSheet.create({
     gap: 5,
     height: 38,
     justifyContent: "center",
+  },
+  sourceUnavailable: {
+    opacity: 0.35,
   },
   sourceLabel: {
     ...type.subheadline,

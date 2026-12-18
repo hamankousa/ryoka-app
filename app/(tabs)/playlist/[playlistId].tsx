@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Platform, Share, StyleSheet, View } from "react-native";
 import { Text, TextInput } from "../../../src/ui/fonts/Text";
 
-import { SongManifestItem } from "../../../src/domain/manifest";
+import { getAvailableAudioSources, SongManifestItem } from "../../../src/domain/manifest";
 import { Playlist } from "../../../src/domain/playlist";
 import {
   getGlobalPlayerState,
@@ -30,7 +30,7 @@ import { MIN_TOUCH, PAGE_INSET, type } from "../../../src/ui/ios/typography";
 import { LoadingPulse } from "../../../src/ui/loading/LoadingPulse";
 import { openSlides } from "../../../src/ui/slides/openSlides";
 import { SongActionSheet } from "../../../src/ui/songs/SongActionSheet";
-import { usePlayChoice } from "../../../src/ui/songs/PlayChoice";
+import { songPlayTarget, usePlayChoice } from "../../../src/ui/songs/PlayChoice";
 import { SONG_ROW_SEPARATOR_INSET, SongRow } from "../../../src/ui/songs/SongRow";
 
 const manifestRepository = createManifestRepository({});
@@ -173,11 +173,15 @@ export default function PlaylistDetailScreen() {
     }
   };
 
+  // Start from a song that has a recording (songs without one are skipped by the player too).
+  const hasAnyAudio = (song: SongManifestItem | undefined) =>
+    song !== undefined && getAvailableAudioSources(song).length > 0;
+
   const playAll = async (source: AudioSource) => {
     if (!playlist) {
       return;
     }
-    const first = playlist.items.findIndex((item) => songsById.has(item.songId));
+    const first = playlist.items.findIndex((item) => hasAnyAudio(songsById.get(item.songId)));
     if (first < 0) {
       setErrorMessage("再生できる曲がありません。");
       return;
@@ -191,7 +195,7 @@ export default function PlaylistDetailScreen() {
       return;
     }
     const playable = playlist.items
-      .map((item, index) => (songsById.has(item.songId) ? index : -1))
+      .map((item, index) => (hasAnyAudio(songsById.get(item.songId)) ? index : -1))
       .filter((index) => index >= 0);
     if (playable.length === 0) {
       setErrorMessage("再生できる曲がありません。");
@@ -405,7 +409,7 @@ export default function PlaylistDetailScreen() {
                 isPlaying={library.isPlaying}
                 downloadMark={library.getDownloadMark(song)}
                 onPress={() =>
-                  playChoice.ask({ title: song.title, songId: song.id }, (source) => void playAt(index, source))
+                  playChoice.ask(songPlayTarget(song), (source) => void playAt(index, source))
                 }
                 onMore={() => setMenuIndex(index)}
               />

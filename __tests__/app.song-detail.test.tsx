@@ -124,4 +124,36 @@ describe("SongDetailScreen", () => {
 
     expect(await screen.findByTestId("playlist-add-target-p1")).toBeTruthy();
   });
+
+  it("shows which parts the song lacks and does not offer them", async () => {
+    const { loadSongs } = require("../src/features/songs/loadSongs");
+    const { playSongWithQueue } = require("../src/features/player/globalPlayer");
+    playSongWithQueue.mockClear();
+    loadSongs.mockResolvedValueOnce({
+      version: "1",
+      songs: [
+        {
+          id: "m45",
+          title: "都ぞ弥生",
+          updatedAt: "2026-02-17T00:00:00Z",
+          audio: { pianoMp3Url: "https://example.com/piano.midi", defaultSource: "piano" },
+          lyrics: { htmlUrl: "https://example.com/lyrics.html" },
+          score: {},
+        },
+      ],
+    });
+    const SongDetailScreen = require("../app/(tabs)/song/[songId]").default;
+    await render(<SongDetailScreen />);
+
+    await screen.findByText("都ぞ弥生");
+    expect(screen.getByTestId("song-detail-missing-audio").props.children).toBe("この曲には歌の音源がありません。");
+    expect(screen.getByLabelText("歌はありません")).toBeTruthy();
+    expect(screen.getByText("ありません")).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("song-detail-play-vocal"));
+    expect(playSongWithQueue).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByTestId("song-detail-play-piano"));
+    await waitFor(() => expect(playSongWithQueue).toHaveBeenCalledTimes(1));
+  });
 });
+

@@ -64,4 +64,24 @@ describe("SongActionSheet", () => {
     await fireEvent.press(screen.getByTestId("song-action-delete-download-confirm"));
     expect(downloadService.deleteSong).toHaveBeenCalledWith("m45");
   });
+
+  it("greys out what the song does not have and says so", async () => {
+    const onPlay = jest.fn();
+    const pianoOnly = {
+      ...song,
+      id: "r03",
+      audio: { pianoMp3Url: "p.mid", defaultSource: "piano" as const },
+      score: {},
+    };
+    await render(<SongActionSheet song={pianoOnly} onClose={jest.fn()} onPlay={onPlay} />);
+
+    expect(screen.getAllByText("ありません")).toHaveLength(2);
+    await fireEvent.press(screen.getByTestId("song-action-play-vocal"));
+    await fireEvent.press(screen.getByTestId("song-action-score"));
+    expect(onPlay).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByTestId("song-action-play-piano"));
+    expect(onPlay).toHaveBeenCalledWith(pianoOnly, "piano");
+  });
 });
+

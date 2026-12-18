@@ -4,7 +4,7 @@ import { Platform, StyleSheet, View } from "react-native";
 import { Text } from "../../../src/ui/fonts/Text";
 import { WebView } from "react-native-webview";
 
-import { SongManifestItem } from "../../../src/domain/manifest";
+import { getAvailableAudioSources, SongManifestItem } from "../../../src/domain/manifest";
 import { loadLyricsHtml } from "../../../src/features/lyrics/loadLyricsHtml";
 import { buildStyledLyricsHtml } from "../../../src/features/lyrics/sanitizeLyricsInlineHtml";
 import { loadSongs } from "../../../src/features/songs/loadSongs";
@@ -18,7 +18,6 @@ import { PAGE_INSET, type } from "../../../src/ui/ios/typography";
 import { LoadingPulse } from "../../../src/ui/loading/LoadingPulse";
 import { openSlides } from "../../../src/ui/slides/openSlides";
 import * as globalPlayer from "../../../src/features/player/globalPlayer";
-import { AudioSource } from "../../../src/features/player/playerStore";
 import { IconifyIcon } from "../../../src/ui/icons/IconifyIcon";
 import { Material } from "../../../src/ui/ios/Material";
 import { Tappable } from "../../../src/ui/ios/Tappable";
@@ -185,12 +184,14 @@ export default function LyricsScreen() {
   const title = song?.title ?? "歌詞";
 
   // Start the song right from its lyrics (hidden once it is the song in the player).
+  // Only the sources the song has; no bar for a song without any recording.
+  const playSources = song ? getAvailableAudioSources(song) : [];
   const playBar =
-    song && currentSongId !== song.id ? (
+    song && currentSongId !== song.id && playSources.length > 0 ? (
       <View pointerEvents="box-none" style={[styles.playBarWrap, { bottom: bottomInset + 10 }]}>
         <View style={styles.playBarShadow}>
           <Material style={[styles.playBar, { borderColor: palette.separator }]} testID="lyrics-play-bar">
-            {(["vocal", "piano"] as AudioSource[]).map((source) => (
+            {playSources.map((source) => (
               <Tappable
                 key={source}
                 testID={`lyrics-play-${source}`}

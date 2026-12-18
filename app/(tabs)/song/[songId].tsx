@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { Text } from "../../../src/ui/fonts/Text";
 
-import { SongManifestItem } from "../../../src/domain/manifest";
+import { hasAudioSource, hasScore, SongManifestItem } from "../../../src/domain/manifest";
 import { downloadService, SongDownloadMeta } from "../../../src/features/download/downloadService";
 import { downloadStatusKey, getSongDownloadState } from "../../../src/features/download/downloadState";
 import { OfflineEntry } from "../../../src/features/offline/offlineRepo";
@@ -59,18 +59,25 @@ type PlayButtonProps = {
   filled: boolean;
   onPress: () => void;
   testID: string;
+  disabled?: boolean;
 };
 
 /** Wide 50pt button pair under the artwork, like Apple Music's 再生 / シャッフル. */
-function PlayButton({ label, accessibilityLabel, icon, filled, onPress, testID }: PlayButtonProps) {
+function PlayButton({ label, accessibilityLabel, icon, filled, onPress, testID, disabled = false }: PlayButtonProps) {
   const { palette } = useAppSettings();
   const foreground = filled ? palette.onAccent ?? "#FFFFFF" : palette.accent;
   return (
     <Tappable
       testID={testID}
       accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
       feedback="scale"
-      style={[styles.playButton, { backgroundColor: filled ? palette.accent : palette.surfaceStrong }]}
+      style={[
+        styles.playButton,
+        { backgroundColor: filled ? palette.accent : palette.surfaceStrong },
+        disabled && styles.playButtonDisabled,
+      ]}
       onPress={onPress}
     >
       <IconifyIcon name={icon} size={20} color={foreground} />
@@ -203,6 +210,8 @@ export default function SongDetailScreen() {
   }
 
   const credits = song.credits && song.credits.length > 0 ? song.credits.join(" / ") : null;
+  const hasVocal = hasAudioSource(song, "vocal");
+  const hasPiano = hasAudioSource(song, "piano");
   const isWeb = Platform.OS === "web";
 
   return (
@@ -224,20 +233,31 @@ export default function SongDetailScreen() {
         <PlayButton
           testID="song-detail-play-vocal"
           label="再生"
-          accessibilityLabel="歌で再生"
+          accessibilityLabel={hasVocal ? "歌で再生" : "歌はありません"}
           icon="play"
           filled
+          disabled={!hasVocal}
           onPress={() => void playSong(song, "vocal")}
         />
         <PlayButton
           testID="song-detail-play-piano"
           label="ピアノ"
-          accessibilityLabel="ピアノで再生"
+          accessibilityLabel={hasPiano ? "ピアノで再生" : "ピアノはありません"}
           icon="sourcePiano"
           filled={false}
+          disabled={!hasPiano}
           onPress={() => void playSong(song, "piano")}
         />
       </View>
+      {!hasVocal || !hasPiano ? (
+        <Text style={[styles.inlineError, { color: palette.textSecondary }]} testID="song-detail-missing-audio">
+          {!hasVocal && !hasPiano
+            ? "この曲には音源（歌・ピアノ）がありません。"
+            : !hasVocal
+              ? "この曲には歌の音源がありません。"
+              : "この曲にはピアノの音源がありません。"}
+        </Text>
+      ) : null}
       {playbackError ? (
         <Text style={[styles.inlineError, { color: palette.danger }]}>再生できませんでした: {playbackError}</Text>
       ) : null}
@@ -250,13 +270,17 @@ export default function SongDetailScreen() {
           testID="song-detail-lyrics"
           onPress={() => navigate(`/lyrics/${song.id}`)}
         />
-        <ListRow
-          title="楽譜を見る"
-          icon="score"
-          accessory="chevron"
-          testID="song-detail-score"
-          onPress={() => navigate(`/score/${song.id}`)}
-        />
+        {hasScore(song) ? (
+          <ListRow
+            title="楽譜を見る"
+            icon="score"
+            accessory="chevron"
+            testID="song-detail-score"
+            onPress={() => navigate(`/score/${song.id}`)}
+          />
+        ) : (
+          <ListRow title="楽譜" icon="score" value="ありません" disabled testID="song-detail-score" />
+        )}
       </GroupedSection>
 
       <GroupedSection>
@@ -389,6 +413,9 @@ const styles = StyleSheet.create({
   },
   playButtonLabel: {
     ...type.headline,
+  },
+  playButtonDisabled: {
+    opacity: 0.4,
   },
   inlineError: {
     ...type.subheadline,

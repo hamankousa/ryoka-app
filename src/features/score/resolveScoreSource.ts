@@ -5,7 +5,11 @@ export type OfflineScoreEntry = {
   scorePath?: string;
 };
 
-export function resolveScoreSource(song: SongManifestItem, offline?: OfflineScoreEntry) {
+/** The score PDF to show: the saved copy, else online. Undefined when the song has no PDF. */
+export function resolveScoreSource(song: SongManifestItem, offline?: OfflineScoreEntry): string | undefined {
+  if (!song.score.pdfUrl) {
+    return undefined;
+  }
   if (offline && offline.songId === song.id && offline.scorePath) {
     return offline.scorePath;
   }
@@ -27,4 +31,28 @@ export function resolveScorePages(
     return saved;
   }
   return online;
+}
+
+/**
+ * How the score screen shows a song's score:
+ * - "none": the song has no score.
+ * - "pages": its page images (phones always; the web only when there is no PDF).
+ * - "pdf": the PDF itself (the browser's viewer on the web, the iPhone's WebView).
+ * - "browser": Android without page images: its WebView cannot show a PDF, so the reader
+ *   opens it in the browser. No outside viewer service is used.
+ */
+export type ScoreDisplay = "none" | "pages" | "pdf" | "browser";
+
+export function chooseScoreDisplay(
+  song: SongManifestItem,
+  { platformOs, pageCount }: { platformOs: string; pageCount: number }
+): ScoreDisplay {
+  const hasPdf = Boolean(song.score.pdfUrl);
+  if (pageCount > 0 && (platformOs !== "web" || !hasPdf)) {
+    return "pages";
+  }
+  if (!hasPdf) {
+    return "none";
+  }
+  return platformOs === "android" ? "browser" : "pdf";
 }

@@ -1,8 +1,14 @@
-import { SongManifestItem } from "../../domain/manifest";
+import { getAvailableAudioSources, SongManifestItem } from "../../domain/manifest";
 import { Platform } from "react-native";
 import { downloadService } from "../download/downloadService";
 import { audioEngine } from "./audioEngine";
-import { AudioSource, createPlayerStore, getPlayableAudioCandidates } from "./playerStore";
+import {
+  AudioSource,
+  createPlayerStore,
+  getPlayableAudioCandidates,
+  NO_AUDIO_MESSAGE,
+  resolveAudioSource,
+} from "./playerStore";
 
 export type LoopMode = "off" | "playlist" | "track";
 
@@ -18,6 +24,11 @@ type GlobalPlayerState = {
 };
 
 const playerStore = createPlayerStore();
+/**
+ * The source the listener chose. A song without it plays the other one, and the next song
+ * that has it goes back to it (the store holds the source actually playing).
+ */
+let preferredSource: AudioSource = "vocal";
 const PREV_RESTART_THRESHOLD_SEC = 5;
 /** Stopped this close to the end counts as "the song is over". */
 const AT_END_TOLERANCE_SEC = 0.5;
@@ -74,6 +85,15 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
     return;
   }
 
+  // A song without the chosen source plays the one it has (and the player shows that one).
+  const source = resolveAudioSource(store.currentSong, preferredSource);
+  if (!source) {
+    throw new Error(NO_AUDIO_MESSAGE);
+  }
+  if (source !== store.source) {
+    playerStore.setSource(source);
+  }
+
   const offlineEntry = await downloadService.getOfflineEntry(store.currentSong.id);
   const candidates = getPlayableAudioCandidates(
     store.currentSong,
@@ -84,7 +104,7 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
           pianoPath: offlineEntry.files.pianoAudioPath,
         }
       : undefined,
-    store.source,
+    source,
     {
       platformOs: Platform.OS,
     }
@@ -108,7 +128,7 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
     try {
       await audioEngine.play(uri, {
         title: store.currentSong.title,
-        artist: store.currentSong.yearLabel ?? (store.source === "piano" ? "ピアノ" : "歌"),
+        artist: store.currentSong.yearLabel ?? (source === "piano" ? "ピアノ" : "歌"),
       });
       syncStateFromStore();
       return;
@@ -197,12 +217,18 @@ export async function playSongWithQueue(
   source: AudioSource,
   toggleIfSame = true
 ) {
-  const index = songs.findIndex((item) => item.id === song.id);
+  if (getAvailableAudioSources(song).length === 0) {
+    throw new Error(NO_AUDIO_MESSAGE);
+  }
+  // Songs without any recording are left out of the queue, so "next" never stops on one.
+  const playable = songs.filter((item) => getAvailableAudioSources(item).length > 0);
+  const index = playable.findIndex((item) => item.id === song.id);
   if (index < 0) {
     return;
   }
-  playerStore.setQueue(songs, index);
+  playerStore.setQueue(playable, index);
   playerStore.setSource(source);
+  preferredSource = source;
   await playCurrentFromStore(toggleIfSame);
 }
 
@@ -249,6 +275,7 @@ export async function nextGlobal() {
 
 export async function selectSourceGlobal(source: AudioSource) {
   playerStore.setSource(source);
+  preferredSource = source;
   await playCurrentFromStore(false);
 }
 

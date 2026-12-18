@@ -106,3 +106,60 @@ describe("globalPlayer queue", () => {
     expect(audioEngine.play).toHaveBeenLastCalledWith("https://example.com/c.mp3", expect.objectContaining({ title: expect.any(String) }));
   });
 });
+
+describe("globalPlayer with songs missing a recording", () => {
+  const base = (id: string) => ({
+    id,
+    title: id,
+    updatedAt: "2026-02-17T00:00:00Z",
+    lyrics: { htmlUrl: "https://example.com/l.html" },
+    score: {},
+  });
+  const both = (id: string) => ({
+    ...base(id),
+    audio: { vocalMp3Url: `https://example.com/${id}.mp3`, pianoMp3Url: `https://example.com/${id}.mid`, defaultSource: "vocal" as const },
+  });
+  const pianoOnly = (id: string) => ({
+    ...base(id),
+    audio: { pianoMp3Url: `https://example.com/${id}.mid`, defaultSource: "piano" as const },
+  });
+  const silent = (id: string) => ({ ...base(id), audio: { defaultSource: "vocal" as const } });
+
+  beforeEach(() => {
+    (audioEngine.play as jest.Mock).mockClear();
+    (downloadService.getOfflineEntry as jest.Mock).mockResolvedValue(null);
+  });
+
+  it("plays the piano part of a song without a vocal, and shows that it is the piano", async () => {
+    const { getGlobalPlayerState } = require("../../src/features/player/globalPlayer");
+    const song = pianoOnly("h26");
+    await playSongWithQueue([song], song, "vocal", false);
+    expect(audioEngine.play).toHaveBeenCalledWith("https://example.com/h26.mid", expect.objectContaining({ title: "h26" }));
+    expect(getGlobalPlayerState().source).toBe("piano");
+  });
+
+  it("refuses a song without any recording and keeps it out of the queue", async () => {
+    const { getGlobalPlayerState } = require("../../src/features/player/globalPlayer");
+    const songs = [both("a"), silent("r03"), both("c")];
+
+    await expect(playSongWithQueue(songs, songs[1], "vocal", false)).rejects.toThrow(
+      "この曲には音源（歌・ピアノ）がありません。"
+    );
+    expect(audioEngine.play).not.toHaveBeenCalled();
+
+    await playSongWithQueue(songs, songs[0], "vocal", false);
+    expect(getGlobalPlayerState().queue.map((song: { id: string }) => song.id)).toEqual(["a", "c"]);
+  });
+
+  it("goes back to the chosen source on the next song that has it", async () => {
+    const { getGlobalPlayerState, nextGlobal } = require("../../src/features/player/globalPlayer");
+    const songs = [pianoOnly("h26"), both("m40")];
+    await playSongWithQueue(songs, songs[0], "vocal", false);
+    expect(getGlobalPlayerState().source).toBe("piano");
+
+    await nextGlobal();
+    expect(audioEngine.play).toHaveBeenLastCalledWith("https://example.com/m40.mp3", expect.objectContaining({ title: "m40" }));
+    expect(getGlobalPlayerState().source).toBe("vocal");
+  });
+});
+

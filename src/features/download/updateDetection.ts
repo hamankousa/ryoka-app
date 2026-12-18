@@ -17,7 +17,8 @@ function differsByHash(song: SongManifestItem, entry: OfflineEntry) {
   }
 
   const checks: Array<[string | undefined, string | undefined]> = [
-    [song.audio.sha256, offline.vocal],
+    [song.audio.vocalSha256, offline.vocal],
+    [song.audio.pianoSha256, offline.piano],
     [song.lyrics.sha256, offline.lyrics],
     [song.score.sha256, offline.score],
   ];
@@ -32,7 +33,8 @@ function differsBySize(song: SongManifestItem, entry: OfflineEntry) {
   }
 
   const checks: Array<[number | undefined, number | undefined]> = [
-    [song.audio.sizeBytes, offline.vocal],
+    [song.audio.vocalSizeBytes, offline.vocal],
+    [song.audio.pianoSizeBytes, offline.piano],
     [song.lyrics.sizeBytes, offline.lyrics],
     [song.score.sizeBytes, offline.score],
   ];

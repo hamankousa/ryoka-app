@@ -4,6 +4,7 @@ import {
   getPlayableAudioCandidates,
   getPlayableAudioUrl,
   getPreferredAudioUrl,
+  resolveAudioSource,
 } from "../../src/features/player/playerStore";
 
 function song(id: string): SongManifestItem {
@@ -125,5 +126,38 @@ describe("playerStore", () => {
 
     store.prev();
     expect(store.getState().currentSong?.id).toBe("m2");
+  });
+});
+
+describe("songs without a vocal or piano part", () => {
+  const pianoOnly: SongManifestItem = {
+    ...song("h26"),
+    audio: { pianoMp3Url: "https://example.com/piano/h26.midi", defaultSource: "piano" },
+  };
+  const vocalOnly: SongManifestItem = {
+    ...song("x1"),
+    audio: { vocalMp3Url: "https://example.com/vocal/x1.mp3", defaultSource: "vocal" },
+  };
+  const silent: SongManifestItem = { ...song("r03"), audio: { defaultSource: "vocal" } };
+
+  it("picks the source the song has", () => {
+    expect(resolveAudioSource(pianoOnly, "vocal")).toBe("piano");
+    expect(resolveAudioSource(pianoOnly, "piano")).toBe("piano");
+    expect(resolveAudioSource(vocalOnly, "piano")).toBe("vocal");
+    expect(resolveAudioSource(song("m45"), "piano")).toBe("piano");
+    expect(resolveAudioSource(silent, "vocal")).toBeNull();
+  });
+
+  it("offers no URL for a missing source, even with a saved file left for it", () => {
+    const leftOver = { songId: "h26", vocalPath: "file:///offline/audio/vocal/h26.mp3" };
+    expect(getPreferredAudioUrl(pianoOnly, leftOver, "vocal")).toBeUndefined();
+    expect(getPlayableAudioCandidates(pianoOnly, leftOver, "vocal", { platformOs: "android" })).toEqual([]);
+    expect(getPlayableAudioCandidates(silent, undefined, "piano", { platformOs: "ios" })).toEqual([]);
+  });
+
+  it("does not fall back from the piano part to a vocal the song does not have", () => {
+    expect(getPlayableAudioCandidates(pianoOnly, undefined, "piano", { platformOs: "ios" })).toEqual([
+      "https://example.com/piano/h26.midi",
+    ]);
   });
 });

@@ -1,5 +1,9 @@
 import { SongManifestItem } from "../../src/domain/manifest";
-import { resolveScorePages, resolveScoreSource } from "../../src/features/score/resolveScoreSource";
+import {
+  chooseScoreDisplay,
+  resolveScorePages,
+  resolveScoreSource,
+} from "../../src/features/score/resolveScoreSource";
 
 function song(id: string): SongManifestItem {
   return {
@@ -67,3 +71,36 @@ describe("resolveScorePages", () => {
     expect(resolveScorePages(song("m45"))).toEqual([]);
   });
 });
+
+describe("songs without a score", () => {
+  it("has no PDF to show, even with a saved file left over", () => {
+    const current = { ...song("r03"), score: {} };
+    expect(resolveScoreSource(current, { songId: "r03", scorePath: "file:///offline/score/r03.pdf" })).toBeUndefined();
+    expect(resolveScorePages(current)).toEqual([]);
+  });
+});
+
+describe("chooseScoreDisplay", () => {
+  const withPages = { ...song("m45"), score: { pdfUrl: "https://example.com/s.pdf", imageUrls: ["https://example.com/1.png"] } };
+  const pdfOnly = song("m46");
+  const imagesOnly = { ...song("m47"), score: { imageUrls: ["https://example.com/1.png"] } };
+  const none = { ...song("r03"), score: {} };
+
+  it("draws page images on phones, and the PDF in the browser", () => {
+    expect(chooseScoreDisplay(withPages, { platformOs: "android", pageCount: 1 })).toBe("pages");
+    expect(chooseScoreDisplay(withPages, { platformOs: "ios", pageCount: 1 })).toBe("pages");
+    expect(chooseScoreDisplay(withPages, { platformOs: "web", pageCount: 1 })).toBe("pdf");
+    expect(chooseScoreDisplay(imagesOnly, { platformOs: "web", pageCount: 1 })).toBe("pages");
+  });
+
+  it("never needs an outside viewer: Android without page images opens the browser", () => {
+    expect(chooseScoreDisplay(pdfOnly, { platformOs: "android", pageCount: 0 })).toBe("browser");
+    expect(chooseScoreDisplay(pdfOnly, { platformOs: "ios", pageCount: 0 })).toBe("pdf");
+  });
+
+  it("says when there is no score", () => {
+    expect(chooseScoreDisplay(none, { platformOs: "android", pageCount: 0 })).toBe("none");
+    expect(chooseScoreDisplay(none, { platformOs: "web", pageCount: 0 })).toBe("none");
+  });
+});
+

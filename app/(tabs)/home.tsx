@@ -21,7 +21,7 @@ import { Tappable } from "../../src/ui/ios/Tappable";
 import { MIN_TOUCH, PAGE_INSET, type } from "../../src/ui/ios/typography";
 import { ERA_COLORS, SongArtwork } from "../../src/ui/songs/SongArtwork";
 import { SongActionSheet } from "../../src/ui/songs/SongActionSheet";
-import { usePlayChoice } from "../../src/ui/songs/PlayChoice";
+import { songPlayTarget, usePlayChoice } from "../../src/ui/songs/PlayChoice";
 import { SongCard } from "../../src/ui/songs/SongCard";
 import { SHELF_GAP, Shelf } from "../../src/ui/ios/Shelf";
 import { useRecentlyPlayed } from "../../src/features/history/useRecentlyPlayed";
@@ -89,7 +89,7 @@ export default function HomeTabScreen() {
         isCurrent={library.currentSongId === song.id}
         isPlaying={library.isPlaying}
         onPress={() =>
-          playChoice.ask({ title: song.title, songId: song.id }, (source) => void play(song, source, items))
+          playChoice.ask(songPlayTarget(song), (source) => void play(song, source, items))
         }
         onMore={() => setMenuSong(song)}
       />
@@ -134,7 +134,7 @@ export default function HomeTabScreen() {
                   style={styles.featuredLyricsTouch}
                   onPress={() =>
                     playChoice.ask(
-                      { title: songOfTheDay.title, songId: songOfTheDay.id },
+                      songPlayTarget(songOfTheDay),
                       (source) => void play(songOfTheDay, source),
                     )
                   }

@@ -80,7 +80,7 @@ npm run submit:android:production
 - `npx eas login` を再実行
 
 2. 曲一覧が空
-- `https://ryoka-content.pages.dev/manifest.json` が開けるか確認
+- `https://ryoka-content.pages.dev/manifest.v2.json`（アプリが読む曲一覧。ないときは `manifest.json`）が開けるか確認
 - `eas.json` / 環境変数の `EXPO_PUBLIC_MANIFEST_BASE_URL` を確認
 
 3. MIDI(Piano)が端末で不安定

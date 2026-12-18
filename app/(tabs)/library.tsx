@@ -27,7 +27,7 @@ import { Tappable } from "../../src/ui/ios/Tappable";
 import { MIN_TOUCH, PAGE_INSET, type } from "../../src/ui/ios/typography";
 import { LoadingPulse } from "../../src/ui/loading/LoadingPulse";
 import { SongActionSheet } from "../../src/ui/songs/SongActionSheet";
-import { usePlayChoice } from "../../src/ui/songs/PlayChoice";
+import { songPlayTarget, usePlayChoice } from "../../src/ui/songs/PlayChoice";
 import { SONG_ROW_SEPARATOR_INSET, SongRow } from "../../src/ui/songs/SongRow";
 
 const manifestRepository = createManifestRepository({});
@@ -297,7 +297,7 @@ export default function LibraryTabScreen() {
                 isPlaying={library.isPlaying}
                 onPress={() =>
                   playChoice.ask(
-                    { title: song.title, songId: song.id },
+                    songPlayTarget(song),
                     (source) => void playSongWithQueue(recentlyPlayed, song, source, true),
                   )
                 }
@@ -394,7 +394,7 @@ export default function LibraryTabScreen() {
                   isPlaying={library.isPlaying}
                   downloadMark={library.getDownloadMark(song)}
                   onPress={() =>
-                    playChoice.ask({ title: song.title, songId: song.id }, (source) => void playSong(song, source))
+                    playChoice.ask(songPlayTarget(song), (source) => void playSong(song, source))
                   }
                   onMore={() => setMenuSong(song)}
                 />

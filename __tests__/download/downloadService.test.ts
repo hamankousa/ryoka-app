@@ -29,8 +29,8 @@ function songFixture(): SongManifestItem {
         },
       ],
       defaultSource: "vocal",
-      sizeBytes: 120,
-      sha256: "audio-sha",
+      vocalSizeBytes: 120,
+      vocalSha256: "audio-sha",
     },
     lyrics: {
       htmlUrl: "https://example.com/lyrics/m45.html",
@@ -147,9 +147,9 @@ describe("downloadService", () => {
       lyrics: 12,
       score: 44,
     });
+    // the piano part has no hash in the list: the vocal's must not be recorded for it
     expect(entry?.hashes).toEqual({
       vocal: "audio-sha",
-      piano: "audio-sha",
       lyrics: "lyrics-sha",
       score: "score-sha",
     });
@@ -406,4 +406,63 @@ describe("downloadService", () => {
     const meta = await service.getSongDownloadMeta(song.id);
     expect(meta?.status).toBe("cancelled");
   });
+
+  it("downloads only the parts the song has, checking each against its listed size", async () => {
+    const downloaded: Array<{ url: string; sizeBytes?: number; sha256?: string }> = [];
+    const manager = createDownloadManager({
+      statusEmitMs: 0,
+      adapter: {
+        download: async (sourceUrl) => {
+          downloaded.push({ url: sourceUrl });
+          return {};
+        },
+        exists: async () => true,
+      },
+      concurrency: 1,
+      retryLimit: 0,
+      sleep: async () => {},
+    });
+    const enqueue = jest.spyOn(manager, "enqueue");
+    const offlineRepo = createOfflineRepoStub();
+    offlineRepo.prepareSongPaths.mockImplementation(async (songId: string) => ({
+      ...pathsFixture(songId),
+      scoreImagePaths: [`file:///offline/score/${songId}-p1.png`],
+    }));
+    const service = createDownloadService({
+      manager,
+      offlineRepo,
+      historyStorage: createHistoryStorageStub(),
+      now: () => "2026-02-17T01:00:00Z",
+      // a file left over from an older, broken download of the missing vocal
+      measureFileSize: async () => 9,
+    });
+
+    const pianoOnly: SongManifestItem = {
+      id: "h26",
+      title: "h26",
+      updatedAt: "2026-02-17T00:00:00Z",
+      audio: { pianoMp3Url: "https://example.com/p.midi", pianoSizeBytes: 9, pianoSha256: "p-sha", defaultSource: "piano" },
+      lyrics: { htmlUrl: "https://example.com/l.html", sizeBytes: 9 },
+      score: { imageUrls: ["https://example.com/1.png"], imageSizeBytes: [9], imageSha256: ["i-sha"] },
+    };
+    await service.downloadSong(pianoOnly);
+    await waitForSongStatus(service, "h26", ["completed"]);
+
+    expect(downloaded.map((item) => item.url)).toEqual([
+      "https://example.com/p.midi",
+      "https://example.com/l.html",
+      "https://example.com/1.png",
+    ]);
+    const files = enqueue.mock.calls[0][0].files;
+    expect(files.map(({ kind, sizeBytes, sha256 }) => ({ kind, sizeBytes, sha256 }))).toEqual([
+      { kind: "piano", sizeBytes: 9, sha256: "p-sha" },
+      { kind: "lyrics", sizeBytes: 9, sha256: undefined },
+      { kind: "score", sizeBytes: 9, sha256: "i-sha" },
+    ]);
+
+    const entry = await service.getOfflineEntry("h26");
+    expect(entry?.sizes).toEqual({ piano: 9, lyrics: 9 });
+    expect(entry?.hashes).toEqual({ piano: "p-sha" });
+  });
 });
+

@@ -16,7 +16,12 @@ import { downloadService } from "../src/features/download/downloadService";
 import { downloadStatusKey, getSongDownloadState } from "../src/features/download/downloadState";
 import { OfflineEntry } from "../src/features/offline/offlineRepo";
 import { audioEngine, PlaybackSnapshot } from "../src/features/player/audioEngine";
-import { AudioSource, createPlayerStore, getPlayableAudioCandidates } from "../src/features/player/playerStore";
+import {
+  AudioSource,
+  createPlayerStore,
+  getPlayableAudioCandidates,
+  NO_AUDIO_MESSAGE,
+} from "../src/features/player/playerStore";
 import { MidiTimbre } from "../src/features/player/webMidiEngine";
 import { loadSongs } from "../src/features/songs/loadSongs";
 import { filterSongsByQuery } from "../src/features/songs/searchSongs";
@@ -281,7 +286,9 @@ export default function SongsScreen() {
         }
       }
       if (!played) {
-        throw lastError instanceof Error ? lastError : new Error("再生に失敗しました。");
+        throw lastError instanceof Error
+          ? lastError
+          : new Error(candidates.length === 0 ? NO_AUDIO_MESSAGE : "再生に失敗しました。");
       }
       setPlaybackError(null);
       setCurrentSongTitle(song.title);

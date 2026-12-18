@@ -7,9 +7,12 @@ import { WebView } from "react-native-webview";
 import { SongManifestItem } from "../../../src/domain/manifest";
 import { downloadService } from "../../../src/features/download/downloadService";
 import { loadSongs } from "../../../src/features/songs/loadSongs";
-import { resolveScorePages, resolveScoreSource } from "../../../src/features/score/resolveScoreSource";
 import {
-  buildNativeScoreViewerUrl,
+  chooseScoreDisplay,
+  resolveScorePages,
+  resolveScoreSource,
+} from "../../../src/features/score/resolveScoreSource";
+import {
   buildScoreZoomUrl,
   clampScoreZoom,
   SCORE_ZOOM_DEFAULT,
@@ -111,17 +114,6 @@ export default function ScoreScreen() {
     [offlineScoreImages, song]
   );
 
-  const nativeViewerUri = useMemo(() => {
-    if (!sourceUri || !song) {
-      return null;
-    }
-    // Android's WebView cannot open a PDF saved on the phone: use the online viewer instead.
-    if (isRemote || Platform.OS === "android") {
-      return buildNativeScoreViewerUrl(isRemote ? sourceUri : song.score.pdfUrl);
-    }
-    return zoomedUri;
-  }, [isRemote, song, sourceUri, zoomedUri]);
-
   const zoomOut = () => setZoomPercent((prev) => clampScoreZoom(prev - SCORE_ZOOM_STEP));
   const zoomIn = () => setZoomPercent((prev) => clampScoreZoom(prev + SCORE_ZOOM_STEP));
   const resetZoom = () => setZoomPercent(SCORE_ZOOM_DEFAULT);
@@ -136,7 +128,46 @@ export default function ScoreScreen() {
     );
   }
 
-  if (!zoomedUri || !sourceUri) {
+  const isWeb = Platform.OS === "web";
+  const display = song ? chooseScoreDisplay(song, { platformOs: Platform.OS, pageCount: pages.length }) : null;
+  const usePageImages = display === "pages";
+
+  if (display === "none") {
+    return (
+      <Screen title="楽譜" showBack largeTitle={false}>
+        <View style={styles.centered}>
+          <Text style={[styles.message, { color: palette.textSecondary }]} testID="score-none">
+            この曲の楽譜はありません。
+          </Text>
+        </View>
+      </Screen>
+    );
+  }
+
+  // Android's WebView cannot show a PDF. Without page images, offer the browser instead
+  // (the score is not sent through any other viewer service).
+  if (song && display === "browser" && song.score.pdfUrl) {
+    const pdfUrl = song.score.pdfUrl;
+    return (
+      <Screen title="楽譜" showBack largeTitle={false}>
+        <View style={styles.centered}>
+          <Text style={[styles.message, { color: palette.textSecondary }]} testID="score-no-images">
+            この楽譜は、アプリの中では表示できません。
+          </Text>
+          <Tappable
+            testID="score-open-pdf"
+            accessibilityLabel="楽譜をブラウザで開く"
+            style={[styles.openButton, { backgroundColor: palette.accent }]}
+            onPress={() => openInBrowser(pdfUrl)}
+          >
+            <Text style={[styles.openButtonLabel, { color: palette.onAccent ?? "#FFFFFF" }]}>ブラウザで開く</Text>
+          </Tappable>
+        </View>
+      </Screen>
+    );
+  }
+
+  if (!song || (!usePageImages && (!zoomedUri || !sourceUri))) {
     return (
       <Screen title="楽譜" showBack largeTitle={false}>
         <View style={styles.centered}>
@@ -151,20 +182,19 @@ export default function ScoreScreen() {
     );
   }
 
-  const isWeb = Platform.OS === "web";
   // The zoom buttons only work where the viewer honors "#zoom=" (browser PDF viewer, local files).
-  // The online viewer used on phones ignores it, so there the reader pinches to zoom instead.
-  const usePageImages = !isWeb && pages.length > 0;
-  const showZoom = !usePageImages && (isWeb || (!isRemote && Platform.OS !== "android"));
+  // A PDF loaded from the web in the iPhone's viewer ignores it: there the reader pinches instead.
+  const showZoom = !usePageImages && (isWeb || !isRemote);
 
-  const headerRight = isWeb ? (
-    <HeaderButton
-      icon="share"
-      accessibilityLabel="楽譜を新しいタブで開く"
-      testID="score-open-in-browser"
-      onPress={() => openInBrowser(sourceUri)}
-    />
-  ) : undefined;
+  const headerRight =
+    isWeb && sourceUri ? (
+      <HeaderButton
+        icon="share"
+        accessibilityLabel="楽譜を新しいタブで開く"
+        testID="score-open-in-browser"
+        onPress={() => openInBrowser(sourceUri)}
+      />
+    ) : undefined;
 
   const capsuleButton = (
     testID: string,
@@ -196,11 +226,11 @@ export default function ScoreScreen() {
       >
         {usePageImages ? (
           <ScoreView pages={pages} testID="score-pages" />
-        ) : isWeb ? (
+        ) : !zoomedUri ? null : isWeb ? (
           <ScorePdfFrameOnWeb uri={zoomedUri} />
         ) : (
           <WebView
-            source={{ uri: nativeViewerUri ?? zoomedUri }}
+            source={{ uri: zoomedUri }}
             style={styles.webview}
             contentInset={{ bottom: bottomInset }}
             automaticallyAdjustContentInsets={false}
@@ -256,6 +286,21 @@ const styles = StyleSheet.create({
   error: {
     ...type.body,
     textAlign: "center",
+  },
+  message: {
+    ...type.body,
+    textAlign: "center",
+  },
+  openButton: {
+    alignItems: "center",
+    borderRadius: 22,
+    justifyContent: "center",
+    marginTop: 20,
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: 24,
+  },
+  openButtonLabel: {
+    ...type.headline,
   },
   viewer: {
     flex: 1,

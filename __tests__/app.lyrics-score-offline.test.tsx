@@ -224,4 +224,81 @@ describe("lyrics/score offline source", () => {
     const page = await screen.findByTestId("score-pages-page-1");
     expect(page.props.source).toEqual({ uri: "file:///offline/score/m45-p1.png" });
   });
+
+  it("says there is no score for a song without one", async () => {
+    const { loadSongs } = require("../src/features/songs/loadSongs");
+    loadSongs.mockResolvedValueOnce({
+      version: "1",
+      songs: [
+        {
+          id: "m45",
+          title: "都ぞ弥生",
+          updatedAt: "2026-02-17T00:00:00Z",
+          audio: { defaultSource: "vocal" },
+          lyrics: { htmlUrl: "https://example.com/lyrics.html" },
+          score: {},
+        },
+      ],
+    });
+    const ScoreScreen = require("../app/(tabs)/score/[songId]").default;
+    await render(<ScoreScreen />);
+
+    expect(await screen.findByText("この曲の楽譜はありません。")).toBeTruthy();
+  });
+
+  it("opens an online score PDF itself on the iPhone, not through another viewer service", async () => {
+    const { downloadService } = require("../src/features/download/downloadService");
+    downloadService.getOfflineEntry.mockResolvedValueOnce(null);
+    mockWebViewProps.length = 0;
+    const ScoreScreen = require("../app/(tabs)/score/[songId]").default;
+    await render(<ScoreScreen />);
+
+    await waitFor(() => expect(mockWebViewProps.length).toBeGreaterThan(0));
+    const uri = String((mockWebViewProps[mockWebViewProps.length - 1].source as { uri: string }).uri);
+    expect(uri.startsWith("https://example.com/score.pdf")).toBe(true);
+    expect(uri).not.toContain("google");
+  });
+
+  it("offers only the sources the song has on its lyrics page", async () => {
+    const { loadSongs } = require("../src/features/songs/loadSongs");
+    const LyricsScreen = require("../app/(tabs)/lyrics/[songId]").default;
+    const songWith = (audio: Record<string, unknown>) => ({
+      version: "1",
+      songs: [
+        {
+          id: "m45",
+          title: "都ぞ弥生",
+          updatedAt: "2026-02-17T00:00:00Z",
+          audio,
+          lyrics: { htmlUrl: "https://example.com/lyrics.html" },
+          score: {},
+        },
+      ],
+    });
+    mockCurrentSongId = null;
+    const { downloadService } = require("../src/features/download/downloadService");
+    downloadService.getOfflineEntry.mockResolvedValue({
+      songId: "m45",
+      updatedAt: "2026-02-17T00:00:00Z",
+      downloadedAt: "2026-02-17T00:00:00Z",
+      files: {
+        vocalAudioPath: "file:///offline/audio/vocal/m45.mp3",
+        pianoAudioPath: "file:///offline/audio/piano/m45.midi",
+        lyricsPath: "file:///offline/lyrics/m45.html",
+        scorePath: "file:///offline/score/m45.pdf",
+      },
+    });
+
+    loadSongs.mockResolvedValueOnce(songWith({ pianoMp3Url: "https://example.com/piano.midi", defaultSource: "piano" }));
+    const first = await render(<LyricsScreen />);
+    expect(await screen.findByTestId("lyrics-play-piano")).toBeTruthy();
+    expect(screen.queryByTestId("lyrics-play-vocal")).toBeNull();
+    await first.unmount();
+
+    loadSongs.mockResolvedValueOnce(songWith({ defaultSource: "vocal" }));
+    await render(<LyricsScreen />);
+    await screen.findByTestId("lyrics-font-larger");
+    expect(screen.queryByTestId("lyrics-play-bar")).toBeNull();
+  });
 });
+

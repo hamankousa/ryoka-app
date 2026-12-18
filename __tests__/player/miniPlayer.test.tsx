@@ -218,6 +218,15 @@ describe("MiniPlayer", () => {
     expect(props.onSelectSource).toHaveBeenCalledWith("piano");
   });
 
+  it("greys out a source the song does not have", async () => {
+    const props = baseProps();
+    await renderPlayer(<MiniPlayer {...props} isExpanded availableSources={["vocal"]} />);
+
+    expect(screen.getByLabelText("この曲にはピアノがありません")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("mini-player-source-piano"));
+    expect(props.onSelectSource).not.toHaveBeenCalled();
+  });
+
   it("changes octave from expanded controls", async () => {
     const props = baseProps();
     await renderPlayer(<MiniPlayer {...props} isExpanded />);

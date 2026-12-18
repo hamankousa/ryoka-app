@@ -29,7 +29,8 @@
 
 確認URL:
 
-- `https://<content-project>.pages.dev/manifest.json`
+- `https://<content-project>.pages.dev/manifest.v2.json`（アプリが読む曲一覧）
+- `https://<content-project>.pages.dev/manifest.json`（古い形式。すでに入っている古いアプリ用）
 - `https://<content-project>.pages.dev/audio/vocal/m45.mp3`
 - `https://<content-project>.pages.dev/lyrics/m45.html`
 - `https://<content-project>.pages.dev/score/m45.pdf`
@@ -66,7 +67,7 @@
 
 1. 曲一覧が空
 - `EXPO_PUBLIC_MANIFEST_BASE_URL` 末尾 `/` を確認
-- `manifest.json` がブラウザで直接開けるか確認
+- `manifest.v2.json` がブラウザで直接開けるか確認（アプリは先にこちらを読み、ないときだけ `manifest.json` を読む）
 
 2. 音声だけ再生できない
 - `audio/...` のURLが200を返すか確認

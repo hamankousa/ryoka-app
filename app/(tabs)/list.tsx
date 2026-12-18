@@ -21,7 +21,7 @@ import { useSafeInsets } from "../../src/ui/ios/useSafeInsets";
 import { LoadingPulse } from "../../src/ui/loading/LoadingPulse";
 import { BulkDownloadMenu } from "../../src/ui/songs/BulkDownloadMenu";
 import { SongActionSheet } from "../../src/ui/songs/SongActionSheet";
-import { usePlayChoice } from "../../src/ui/songs/PlayChoice";
+import { songPlayTarget, usePlayChoice } from "../../src/ui/songs/PlayChoice";
 import { SONG_ROW_SEPARATOR_INSET, SongRow } from "../../src/ui/songs/SongRow";
 
 const manifestRepository = createManifestRepository({});
@@ -209,7 +209,7 @@ export default function ListTabScreen() {
                     isPlaying={library.currentSongId === song.id && library.isPlaying}
                     downloadMark={library.getDownloadMark(song)}
                     onPress={stable(`play-${song.id}`, () =>
-                      playChoice.ask({ title: song.title, songId: song.id }, (source) => void playSong(song, source))
+                      playChoice.ask(songPlayTarget(song), (source) => void playSong(song, source))
                     )}
                     onMore={stable(`more-${song.id}`, () => setMenuSong(song))}
                   />
