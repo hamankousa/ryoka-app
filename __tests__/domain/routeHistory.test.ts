@@ -4,8 +4,10 @@ import {
   getCurrentRoutePath,
   getPreviousRoutePath,
   parentRoutePath,
+  recordBrowserHistoryMove,
   recordRoutePath,
   resetRouteHistoryForTest,
+  routePathFromLocation,
 } from "../../src/ui/navigation/routeHistory";
 
 describe("routeHistory", () => {
@@ -63,5 +65,98 @@ describe("routeHistory", () => {
     expect(parentRoutePath("/legal")).toBe("/settings");
     expect(parentRoutePath("/settings")).toBe("/home");
     expect(parentRoutePath("/home")).toBeNull();
+  });
+
+  describe("browser back and forward buttons (web)", () => {
+    it("moves the record back with the browser, so the app's 戻る then goes further back, not forward", () => {
+      recordRoutePath("/list");
+      recordRoutePath("/song/m45");
+      recordRoutePath("/lyrics/m45");
+
+      // browser back: the browser shows /song/m45 again
+      recordBrowserHistoryMove("/song/m45");
+      recordRoutePath("/song/m45"); // the router then reports the same screen
+
+      expect(getCurrentRoutePath()).toBe("/song/m45");
+      expect(consumePreviousRoutePath()).toBe("/list");
+    });
+
+    it("follows several browser back steps at once", () => {
+      recordRoutePath("/home");
+      recordRoutePath("/list?era=s");
+      recordRoutePath("/song/m45");
+      recordRoutePath("/lyrics/m45");
+
+      recordBrowserHistoryMove("/list?era=s");
+
+      expect(getCurrentRoutePath()).toBe("/list?era=s");
+      expect(getPreviousRoutePath()).toBe("/home");
+    });
+
+    it("follows the browser's forward button back to a page it left", () => {
+      recordRoutePath("/list");
+      recordRoutePath("/song/m45");
+      recordRoutePath("/lyrics/m45");
+      recordBrowserHistoryMove("/song/m45");
+      recordBrowserHistoryMove("/list");
+
+      recordBrowserHistoryMove("/song/m45");
+      recordBrowserHistoryMove("/lyrics/m45");
+
+      expect(getCurrentRoutePath()).toBe("/lyrics/m45");
+      expect(consumePreviousRoutePath()).toBe("/song/m45");
+      expect(consumePreviousRoutePath()).toBe("/list");
+    });
+
+    it("starts over on a page it knows nothing about, so 戻る goes up instead of forward", () => {
+      // after a reload only the current page is known; the browser then goes back to an older one
+      recordRoutePath("/song/m45");
+      recordBrowserHistoryMove("/lyrics/t02");
+
+      expect(getCurrentRoutePath()).toBe("/lyrics/t02");
+      expect(getPreviousRoutePath()).toBeNull();
+    });
+
+    it("does nothing when the app's own 戻る already moved the record", () => {
+      recordRoutePath("/list");
+      recordRoutePath("/song/m45");
+      consumePreviousRoutePath();
+
+      recordBrowserHistoryMove("/list");
+
+      expect(getCurrentRoutePath()).toBe("/list");
+      expect(getPreviousRoutePath()).toBeNull();
+    });
+
+    it("forgets the forward pages once a new page is opened", () => {
+      recordRoutePath("/list");
+      recordRoutePath("/song/m45");
+      recordBrowserHistoryMove("/list");
+      recordRoutePath("/song/t02");
+
+      recordBrowserHistoryMove("/song/m45");
+
+      // not a forward step any more: unknown, so the record starts over there
+      expect(getPreviousRoutePath()).toBeNull();
+    });
+
+    it("reads the browser address in the same form as the record", () => {
+      expect(routePathFromLocation("/song/m45/", "")).toBe("/song/m45");
+      expect(routePathFromLocation("/list", "?era=s&q=%E9%83%BD")).toBe("/list?era=s&q=%E9%83%BD");
+      expect(routePathFromLocation("/list", "?q=a&era=s")).toBe("/list?era=s&q=a");
+      expect(routePathFromLocation("/", "")).toBe("/");
+      expect(routePathFromLocation("/bad%", "?x=%")).toBe("/bad%?x=%25");
+    });
+  });
+
+  it("replaces a page that only redirects, so 戻る never bounces back through it", () => {
+    recordRoutePath("/");
+    recordRoutePath("/home");
+    expect(getPreviousRoutePath()).toBeNull();
+
+    recordRoutePath("/songs");
+    recordRoutePath("/list");
+    expect(getCurrentRoutePath()).toBe("/list");
+    expect(getPreviousRoutePath()).toBe("/home");
   });
 });
