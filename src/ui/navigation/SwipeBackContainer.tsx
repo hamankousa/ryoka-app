@@ -11,14 +11,17 @@ type Props = PropsWithChildren<{
 const SWIPE_BACK_DISTANCE = 72;
 const SWIPE_BACK_VELOCITY = 0.55;
 
-type SwipeStart = Pick<PanResponderGestureState, "x0" | "dx" | "dy">;
+type SwipeStart = Pick<PanResponderGestureState, "dx" | "dy"> & {
+  /** Where the finger first touched, from the left edge of the window. */
+  startX: number;
+};
 
 /**
  * Whether a moving finger is the swipe back: it started at the left edge of the window (detail
  * pages fill the window, so that is where the page begins) and goes right more than up or down.
  */
 export function isEdgeSwipeStart(gesture: SwipeStart, edgeWidth: number) {
-  return gesture.x0 <= edgeWidth && gesture.dx > 6 && Math.abs(gesture.dx) > Math.abs(gesture.dy);
+  return gesture.startX <= edgeWidth && gesture.dx > 6 && Math.abs(gesture.dx) > Math.abs(gesture.dy);
 }
 
 /** Whether a finished swipe went far (or fast) enough to go back. */
@@ -39,20 +42,29 @@ export function SwipeBackContainer({
   edgeWidth = 28,
   backgroundColor,
 }: Props) {
-  const responder = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponderCapture: (_event, gestureState) =>
-          enabled && isEdgeSwipeStart(gestureState, edgeWidth),
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderRelease: (_event, gestureState) => {
-          if (enabled && shouldCompleteSwipeBack(gestureState)) {
-            goBack();
-          }
-        },
-      }),
-    [edgeWidth, enabled]
-  );
+  const responder = useMemo(() => {
+    // Where the current touch began. The gesture's own x0 cannot be used here: PanResponder
+    // sets it only once this view has taken the touch, and it is 0 until then, which made
+    // every sideways drag anywhere on the page (a slider, a sideways list) count as the swipe.
+    let startX = Number.POSITIVE_INFINITY;
+    return PanResponder.create({
+      onStartShouldSetPanResponderCapture: (event) => {
+        if (event.nativeEvent.touches.length <= 1) {
+          startX = event.nativeEvent.pageX;
+        }
+        // only watching: the touch goes on to the page (the 戻る arrow can be tapped)
+        return false;
+      },
+      onMoveShouldSetPanResponderCapture: (_event, gestureState) =>
+        enabled && isEdgeSwipeStart({ startX, dx: gestureState.dx, dy: gestureState.dy }, edgeWidth),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderRelease: (_event, gestureState) => {
+        if (enabled && shouldCompleteSwipeBack(gestureState)) {
+          goBack();
+        }
+      },
+    });
+  }, [edgeWidth, enabled]);
 
   return (
     <View
