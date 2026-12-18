@@ -244,6 +244,95 @@ describe("WebMidiEngine", () => {
     expect(positions).toBeGreaterThanOrEqual(50);
   });
 
+  /** A context whose resume() and suspend() answer only when the test says so. */
+  function holdContextCalls(context: FakeAudioContext) {
+    const resumes: Array<() => void> = [];
+    const suspends: Array<() => void> = [];
+    context.resume = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resumes.push(() => {
+            context.state = "running";
+            resolve();
+          });
+        }),
+    );
+    context.suspend = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          suspends.push(() => {
+            context.state = "suspended";
+            resolve();
+          });
+        }),
+    );
+    return { resumes, suspends };
+  }
+
+  async function playingEngine() {
+    const pending = installFetch();
+    const engine = new WebMidiEngine();
+    const playing = engine.play("https://example.com/a.midi");
+    await flush();
+    pending[0].resolve(okResponse(songBytes(100)));
+    await playing;
+    return { engine, context: FakeAudioContext.created[0] };
+  }
+
+  it("stays stopped when stopped while the audio device wakes up for resume (e.g. the sung track chosen)", async () => {
+    const { engine, context } = await playingEngine();
+    await engine.pause();
+    context.state = "suspended";
+    const held = holdContextCalls(context);
+    const voicesBefore = context.voices.length;
+
+    const resuming = engine.resume();
+    await flush();
+    await engine.stop();
+    held.resumes.forEach((answer) => answer());
+    await resuming;
+
+    expect(context.voices).toHaveLength(voicesBefore);
+    expect(engine.getSnapshot().isPlaying).toBe(false);
+  });
+
+  it("stays paused when paused while the audio device wakes up for resume", async () => {
+    const { engine, context } = await playingEngine();
+    await engine.pause();
+    context.state = "suspended";
+    const held = holdContextCalls(context);
+    const voicesBefore = context.voices.length;
+
+    const resuming = engine.resume();
+    await flush();
+    await engine.pause();
+    held.resumes.forEach((answer) => answer());
+    await resuming;
+
+    expect(context.voices).toHaveLength(voicesBefore);
+    expect(engine.getSnapshot().isPlaying).toBe(false);
+  });
+
+  it("wakes the audio device also when its rest was asked for but has not happened yet", async () => {
+    const { engine, context } = await playingEngine();
+    await engine.pause();
+    const held = holdContextCalls(context);
+    jest.advanceTimersByTime(WEB_MIDI_IDLE_SUSPEND_MS);
+    expect(context.suspend).toHaveBeenCalledTimes(1);
+    // the rest is on its way: the context still says "running"
+    expect(context.state).toBe("running");
+
+    const resuming = engine.resume();
+    await flush();
+    held.suspends.forEach((answer) => answer());
+    held.resumes.forEach((answer) => answer());
+    await resuming;
+
+    expect(context.resume).toHaveBeenCalled();
+    expect(context.state).toBe("running");
+    expect(engine.getSnapshot().isPlaying).toBe(true);
+  });
+
   it("lets the audio device rest while paused, and wakes it on play", async () => {
     const pending = installFetch();
     const engine = new WebMidiEngine();

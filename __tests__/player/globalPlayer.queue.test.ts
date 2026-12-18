@@ -163,7 +163,8 @@ describe("piano on a phone without a piano player", () => {
 
     await playSongWithQueue(songs, songs[0], "piano", false);
 
-    expect(play).toHaveBeenLastCalledWith("https://example.com/a.mp3", expect.anything());
+    // the lock screen names what plays, not the piano that could not
+    expect(play).toHaveBeenLastCalledWith("https://example.com/a.mp3", { title: "a", artist: "歌" });
     expect(getGlobalPlayerState()).toMatchObject({ source: "vocal", sourceLabel: "Vocal", notice: PIANO_UNAVAILABLE_NOTICE });
 
     // the next song is chosen as the sung track it plays as; the notice goes away

@@ -119,9 +119,11 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
   let lastError: unknown;
   for (const [index, uri] of candidates.entries()) {
     try {
+      // only the first candidate is the piano; the next one is the sung track instead of it
+      const playsPiano = store.source === "piano" && index === 0;
       await audioEngine.play(uri, {
         title: store.currentSong.title,
-        artist: store.currentSong.yearLabel ?? (store.source === "piano" ? "ピアノ" : "歌"),
+        artist: store.currentSong.yearLabel ?? (playsPiano ? "ピアノ" : "歌"),
       });
       if (generation !== playGeneration) {
         return;

@@ -93,6 +93,13 @@ export class WebMidiEngine {
   private positionListeners = new Set<(positionSec: number) => void>();
   private lastPublishedMs: number | null = null;
   private idleSuspendTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A rest of the audio device was asked for; its state may still say "running" until it happens. */
+  private idleSuspendRequested = false;
+  /**
+   * Every play, pause, resume and stop gets a number: a resume still waking the audio device
+   * when a newer one of these came (e.g. 歌 chosen meanwhile) must not start the sound.
+   */
+  private transportRequestId = 0;
 
   private emit() {
     this.lastPublishedMs = null;
@@ -136,9 +143,21 @@ export class WebMidiEngine {
       this.idleSuspendTimer = null;
       const context = this.context;
       if (context && !this.snapshot.isPlaying && context.state === "running") {
+        this.idleSuspendRequested = true;
         void context.suspend().catch(() => undefined);
       }
     }, WEB_MIDI_IDLE_SUSPEND_MS);
+  }
+
+  /**
+   * Makes sure the audio device runs. Also when a rest was asked for and has not happened yet
+   * (the state still says "running"): calls are carried out in order, so this resume wins.
+   */
+  private async wakeContext(context: AudioContext) {
+    if (this.idleSuspendRequested || (context.state !== "running" && context.state !== "closed")) {
+      this.idleSuspendRequested = false;
+      await context.resume();
+    }
   }
 
   /** setTimeout, also for delays past its limit (about 24.8 days), which it would fire at once. */
@@ -404,6 +423,8 @@ export class WebMidiEngine {
     const requestId = this.loadRequestId;
     const abort = typeof AbortController === "function" ? new AbortController() : null;
     this.loadAbort = abort;
+    // a resume still waking the audio device for the previous song is cancelled too
+    this.transportRequestId += 1;
     const isCurrent = () => requestId === this.loadRequestId;
 
     this.cancelIdleSuspend();
@@ -428,9 +449,7 @@ export class WebMidiEngine {
         return;
       }
       const context = this.ensureContext();
-      if (context.state === "suspended") {
-        await context.resume();
-      }
+      await this.wakeContext(context);
       if (!isCurrent()) {
         return;
       }
@@ -485,6 +504,8 @@ export class WebMidiEngine {
   }
 
   async pause() {
+    // also cancels a resume that is still waking the audio device
+    this.transportRequestId += 1;
     if (!this.context || !this.snapshot.isPlaying) {
       return;
     }
@@ -508,12 +529,11 @@ export class WebMidiEngine {
     }
     this.cancelIdleSuspend();
     const schedule = this.schedule;
+    const transportId = ++this.transportRequestId;
     await prepareWebPlaybackSession("web");
-    if (this.context.state === "suspended") {
-      await this.context.resume();
-    }
-    if (this.schedule !== schedule || this.snapshot.isPlaying) {
-      // another song or another resume came first while the audio device woke up
+    await this.wakeContext(this.context);
+    if (transportId !== this.transportRequestId || this.schedule !== schedule || this.snapshot.isPlaying) {
+      // another song, a pause, a stop or another resume came while the audio device woke up
       return;
     }
     this.snapshot = { ...this.snapshot, isPlaying: true };
@@ -524,6 +544,7 @@ export class WebMidiEngine {
 
   async stop() {
     this.cancelLoad();
+    this.transportRequestId += 1;
     this.clearTimers();
     this.stopAllVoices();
     this.snapshot = {
