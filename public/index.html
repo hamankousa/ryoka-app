@@ -9,6 +9,7 @@
     <!-- "ホーム画面に追加" (iPhone / iPad) and "アプリをインストール" (Android / desktop):
          open as an app of its own, without the browser's address bar and toolbar. -->
     <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="恵迪寮 寮歌" />
@@ -20,19 +21,8 @@
     <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
 
-    <script>
-      // Opened from the home screen: draw under the home indicator as a native app does
-      // (the app reads the safe-area insets). In a normal browser tab nothing changes.
-      (function () {
-        var standalone =
-          window.navigator.standalone === true ||
-          (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
-        if (!standalone) return;
-        document.documentElement.setAttribute("data-standalone", "");
-        var viewport = document.querySelector('meta[name="viewport"]');
-        if (viewport) viewport.setAttribute("content", viewport.getAttribute("content") + ", viewport-fit=cover");
-      })();
-    </script>
+    <!-- Must run before the app draws, so it is a plain (blocking) script. -->
+    <script src="/standalone.js"></script>
 
     <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
     <style id="expo-reset">

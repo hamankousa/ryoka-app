@@ -1,0 +1,11 @@
+# Cloudflare Pages response headers for the web app (copied to the export root from public/).
+# Keep the Content-Security-Policy on one line; __tests__/infra/webHeaders.test.ts checks it.
+#  - script-src: the app bundle and public/standalone.js (no inline scripts), plus the
+#    Cloudflare Web Analytics beacon that Pages injects into index.html.
+#  - style-src 'unsafe-inline': react-native-web writes <style> rules and style attributes,
+#    and the lyrics HTML carries its own <style>.
+#  - ryoka-content.pages.dev: manifest, lyrics, audio, MIDI, score PDF (iframe) and images.
+#  - blob:: the in-memory mp3 copy used for seeking on the web.
+/*
+  X-Frame-Options: DENY
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://ryoka-content.pages.dev; font-src 'self' data:; connect-src 'self' https://ryoka-content.pages.dev https://cloudflareinsights.com; media-src 'self' blob: data: https://ryoka-content.pages.dev; frame-src https://ryoka-content.pages.dev; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'

@@ -46,6 +46,14 @@
 - `EXPO_PUBLIC_MANIFEST_BASE_URL=https://<content-project>.pages.dev/`
 5. `Save and Deploy`
 
+### 応答ヘッダ（`public/_headers`）
+
+- `public/` の中身は書き出し（`dist/`）の一番上にそのまま入り、Cloudflare Pages は `dist/_headers` を読んで応答ヘッダを付ける。
+- 付けているもの: 他のサイトの枠（iframe）に入れさせない `X-Frame-Options: DENY` と、読み込み先を制限する `Content-Security-Policy`（スクリプトはこのサイトと Cloudflare の利用状況計測だけ、通信・音声・楽譜は `https://ryoka-content.pages.dev` だけ）。
+- 曲データの置き場を別の場所に移すとき（`EXPO_PUBLIC_MANIFEST_BASE_URL` を変えるとき）は、`public/_headers` の `connect-src` `media-src` `frame-src` `img-src` にも新しい場所を足す。足さないと、曲一覧・歌詞・音声・楽譜が読めなくなる。
+- `public/index.html` にスクリプトを直接書かない（ポリシーで止められる）。必要なら `public/` に別ファイルとして置き、`<script src="/...">` で読む。
+- 確認: 公開後に `curl -sI https://<app-project>.pages.dev/ | grep -i -E "content-security|x-frame"`。ブラウザの開発者ツールの「コンソール」に `Content Security Policy` の警告が出ていないかも見る（`zod` が起動時に `eval` を試して止められる1件は、無害なので気にしなくてよい）。
+
 ## 4. 動作確認
 
 公開URL（`https://<app-project>.pages.dev`）で:
