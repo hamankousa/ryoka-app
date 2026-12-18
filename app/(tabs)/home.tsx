@@ -10,6 +10,7 @@ import { pickSongOfTheDay } from "../../src/features/songs/dailyPick";
 import { loadSongs } from "../../src/features/songs/loadSongs";
 import { useSongLibraryState } from "../../src/features/songs/useSongLibraryState";
 import { useIsFocusedSafe } from "../../src/ui/navigation/useIsFocusedSafe";
+import { useStableHandlers } from "../../src/ui/hooks/useStableHandlers";
 import { getEraKey, getEraLabel } from "../../src/features/songs/yearFilters";
 import { createManifestRepository } from "../../src/infra/manifestRepository";
 import { Text } from "../../src/ui/fonts/Text";
@@ -48,6 +49,8 @@ export default function HomeTabScreen() {
   const focused = useIsFocusedSafe();
   const library = useSongLibraryState({ active: focused });
   const playChoice = usePlayChoice();
+  // song cards are memoized: give them the same handlers on every render
+  const stable = useStableHandlers();
   const [songs, setSongs] = useState<SongManifestItem[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [menuSong, setMenuSong] = useState<SongManifestItem | null>(null);
@@ -87,11 +90,11 @@ export default function HomeTabScreen() {
         song={song}
         size={CARD_SIZE}
         isCurrent={library.currentSongId === song.id}
-        isPlaying={library.isPlaying}
-        onPress={() =>
+        isPlaying={library.currentSongId === song.id && library.isPlaying}
+        onPress={stable(`${prefix}-play-${song.id}`, () =>
           playChoice.ask(songPlayTarget(song), (source) => void play(song, source, items))
-        }
-        onMore={() => setMenuSong(song)}
+        )}
+        onMore={stable(`${prefix}-more-${song.id}`, () => setMenuSong(song))}
       />
     ));
 

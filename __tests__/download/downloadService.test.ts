@@ -1,6 +1,10 @@
 import { SongManifestItem } from "../../src/domain/manifest";
 import { createDownloadManager, DownloadAdapter } from "../../src/features/download/DownloadManager";
-import { createDownloadService } from "../../src/features/download/downloadService";
+import {
+  createDownloadService,
+  FREE_SPACE_RESERVE_BYTES,
+  InsufficientStorageError,
+} from "../../src/features/download/downloadService";
 import { OfflineEntry, OfflineSongPaths } from "../../src/features/offline/offlineRepo";
 
 function deferred<T>() {
@@ -323,6 +327,52 @@ describe("downloadService", () => {
     expect(meta?.error).toContain("中断");
   });
 
+  it("records a new job after a restart, although the last run's job had a bigger number", async () => {
+    // job numbers start again from 1 with each start of the app
+    const offlineRepo = createOfflineRepoStub();
+    const historyStorage = createHistoryStorageStub({
+      songs: {
+        m45: {
+          songId: "m45",
+          jobId: "m45-37",
+          status: "failed",
+          progress: 30,
+          updatedAt: "2026-02-17T01:00:00Z",
+          attempts: 1,
+          error: "ファイルを取得できませんでした（HTTP 503）。",
+        },
+      },
+    });
+    const manager = createDownloadManager({
+      statusEmitMs: 0,
+      adapter: {
+        download: async () => ({}),
+        exists: async () => true,
+      },
+      concurrency: 1,
+      retryLimit: 0,
+      sleep: async () => {},
+    });
+    const service = createDownloadService({
+      manager,
+      offlineRepo,
+      historyStorage,
+      now: () => "2026-02-17T02:00:00Z",
+      measureFileSize: async () => 10,
+    });
+
+    const jobId = await service.downloadSong(songFixture());
+    expect(jobId).toBe("m45-1");
+    await waitForSongStatus(service, "m45", ["completed"]);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const meta = await service.getSongDownloadMeta("m45");
+    expect(meta).toMatchObject({ jobId: "m45-1", status: "completed", error: undefined });
+    expect(historyStorage.set).toHaveBeenLastCalledWith(
+      expect.objectContaining({ songs: expect.objectContaining({ m45: expect.objectContaining({ status: "completed" }) }) })
+    );
+  });
+
   it("retries failed songs as a new job", async () => {
     let calls = 0;
     const adapter: DownloadAdapter = {
@@ -463,6 +513,263 @@ describe("downloadService", () => {
     const entry = await service.getOfflineEntry("h26");
     expect(entry?.sizes).toEqual({ piano: 9, lyrics: 9 });
     expect(entry?.hashes).toEqual({ piano: "p-sha" });
+  });
+
+  describe("the same song twice", () => {
+    it("queues a song once when download is tapped twice quickly", async () => {
+      const gate = deferred<void>();
+      const enqueued: string[] = [];
+      const manager = createDownloadManager({
+        statusEmitMs: 0,
+        adapter: {
+          download: async () => {
+            await gate.promise;
+            return {};
+          },
+          exists: async () => true,
+        },
+        concurrency: 1,
+        retryLimit: 0,
+        sleep: async () => {},
+      });
+      const enqueue = manager.enqueue;
+      manager.enqueue = (job) => {
+        enqueued.push(job.songId);
+        return enqueue(job);
+      };
+      const service = createDownloadService({
+        manager,
+        offlineRepo: createOfflineRepoStub(),
+        historyStorage: createHistoryStorageStub(),
+        measureFileSize: async () => 1,
+      });
+      const song = songFixture();
+
+      const [first, second] = await Promise.all([service.downloadSong(song), service.downloadSong(song)]);
+      // and once more while it is downloading, as the retry button would
+      const third = await service.retrySongDownload(song);
+
+      expect(enqueued).toEqual(["m45"]);
+      expect(second).toBe(first);
+      expect(third).toBe(first);
+      gate.resolve();
+      await waitForSongStatus(service, "m45", ["completed"]);
+    });
+  });
+
+  it("takes the newest job by its number, also from the tenth job on", () => {
+    const service = createDownloadService({
+      manager: createDownloadManager({ adapter: { download: async () => ({}), exists: async () => true } }),
+      offlineRepo: createOfflineRepoStub(),
+      historyStorage: createHistoryStorageStub(),
+    });
+    const snapshot = {
+      activeCount: 0,
+      jobs: [
+        { jobId: "m40-10", songId: "m40", status: "downloading" as const, progress: 0, attempts: 0 },
+        { jobId: "m40-9", songId: "m40", status: "cancelled" as const, progress: 0, attempts: 0 },
+      ],
+    };
+    expect(service.getJobBySongId(snapshot, "m40")?.jobId).toBe("m40-10");
+  });
+
+  describe("failures while recording", () => {
+    it("marks the song failed when it cannot be recorded as saved", async () => {
+      const manager = createDownloadManager({
+        statusEmitMs: 0,
+        adapter: { download: async () => ({}), exists: async () => true },
+        concurrency: 1,
+        retryLimit: 3,
+        sleep: async () => {},
+      });
+      const offlineRepo = createOfflineRepoStub();
+      offlineRepo.upsertEntry.mockRejectedValue(new Error("storage full"));
+      const service = createDownloadService({
+        manager,
+        offlineRepo,
+        historyStorage: createHistoryStorageStub(),
+        measureFileSize: async () => 1,
+      });
+
+      await service.downloadSong(songFixture());
+      await waitForSongStatus(service, "m45", ["failed", "completed"]);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      const meta = await service.getSongDownloadMeta("m45");
+      expect(meta?.status).toBe("failed");
+      expect(meta?.error).toContain("記録できませんでした");
+      expect(await service.getOfflineEntry("m45")).toBeNull();
+    });
+
+    it("keeps going when the history cannot be written, and writes it with the next change", async () => {
+      const manager = createDownloadManager({
+        statusEmitMs: 0,
+        adapter: { download: async () => ({}), exists: async () => true },
+        concurrency: 1,
+        retryLimit: 0,
+        sleep: async () => {},
+      });
+      const historyStorage = createHistoryStorageStub();
+      historyStorage.set.mockRejectedValue(new Error("disk full"));
+      const service = createDownloadService({
+        manager,
+        offlineRepo: createOfflineRepoStub(),
+        historyStorage,
+        measureFileSize: async () => 1,
+      });
+
+      await service.downloadSong(songFixture());
+      await waitForSongStatus(service, "m45", ["completed"]);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect((await service.getSongDownloadMeta("m45"))?.status).toBe("completed");
+
+      historyStorage.set.mockResolvedValue(undefined);
+      await service.downloadSong({ ...songFixture(), id: "m46" });
+      await waitForSongStatus(service, "m46", ["completed"]);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const written = historyStorage.set.mock.calls.at(-1)?.[0] as { songs: Record<string, { status: string }> };
+      expect(written.songs.m45.status).toBe("completed");
+      expect(written.songs.m46.status).toBe("completed");
+    });
+  });
+
+  describe("free space before a bulk download", () => {
+    function bulkService(freeBytes: number | undefined) {
+      const manager = createDownloadManager({
+        statusEmitMs: 0,
+        adapter: { download: async () => ({}), exists: async () => true },
+        concurrency: 1,
+        retryLimit: 0,
+        sleep: async () => {},
+      });
+      const enqueue = jest.spyOn(manager, "enqueue");
+      const service = createDownloadService({
+        manager,
+        offlineRepo: createOfflineRepoStub(),
+        historyStorage: createHistoryStorageStub(),
+        measureFileSize: async () => 1,
+        getFreeDiskBytes: async () => freeBytes,
+      });
+      return { service, enqueue };
+    }
+    const songs = ["m40", "m41", "m42"].map((id) => ({ ...songFixture(), id, audio: { ...songFixture().audio, sizeBytes: undefined } }));
+
+    it("refuses, in Japanese and before queuing anything, when the songs would not fit", async () => {
+      const { service, enqueue } = bulkService(50 * 1024 * 1024);
+
+      const attempt = service.downloadSongsBulk(songs);
+      await expect(attempt).rejects.toBeInstanceOf(InsufficientStorageError);
+      await expect(attempt).rejects.toThrow(/空き容量が足りません。3曲を保存するには、およそ\d+MBの空きが必要です（いまの空きは50MB）/);
+      expect(enqueue).not.toHaveBeenCalled();
+    });
+
+    it("goes ahead when there is room, or when the free space cannot be told", async () => {
+      const roomy = bulkService(FREE_SPACE_RESERVE_BYTES + 100 * 1024 * 1024);
+      await expect(roomy.service.downloadSongsBulk(songs)).resolves.toHaveLength(3);
+
+      const unknown = bulkService(undefined);
+      await expect(unknown.service.downloadSongsBulk(songs)).resolves.toHaveLength(3);
+    });
+  });
+
+  describe("ids and file names", () => {
+    it("refuses a song whose id could leave the saved songs' folder", async () => {
+      const offlineRepo = createOfflineRepoStub();
+      const service = createDownloadService({
+        manager: createDownloadManager({ adapter: { download: async () => ({}), exists: async () => true } }),
+        offlineRepo,
+        historyStorage: createHistoryStorageStub(),
+      });
+
+      await expect(service.downloadSong({ ...songFixture(), id: "../../Library" })).rejects.toThrow("曲の ID");
+      expect(offlineRepo.prepareSongPaths).not.toHaveBeenCalled();
+    });
+
+    it("skips a song with a bad id in a bulk download, and still queues the songs after it", async () => {
+      const offlineRepo = createOfflineRepoStub();
+      const service = createDownloadService({
+        manager: createDownloadManager({
+          statusEmitMs: 0,
+          adapter: { download: async () => ({}), exists: async () => true },
+        }),
+        offlineRepo,
+        historyStorage: createHistoryStorageStub(),
+        measureFileSize: async () => 1,
+        getFreeDiskBytes: async () => undefined,
+      });
+
+      const jobIds = await service.downloadSongsBulk([
+        { ...songFixture(), id: "m44" },
+        { ...songFixture(), id: "../../Library" },
+        songFixture(),
+      ]);
+
+      expect(jobIds).toHaveLength(2);
+      expect(offlineRepo.prepareSongPaths.mock.calls.map((call) => call[0])).toEqual(["m44", "m45"]);
+    });
+
+    it("takes only known file extensions from the URLs", async () => {
+      const offlineRepo = createOfflineRepoStub();
+      const service = createDownloadService({
+        manager: createDownloadManager({ statusEmitMs: 0, adapter: { download: async () => ({}), exists: async () => true } }),
+        offlineRepo,
+        historyStorage: createHistoryStorageStub(),
+        measureFileSize: async () => 1,
+      });
+      const song = songFixture();
+      song.audio.vocalMp3Url = "https://example.com/audio/m45.exe";
+      song.audio.pianoMp3Url = "https://example.com/audio/m45.MIDI?v=2";
+      song.score.imageUrls = ["https://example.com/img/m45-1.JPG", "https://example.com/img/m45-2.svg"];
+
+      await service.downloadSong(song);
+
+      expect(offlineRepo.prepareSongPaths).toHaveBeenCalledWith(
+        "m45",
+        expect.objectContaining({ vocalExt: ".mp3", pianoExt: ".midi", scoreImageExts: [".jpg", ".png"] })
+      );
+      await waitForSongStatus(service, "m45", ["completed"]);
+    });
+
+    it("finds no download history for ids such as constructor", async () => {
+      const service = createDownloadService({
+        manager: createDownloadManager({ adapter: { download: async () => ({}), exists: async () => true } }),
+        offlineRepo: createOfflineRepoStub(),
+        historyStorage: createHistoryStorageStub({ songs: { m45: { status: "failed" }, "../x": { status: "failed" } } }),
+      });
+      await expect(service.getSongDownloadMeta("constructor")).resolves.toBeNull();
+      await expect(service.getSongDownloadMeta("../x")).resolves.toBeNull();
+      expect((await service.listDownloadMetas()).map((meta) => meta.songId)).toEqual(["m45"]);
+    });
+  });
+
+  it("removes half-written files left from the last run before the first download starts", async () => {
+    const order: string[] = [];
+    const offlineRepo = {
+      ...createOfflineRepoStub(),
+      removeLeftoverPartialFiles: jest.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push("cleaned");
+        return 1;
+      }),
+    };
+    const manager = createDownloadManager({
+      statusEmitMs: 0,
+      adapter: {
+        download: async () => {
+          order.push("download");
+          return {};
+        },
+        exists: async () => true,
+      },
+      concurrency: 1,
+      retryLimit: 0,
+      sleep: async () => {},
+    });
+    const service = createDownloadService({ manager, offlineRepo, historyStorage: createHistoryStorageStub(), measureFileSize: async () => 1 });
+
+    await service.downloadSong(songFixture());
+    await waitForSongStatus(service, "m45", ["completed"]);
+    expect(order[0]).toBe("cleaned");
   });
 });
 

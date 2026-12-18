@@ -7,6 +7,8 @@ import { hasSongUpdate } from "../../features/download/updateDetection";
 import { useSongLibraryState } from "../../features/songs/useSongLibraryState";
 import { ActionSheet } from "../ios/ActionSheet";
 import { HeaderButton } from "../ios/Screen";
+import { useSingleFlight } from "../hooks/useSingleFlight";
+import { startBulkDownload } from "./startBulkDownload";
 
 type Props = {
   /** testID prefix: `${prefix}-bulk-menu`, `${prefix}-bulk-download`, ... */
@@ -24,6 +26,8 @@ type Props = {
  */
 export function BulkDownloadMenu({ testIDPrefix, songs, scopeLabel, downloadSnapshot }: Props) {
   const [open, setOpen] = useState(false);
+  // queuing many songs takes a moment; a second tap meanwhile does nothing
+  const { busy, run } = useSingleFlight();
   const ids = useMemo(() => songs.map((song) => song.id), [songs]);
   // the percentage moves only while the sheet is open; the list around it is not redrawn for it
   const { downloadSnapshot: liveSnapshot, offlineEntries } = useSongLibraryState({ withProgress: open });
@@ -75,17 +79,17 @@ export function BulkDownloadMenu({ testIDPrefix, songs, scopeLabel, downloadSnap
               key: "all",
               label: allSaved ? "すべてダウンロード済み" : `${scopeLabel}をダウンロード`,
               icon: "download",
-              disabled: allSaved,
+              disabled: allSaved || busy,
               testID: `${testIDPrefix}-bulk-download`,
-              onPress: () => void downloadService.downloadSongsBulk(songs),
+              onPress: () => void run(() => startBulkDownload(() => downloadService.downloadSongsBulk(songs))),
             },
             {
               key: "retry",
               label: "失敗した曲を再試行",
               icon: "refresh",
-              disabled: progress.failed === 0,
+              disabled: progress.failed === 0 || busy,
               testID: `${testIDPrefix}-bulk-retry`,
-              onPress: () => void downloadService.retryFailedBulkDownloads(songs),
+              onPress: () => void run(() => startBulkDownload(() => downloadService.retryFailedBulkDownloads(songs))),
             },
           ],
           [

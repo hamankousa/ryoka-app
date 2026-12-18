@@ -2,6 +2,7 @@ import {
   createDownloadManager,
   DownloadAdapter,
   DownloadJobStatus,
+  jobSequence,
 } from "../../src/features/download/DownloadManager";
 
 function deferred<T>() {
@@ -262,5 +263,261 @@ describe("DownloadManager", () => {
 
     gate.resolve();
     await expect(waitForFinal(manager, jobId)).resolves.toBe("completed");
+  });
+
+  describe("checking what was downloaded", () => {
+    /** An adapter that writes to `<dest>.part` and records what happens to the files. */
+    function partAdapter(results: Record<string, { httpStatus?: number; sizeBytes?: number; hash?: string }>) {
+      const log: string[] = [];
+      const adapter: DownloadAdapter = {
+        download: async (sourceUrl, destinationPath) => {
+          const result = results[sourceUrl] ?? { httpStatus: 200, sizeBytes: 10 };
+          return { httpStatus: result.httpStatus, sizeBytes: result.sizeBytes, tempPath: `${destinationPath}.part` };
+        },
+        exists: async () => true,
+        commit: async (tempPath, destinationPath) => {
+          log.push(`commit ${tempPath} -> ${destinationPath}`);
+        },
+        discard: async (path) => {
+          log.push(`discard ${path}`);
+        },
+        hashFile: async (path) => {
+          const source = Object.keys(results).find((url) => path.startsWith(url.replace("https://x/", "")));
+          return source ? results[source].hash : undefined;
+        },
+      };
+      return { adapter, log };
+    }
+
+    function finalJob(manager: ReturnType<typeof createDownloadManager>, jobId: string) {
+      return waitForFinal(manager, jobId).then(() => manager.getSnapshot().jobs.find((job) => job.jobId === jobId)!);
+    }
+
+    it("fails a file the server did not have (404), without trying again, and keeps nothing of it", async () => {
+      let calls = 0;
+      const { adapter, log } = partAdapter({ "https://x/a": { httpStatus: 404, sizeBytes: 1200 } });
+      const download = adapter.download;
+      adapter.download = async (...args) => {
+        calls += 1;
+        return download(...args);
+      };
+      const manager = createDownloadManager({ adapter, retryLimit: 3, sleep: async () => {}, statusEmitMs: 0 });
+
+      const jobId = manager.enqueue({ songId: "h26", files: [{ kind: "vocal", sourceUrl: "https://x/a", destinationPath: "a" }] });
+      const job = await finalJob(manager, jobId);
+
+      expect(job.status).toBe("failed");
+      expect(job.error).toBe("ファイルを取得できませんでした（HTTP 404）。");
+      expect(calls).toBe(1);
+      expect(log).toEqual(["discard a.part"]);
+    });
+
+    it("tries a server error (503) again", async () => {
+      let calls = 0;
+      const adapter: DownloadAdapter = {
+        download: async () => {
+          calls += 1;
+          return { httpStatus: calls < 2 ? 503 : 200, sizeBytes: 5 };
+        },
+        exists: async () => true,
+      };
+      const manager = createDownloadManager({ adapter, retryLimit: 3, sleep: async () => {}, statusEmitMs: 0 });
+      const jobId = manager.enqueue({ songId: "m45", files: [{ kind: "vocal", sourceUrl: "a", destinationPath: "a" }] });
+
+      await expect(waitForFinal(manager, jobId)).resolves.toBe("completed");
+      expect(calls).toBe(2);
+    });
+
+    it("fails an empty file", async () => {
+      const { adapter, log } = partAdapter({ "https://x/a": { httpStatus: 200, sizeBytes: 0 } });
+      const manager = createDownloadManager({ adapter, retryLimit: 0, sleep: async () => {}, statusEmitMs: 0 });
+      const jobId = manager.enqueue({ songId: "m45", files: [{ kind: "lyrics", sourceUrl: "https://x/a", destinationPath: "a" }] });
+
+      const job = await finalJob(manager, jobId);
+      expect(job.status).toBe("failed");
+      expect(job.error).toContain("空");
+      expect(log).toEqual(["discard a.part"]);
+    });
+
+    it("checks size and SHA-256 when the song list gives them (in any letter case)", async () => {
+      const { adapter } = partAdapter({
+        "https://x/a": { httpStatus: 200, sizeBytes: 10, hash: "ABCDEF" },
+        "https://x/b": { httpStatus: 200, sizeBytes: 10, hash: "999999" },
+      });
+      const manager = createDownloadManager({ adapter, retryLimit: 3, sleep: async () => {}, statusEmitMs: 0 });
+
+      const good = manager.enqueue({
+        songId: "m45",
+        files: [{ kind: "vocal", sourceUrl: "https://x/a", destinationPath: "a", sizeBytes: 10, sha256: "abcdef" }],
+      });
+      await expect(waitForFinal(manager, good)).resolves.toBe("completed");
+
+      const badHash = manager.enqueue({
+        songId: "m46",
+        files: [{ kind: "vocal", sourceUrl: "https://x/b", destinationPath: "b", sha256: "abcdef" }],
+      });
+      const hashJob = await finalJob(manager, badHash);
+      expect(hashJob.status).toBe("failed");
+      expect(hashJob.error).toContain("中身");
+      // a mismatch is not tried again
+      expect(hashJob.attempts).toBe(1);
+
+      const badSize = manager.enqueue({
+        songId: "m47",
+        files: [{ kind: "vocal", sourceUrl: "https://x/a", destinationPath: "c", sizeBytes: 11 }],
+      });
+      expect((await finalJob(manager, badSize)).error).toContain("大きさ");
+    });
+  });
+
+  describe("temporary files", () => {
+    it("moves the files into place only after every file of the song passed", async () => {
+      const log: string[] = [];
+      const adapter: DownloadAdapter = {
+        download: async (sourceUrl, destinationPath) => {
+          log.push(`download ${sourceUrl}`);
+          return { httpStatus: sourceUrl === "b" ? 404 : 200, sizeBytes: 3, tempPath: `${destinationPath}.part` };
+        },
+        exists: async () => true,
+        commit: async (tempPath) => {
+          log.push(`commit ${tempPath}`);
+        },
+        discard: async (path) => {
+          log.push(`discard ${path}`);
+        },
+      };
+      const manager = createDownloadManager({ adapter, retryLimit: 0, sleep: async () => {}, statusEmitMs: 0 });
+      const jobId = manager.enqueue({
+        songId: "m45",
+        files: [
+          { kind: "vocal", sourceUrl: "a", destinationPath: "A" },
+          { kind: "piano", sourceUrl: "b", destinationPath: "B" },
+          { kind: "lyrics", sourceUrl: "c", destinationPath: "C" },
+        ],
+      });
+
+      await expect(waitForFinal(manager, jobId)).resolves.toBe("failed");
+      // the saved copies were never touched; both temporary files were removed
+      expect(log).toEqual(["download a", "download b", "discard A.part", "discard B.part"]);
+    });
+
+    it("commits every file after the last one passed, then records the song, then says completed", async () => {
+      const log: string[] = [];
+      const adapter: DownloadAdapter = {
+        download: async (_sourceUrl, destinationPath) => ({ httpStatus: 200, sizeBytes: 3, tempPath: `${destinationPath}.part` }),
+        exists: async () => true,
+        commit: async (tempPath) => {
+          log.push(`commit ${tempPath}`);
+        },
+      };
+      const manager = createDownloadManager({ adapter, retryLimit: 0, sleep: async () => {}, statusEmitMs: 0 });
+      manager.subscribe((snapshot) => {
+        if (snapshot.jobs[0]?.status === "completed" && !log.includes("completed")) {
+          log.push("completed");
+        }
+      });
+      const jobId = manager.enqueue({
+        songId: "m45",
+        files: [
+          { kind: "vocal", sourceUrl: "a", destinationPath: "A" },
+          { kind: "lyrics", sourceUrl: "c", destinationPath: "C" },
+        ],
+        finalize: async () => {
+          log.push("recorded");
+        },
+      });
+
+      await waitForFinal(manager, jobId);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(log).toEqual(["commit A.part", "commit C.part", "recorded", "completed"]);
+    });
+
+    it("throws away what was downloaded when the job is cancelled meanwhile", async () => {
+      const gate = deferred<void>();
+      const discarded: string[] = [];
+      const committed: string[] = [];
+      const adapter: DownloadAdapter = {
+        download: async (_sourceUrl, destinationPath) => {
+          await gate.promise;
+          return { httpStatus: 200, sizeBytes: 3, tempPath: `${destinationPath}.part` };
+        },
+        exists: async () => true,
+        commit: async (tempPath) => {
+          committed.push(tempPath);
+        },
+        discard: async (path) => {
+          discarded.push(path);
+        },
+      };
+      const manager = createDownloadManager({ adapter, retryLimit: 0, sleep: async () => {}, statusEmitMs: 0 });
+      const jobId = manager.enqueue({ songId: "m45", files: [{ kind: "vocal", sourceUrl: "a", destinationPath: "A" }] });
+      await Promise.resolve();
+      manager.cancel(jobId);
+      gate.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+
+      expect(discarded).toEqual(["A.part"]);
+      expect(committed).toEqual([]);
+    });
+  });
+
+  it("fails the job, in Japanese, when recording the saved song fails", async () => {
+    const manager = createDownloadManager({
+      adapter: { download: async () => ({}), exists: async () => true },
+      retryLimit: 3,
+      sleep: async () => {},
+      statusEmitMs: 0,
+    });
+    const jobId = manager.enqueue({
+      songId: "m45",
+      files: [{ kind: "vocal", sourceUrl: "a", destinationPath: "A" }],
+      finalize: async () => {
+        throw new Error("QuotaExceededError");
+      },
+    });
+
+    await expect(waitForFinal(manager, jobId)).resolves.toBe("failed");
+    const job = manager.getSnapshot().jobs.find((item) => item.jobId === jobId);
+    expect(job?.error).toBe("保存した曲を記録できませんでした。QuotaExceededError");
+  });
+
+  describe("finished jobs kept", () => {
+    it("drops the oldest finished jobs beyond the limit", async () => {
+      const manager = createDownloadManager({
+        adapter: { download: async () => ({}), exists: async () => true },
+        retryLimit: 0,
+        sleep: async () => {},
+        statusEmitMs: 0,
+        maxFinishedJobs: 2,
+      });
+      for (const songId of ["m1", "m2", "m3", "m4"]) {
+        const id = manager.enqueue({ songId, files: [{ kind: "vocal", sourceUrl: "a", destinationPath: songId }] });
+        await waitForFinal(manager, id);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+
+      expect(manager.getSnapshot().jobs.map((job) => job.songId)).toEqual(["m3", "m4"]);
+    });
+
+    it("keeps one finished job per song when the song is downloaded again", async () => {
+      const manager = createDownloadManager({
+        adapter: { download: async () => ({}), exists: async () => true },
+        retryLimit: 0,
+        sleep: async () => {},
+        statusEmitMs: 0,
+      });
+      const first = manager.enqueue({ songId: "m45", files: [{ kind: "vocal", sourceUrl: "a", destinationPath: "A" }] });
+      await waitForFinal(manager, first);
+      const second = manager.enqueue({ songId: "m45", files: [{ kind: "vocal", sourceUrl: "a", destinationPath: "A" }] });
+      await waitForFinal(manager, second);
+
+      expect(manager.getSnapshot().jobs.map((job) => job.jobId)).toEqual([second]);
+    });
+  });
+
+  it("orders job ids by their number, not as text", () => {
+    expect(jobSequence("m40-10")).toBeGreaterThan(jobSequence("m40-9"));
+    expect(jobSequence("a-b-c-12")).toBe(12);
+    expect(jobSequence("m40-restored")).toBe(-1);
   });
 });

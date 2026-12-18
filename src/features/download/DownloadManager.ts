@@ -11,6 +11,11 @@ export type DownloadFile = {
 export type DownloadJob = {
   songId: string;
   files: DownloadFile[];
+  /**
+   * Runs once every file is checked and in place, before the job counts as completed
+   * (records the saved song). When it fails, the job fails: "completed" always means saved.
+   */
+  finalize?: () => Promise<void>;
 };
 
 export type DownloadJobStatus =
@@ -24,6 +29,14 @@ export type DownloadJobStatus =
 export type DownloadResult = {
   sizeBytes?: number;
   sha256?: string;
+  /** The HTTP status of the response, when the adapter knows it. */
+  httpStatus?: number;
+  /**
+   * Where the bytes were written, when not straight to the destination (`*.part`). They are
+   * moved to the destination with `commit` only after every file of the song passed its checks,
+   * so a stopped or failed download never breaks the copy saved before.
+   */
+  tempPath?: string;
 };
 
 export interface DownloadAdapter {
@@ -35,6 +48,28 @@ export interface DownloadAdapter {
   ): Promise<DownloadResult>;
   exists(path: string): Promise<boolean>;
   cancel?(jobId: string): void | Promise<void>;
+  /** Moves a checked download from its temporary file to its destination (replacing it). */
+  commit?(tempPath: string, destinationPath: string): Promise<void>;
+  /** Removes a temporary file that will not be used. */
+  discard?(path: string): Promise<void>;
+  /** The SHA-256 of a file in hex, to compare with the one the song list gives. */
+  hashFile?(path: string): Promise<string | undefined>;
+}
+
+/** A failure that trying again will not fix (the file is not on the server, or not the one listed). */
+export class PermanentDownloadError extends Error {}
+
+/**
+ * The order number in a job id (`<songId>-<number>`). Ids must be compared by this number:
+ * compared as text, "m40-10" comes before "m40-9".
+ */
+export function jobSequence(jobId: string): number {
+  const value = Number(jobId.slice(jobId.lastIndexOf("-") + 1));
+  return Number.isInteger(value) ? value : -1;
+}
+
+function describeError(error: unknown) {
+  return error instanceof Error && error.message ? error.message : "ダウンロードに失敗しました。";
 }
 
 type InternalJob = {
@@ -72,6 +107,7 @@ export function createDownloadManager({
   retryBaseMs = 300,
   progressEmitMs = 300,
   statusEmitMs = 80,
+  maxFinishedJobs = 300,
 }: {
   adapter: DownloadAdapter;
   concurrency?: number;
@@ -89,6 +125,11 @@ export function createDownloadManager({
    * at once reaches the screens as one notice instead of 152.
    */
   statusEmitMs?: number;
+  /**
+   * Finished jobs kept for the screens (the newest per song is what they read). Older ones
+   * are dropped, oldest first, so the list does not grow for as long as the app runs.
+   */
+  maxFinishedJobs?: number;
 }) {
   let activeCount = 0;
   let sequence = 0;
@@ -113,12 +154,37 @@ export function createDownloadManager({
 
   const emit = () => scheduleEmit(statusEmitMs);
 
+  const isStoppedStatus = (status: DownloadJobStatus) =>
+    status === "completed" || status === "failed" || status === "cancelled";
+
+  const isFinished = (item: InternalJob) => isStoppedStatus(item.status) && !item.isActive;
+
+  /** Drops finished jobs beyond `maxFinishedJobs`, oldest first (Map order is queuing order). */
+  const pruneFinishedJobs = () => {
+    let finished = 0;
+    for (const item of jobs.values()) {
+      if (isFinished(item)) {
+        finished += 1;
+      }
+    }
+    for (const [jobId, item] of jobs) {
+      if (finished <= maxFinishedJobs) {
+        break;
+      }
+      if (isFinished(item)) {
+        jobs.delete(jobId);
+        finished -= 1;
+      }
+    }
+  };
+
   const emitNow = () => {
     if (emitTimer) {
       clearTimeout(emitTimer);
       emitTimer = null;
     }
     emitDueAt = Infinity;
+    pruneFinishedJobs();
     const snapshot: DownloadSnapshot = {
       activeCount,
       jobs: Array.from(jobs.values()).map((item) => ({
@@ -151,9 +217,6 @@ export function createDownloadManager({
     }
   };
 
-  const isStoppedStatus = (status: DownloadJobStatus) =>
-    status === "completed" || status === "failed" || status === "cancelled";
-
   const finishActiveJob = (jobId: string) => {
     const target = jobs.get(jobId);
     if (!target || !target.isActive) {
@@ -167,47 +230,109 @@ export function createDownloadManager({
     });
   };
 
+  const isCancelled = (jobId: string) => {
+    const current = jobs.get(jobId);
+    return !current || current.status === "cancelled";
+  };
+
+  /**
+   * Checks a downloaded file before it may replace anything: the server answered 2xx, the file
+   * is there and not empty, and its size and SHA-256 match the song list when it gives them.
+   * (The file system writes the body of an error page to the file too; that used to be saved
+   * as the song.)
+   */
   const validateDownload = async (file: DownloadFile, result: DownloadResult) => {
-    if (!(await adapter.exists(file.destinationPath))) {
-      throw new Error(`Missing file: ${file.destinationPath}`);
+    const path = result.tempPath ?? file.destinationPath;
+    const status = result.httpStatus;
+    if (status !== undefined && (status < 200 || status > 299)) {
+      const message = `ファイルを取得できませんでした（HTTP ${status}）。`;
+      // a 4xx answer (other than "timeout" / "too many") will be the same next time
+      throw status >= 400 && status < 500 && status !== 408 && status !== 429
+        ? new PermanentDownloadError(message)
+        : new Error(message);
+    }
+    if (!(await adapter.exists(path))) {
+      throw new Error("ダウンロードしたファイルが見つかりません。");
+    }
+    if (result.sizeBytes === 0) {
+      throw new Error("中身が空のファイルが届きました。");
     }
     if (file.sizeBytes !== undefined && result.sizeBytes !== undefined && file.sizeBytes !== result.sizeBytes) {
-      throw new Error(`Unexpected file size for ${file.kind}`);
+      throw new PermanentDownloadError("ファイルの大きさが曲データの記録と合いません。");
     }
-    if (file.sha256 && result.sha256 && file.sha256 !== result.sha256) {
-      throw new Error(`Unexpected hash for ${file.kind}`);
+    if (file.sha256) {
+      const actual = result.sha256 ?? (adapter.hashFile ? await adapter.hashFile(path) : undefined);
+      if (actual && actual.toLowerCase() !== file.sha256.toLowerCase()) {
+        throw new PermanentDownloadError("ファイルの中身が曲データの記録と合いません。");
+      }
     }
   };
 
-  const runJob = async (internal: InternalJob) => {
-    const total = internal.job.files.length;
-    for (let fileIndex = 0; fileIndex < total; fileIndex += 1) {
-      const current = jobs.get(internal.jobId);
-      if (!current || current.status === "cancelled") {
-        return;
+  const discardAll = async (paths: string[]) => {
+    for (const path of paths) {
+      try {
+        await adapter.discard?.(path);
+      } catch {
+        // a leftover temporary file is removed on the next start
       }
-      const file = internal.job.files[fileIndex];
-      const result = await adapter.download(
-        file.sourceUrl,
-        file.destinationPath,
-        (value) => {
-          const target = jobs.get(internal.jobId);
-          if (!target || target.status === "cancelled") {
-            return;
-          }
-          const progress = ((fileIndex + Math.max(0, Math.min(value, 1))) / total) * 100;
-          updateProgress(internal.jobId, normalizeProgress(progress));
-        },
-        { jobId: internal.jobId, fileKind: file.kind }
-      );
-      const latest = jobs.get(internal.jobId);
-      if (!latest || latest.status === "cancelled") {
-        return;
-      }
-      await validateDownload(file, result);
-      const finishedProgress = ((fileIndex + 1) / total) * 100;
-      updateProgress(internal.jobId, normalizeProgress(finishedProgress));
     }
+  };
+
+  /** Downloads and checks every file; false when the job was cancelled meanwhile. */
+  const runJob = async (internal: InternalJob): Promise<boolean> => {
+    const total = internal.job.files.length;
+    const downloaded: Array<{ tempPath: string; destinationPath: string }> = [];
+    const temporary = () => downloaded.map((item) => item.tempPath);
+    try {
+      for (let fileIndex = 0; fileIndex < total; fileIndex += 1) {
+        if (isCancelled(internal.jobId)) {
+          await discardAll(temporary());
+          return false;
+        }
+        const file = internal.job.files[fileIndex];
+        const result =
+          (await adapter.download(
+            file.sourceUrl,
+            file.destinationPath,
+            (value) => {
+              if (isCancelled(internal.jobId)) {
+                return;
+              }
+              const progress = ((fileIndex + Math.max(0, Math.min(value, 1))) / total) * 100;
+              updateProgress(internal.jobId, normalizeProgress(progress));
+            },
+            { jobId: internal.jobId, fileKind: file.kind }
+          )) ?? {};
+        if (result.tempPath) {
+          downloaded.push({ tempPath: result.tempPath, destinationPath: file.destinationPath });
+        }
+        if (isCancelled(internal.jobId)) {
+          await discardAll(temporary());
+          return false;
+        }
+        await validateDownload(file, result);
+        const finishedProgress = ((fileIndex + 1) / total) * 100;
+        updateProgress(internal.jobId, normalizeProgress(finishedProgress));
+      }
+      if (isCancelled(internal.jobId)) {
+        await discardAll(temporary());
+        return false;
+      }
+    } catch (error) {
+      await discardAll(temporary());
+      throw error;
+    }
+    // every file passed: only now replace the saved copies
+    for (let index = 0; index < downloaded.length; index += 1) {
+      const item = downloaded[index];
+      try {
+        await adapter.commit?.(item.tempPath, item.destinationPath);
+      } catch (error) {
+        await discardAll(downloaded.slice(index).map((rest) => rest.tempPath));
+        throw new Error(`ファイルを保存できませんでした。${describeError(error)}`);
+      }
+    }
+    return true;
   };
 
   const scheduleRetry = async (jobId: string, attempts: number) => {
@@ -239,7 +364,7 @@ export function createDownloadManager({
   const fail = async (jobId: string, error: unknown) => {
     const target = jobs.get(jobId);
     if (!target) {
-      activeCount = Math.max(0, activeCount - 1);
+      // only finished (inactive) jobs are ever dropped: its slot was already given back
       emit();
       pump();
       return;
@@ -252,7 +377,7 @@ export function createDownloadManager({
     }
 
     const nextAttempt = target.attempts + 1;
-    if (nextAttempt <= retryLimit) {
+    if (nextAttempt <= retryLimit && !(error instanceof PermanentDownloadError)) {
       finishActiveJob(jobId);
       emit();
       await scheduleRetry(jobId, nextAttempt);
@@ -262,7 +387,7 @@ export function createDownloadManager({
     updateJob(jobId, {
       status: "failed",
       attempts: nextAttempt,
-      error: error instanceof Error ? error.message : "download failed",
+      error: describeError(error),
     });
     finishActiveJob(jobId);
     emit();
@@ -281,12 +406,23 @@ export function createDownloadManager({
       error: undefined,
     });
 
+    let finished: boolean;
     try {
-      await runJob(target);
-      complete(jobId);
+      finished = await runJob(target);
     } catch (error) {
       await fail(jobId, error);
+      return;
     }
+    if (finished && target.job.finalize && !isCancelled(jobId)) {
+      try {
+        await target.job.finalize();
+      } catch (error) {
+        // the files are in place but not recorded: downloading again would not help
+        await fail(jobId, new PermanentDownloadError(`保存した曲を記録できませんでした。${describeError(error)}`));
+        return;
+      }
+    }
+    complete(jobId);
   };
 
   const pump = () => {
@@ -310,6 +446,12 @@ export function createDownloadManager({
       }
       sequence += 1;
       const jobId = `${job.songId}-${sequence}`;
+      // earlier finished jobs of the song are of no more use once it is queued again
+      for (const [otherId, item] of jobs) {
+        if (item.job.songId === job.songId && isFinished(item)) {
+          jobs.delete(otherId);
+        }
+      }
       jobs.set(jobId, {
         jobId,
         job,

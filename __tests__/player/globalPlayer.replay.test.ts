@@ -29,7 +29,7 @@ jest.mock("../../src/features/player/audioEngine", () => ({
 }));
 
 jest.mock("../../src/features/download/downloadService", () => ({
-  downloadService: { getOfflineEntry: jest.fn(async () => null) },
+  downloadService: { getUsableOfflineFiles: jest.fn(async () => null) },
 }));
 
 import { audioEngine } from "../../src/features/player/audioEngine";

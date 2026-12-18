@@ -28,7 +28,7 @@ jest.mock("../../src/features/player/audioEngine", () => ({
 
 jest.mock("../../src/features/download/downloadService", () => ({
   downloadService: {
-    getOfflineEntry: jest.fn(),
+    getUsableOfflineFiles: jest.fn(),
     getSnapshot: () => ({ activeCount: 0, jobs: [] }),
     subscribe: () => () => {},
     getJobBySongId: () => null,
@@ -49,7 +49,7 @@ import { playSongWithQueue } from "../../src/features/player/globalPlayer";
 describe("globalPlayer offline priority", () => {
   beforeEach(() => {
     (audioEngine.play as jest.Mock).mockClear();
-    (downloadService.getOfflineEntry as jest.Mock).mockReset();
+    (downloadService.getUsableOfflineFiles as jest.Mock).mockReset();
   });
 
   it("prefers offline path when available", async () => {
@@ -65,20 +65,42 @@ describe("globalPlayer offline priority", () => {
       lyrics: { htmlUrl: "https://example.com/lyrics.html" },
       score: { pdfUrl: "https://example.com/score.pdf" },
     };
-    (downloadService.getOfflineEntry as jest.Mock).mockResolvedValue({
+    (downloadService.getUsableOfflineFiles as jest.Mock).mockResolvedValue({
       songId: "m45",
-      updatedAt: "2026-02-17T00:00:00Z",
-      downloadedAt: "2026-02-17T00:00:00Z",
-      files: {
-        vocalAudioPath: "file:///offline/audio/vocal/m45.mp3",
-        pianoAudioPath: "file:///offline/audio/piano/m45.midi",
-        lyricsPath: "file:///offline/lyrics/m45.html",
-        scorePath: "file:///offline/score/m45.pdf",
-      },
+      vocalAudioPath: "file:///offline/audio/vocal/m45.mp3",
+      pianoAudioPath: "file:///offline/audio/piano/m45.midi",
+      lyricsPath: "file:///offline/lyrics/m45.html",
+      scorePath: "file:///offline/score/m45.pdf",
     });
 
     await playSongWithQueue([song], song, "piano", false);
     expect(audioEngine.play).toHaveBeenCalledWith("file:///offline/audio/piano/m45.midi", expect.objectContaining({ title: expect.any(String) }));
+  });
+
+  it("streams the song when its saved file is gone from the phone", async () => {
+    const song = {
+      id: "m46",
+      title: "m46",
+      updatedAt: "2026-02-17T00:00:00Z",
+      audio: {
+        vocalMp3Url: "https://example.com/m46-vocal.mp3",
+        pianoMp3Url: "https://example.com/m46-piano.midi",
+        defaultSource: "vocal" as const,
+      },
+      lyrics: { htmlUrl: "https://example.com/lyrics.html" },
+      score: { pdfUrl: "https://example.com/score.pdf" },
+    };
+    // saved, but the vocal file is missing (only what is really there is given)
+    (downloadService.getUsableOfflineFiles as jest.Mock).mockResolvedValue({
+      songId: "m46",
+      pianoAudioPath: "file:///offline/audio/piano/m46.midi",
+    });
+
+    await playSongWithQueue([song], song, "vocal", false);
+    expect(audioEngine.play).toHaveBeenLastCalledWith(
+      "https://example.com/m46-vocal.mp3",
+      expect.objectContaining({ title: expect.any(String) })
+    );
   });
 });
 
@@ -94,7 +116,7 @@ describe("globalPlayer queue", () => {
 
   it("exposes the queue and jumps to a queued song", async () => {
     const { getGlobalPlayerState, playQueueIndexGlobal } = require("../../src/features/player/globalPlayer");
-    (downloadService.getOfflineEntry as jest.Mock).mockResolvedValue(null);
+    (downloadService.getUsableOfflineFiles as jest.Mock).mockResolvedValue(null);
     const songs = [make("a"), make("b"), make("c")];
     await playSongWithQueue(songs, songs[0], "vocal", false);
     expect(getGlobalPlayerState().queueIndex).toBe(0);
@@ -127,7 +149,7 @@ describe("globalPlayer with songs missing a recording", () => {
 
   beforeEach(() => {
     (audioEngine.play as jest.Mock).mockClear();
-    (downloadService.getOfflineEntry as jest.Mock).mockResolvedValue(null);
+    (downloadService.getUsableOfflineFiles as jest.Mock).mockResolvedValue(null);
   });
 
   it("plays the piano part of a song without a vocal, and shows that it is the piano", async () => {
