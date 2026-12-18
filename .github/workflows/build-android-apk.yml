@@ -8,7 +8,11 @@ on:
       - app/**
       - src/**
       - modules/**
+      - assets/**
+      - public/**
       - app.json
+      - app.config.js
+      - babel.config.js
       - eas.json
       - package.json
       - package-lock.json
@@ -38,14 +42,21 @@ jobs:
     # Waiting for the EAS queue can take a while on the free plan.
     timeout-minutes: 150
     env:
+      # Pinned so every build runs the same EAS CLI (it is handed EXPO_TOKEN and the signing key).
+      # Bump on purpose: check the release notes, then change this one line.
+      EAS_CLI_VERSION: 28.5.0
       EAS_PROFILE: ${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'ci-apk' }}
       EAS_WAIT_FOR_COMPLETION: ${{ github.event_name == 'workflow_dispatch' && inputs.wait_for_completion || 'true' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        # Actions are pinned to a commit, not a movable tag.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Later steps only read the history; no git token needs to stay on disk.
+          persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -74,29 +85,29 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          umask 077
           mkdir -p credentials
           printf '%s' "$ANDROID_UPLOAD_KEYSTORE_BASE64" | base64 --decode > credentials/android-upload-key.jks
-          cat > credentials.json <<EOF
-          {
-            "android": {
-              "keystore": {
-                "keystorePath": "./credentials/android-upload-key.jks",
-                "keystorePassword": "$ANDROID_KEYSTORE_PASSWORD",
-                "keyAlias": "$ANDROID_KEY_ALIAS",
-                "keyPassword": "$ANDROID_KEY_PASSWORD"
-              }
-            }
-          }
-          EOF
+          # jq escapes the values, so quotes or backslashes in a password cannot break the JSON.
+          jq -n \
+            --arg keystorePassword "$ANDROID_KEYSTORE_PASSWORD" \
+            --arg keyAlias "$ANDROID_KEY_ALIAS" \
+            --arg keyPassword "$ANDROID_KEY_PASSWORD" \
+            '{android: {keystore: {
+              keystorePath: "./credentials/android-upload-key.jks",
+              keystorePassword: $keystorePassword,
+              keyAlias: $keyAlias,
+              keyPassword: $keyPassword
+            }}}' > credentials.json
 
       - name: Trigger EAS build
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
           if [ "$EAS_WAIT_FOR_COMPLETION" = "true" ]; then
-            npx eas-cli build --platform android --profile "$EAS_PROFILE" --non-interactive --wait --json > build.json
+            npx --yes "eas-cli@${EAS_CLI_VERSION}" build --platform android --profile "$EAS_PROFILE" --non-interactive --wait --json > build.json
           else
-            npx eas-cli build --platform android --profile "$EAS_PROFILE" --non-interactive --no-wait --json > build.json
+            npx --yes "eas-cli@${EAS_CLI_VERSION}" build --platform android --profile "$EAS_PROFILE" --non-interactive --no-wait --json > build.json
           fi
           node -e "const b=JSON.parse(require('fs').readFileSync('build.json','utf8'))[0];console.log('Build ID:',b.id);console.log('Status:',b.status);console.log('Open: https://expo.dev/accounts/hamankousa/projects/ryoka-app/builds/'+b.id);"
 
