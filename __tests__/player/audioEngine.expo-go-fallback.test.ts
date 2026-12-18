@@ -32,7 +32,7 @@ jest.mock("../../src/features/player/audioEngine", () => ({
 
 jest.mock("../../src/features/download/downloadService", () => ({
   downloadService: {
-    getOfflineEntry: jest.fn(async () => null),
+    getUsableOfflineFiles: jest.fn(async () => null),
   },
 }));
 

@@ -2,24 +2,32 @@ import { hasSongUpdate } from "./updateDetection";
 import { SongManifestItem } from "../../domain/manifest";
 import {
   createOfflineRepo,
+  isSafeOfflineId,
   OfflineEntry,
   OfflineSongPaths,
+  UsableOfflineFiles,
 } from "../offline/offlineRepo";
 import {
   createDownloadManager,
   DownloadAdapter,
   DownloadFile,
+  DownloadFileKind,
+  DownloadResult,
   DownloadSnapshot,
   DownloadJobStatus,
+  jobSequence,
 } from "./DownloadManager";
 
 const DOWNLOAD_HISTORY_KEY = "download_job_history_v1";
 const INTERRUPTED_ERROR_MESSAGE = "ダウンロードが中断されました。再試行してください。";
 
-type TrackedDownload = {
-  song: SongManifestItem;
-  files: OfflineSongPaths;
-};
+/** What one song takes on the phone when the song list does not say (today about 2.4 MB). */
+export const ESTIMATED_SONG_BYTES = 3 * 1024 * 1024;
+/** Left free after a bulk download, so the phone itself keeps working. */
+export const FREE_SPACE_RESERVE_BYTES = 100 * 1024 * 1024;
+
+const AUDIO_EXTENSIONS = new Set([".mp3", ".m4a", ".aac", ".wav", ".ogg", ".mid", ".midi"]);
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
 
 export type SongDownloadMeta = {
   songId: string;
@@ -49,6 +57,25 @@ export type BulkDownloadProgress = {
  */
 export type ServiceDownloadSnapshot = DownloadSnapshot & { savedRevision: number };
 
+/** A bulk download that would not fit on the phone; the message is for the reader. */
+export class InsufficientStorageError extends Error {
+  constructor(
+    readonly requiredBytes: number,
+    readonly freeBytes: number,
+    songCount: number
+  ) {
+    super(
+      `空き容量が足りません。${songCount}曲を保存するには、およそ${formatMegabytes(requiredBytes)}の空きが必要です` +
+        `（いまの空きは${formatMegabytes(freeBytes)}）。写真やアプリを整理して空きを増やすか、曲を減らしてからもう一度お試しください。`
+    );
+    this.name = "InsufficientStorageError";
+  }
+}
+
+function formatMegabytes(bytes: number) {
+  return `${Math.max(0, Math.ceil(bytes / (1024 * 1024)))}MB`;
+}
+
 type DownloadHistoryData = {
   songs: Record<string, SongDownloadMeta>;
 };
@@ -69,6 +96,13 @@ interface OfflineRepoPort {
   listEntries(): Promise<OfflineEntry[]>;
   getEntry(songId: string): Promise<OfflineEntry | null>;
   deleteEntry(songId: string, options?: { deleteFiles?: boolean }): Promise<void>;
+  getUsableFiles?(songId: string): Promise<UsableOfflineFiles | null>;
+  removeLeftoverPartialFiles?(): Promise<number>;
+}
+
+/** A record without the usual inherited keys, so ids such as "constructor" find nothing. */
+function createRecord<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>;
 }
 
 class AsyncStorageDownloadHistoryStorage implements DownloadHistoryStorage {
@@ -108,20 +142,32 @@ class AsyncStorageDownloadHistoryStorage implements DownloadHistoryStorage {
   }
 }
 
-class ExpoDownloadAdapter implements DownloadAdapter {
-  private fs = require("expo-file-system/legacy") as {
-    createDownloadResumable: (
-      src: string,
-      dest: string,
-      options: Record<string, unknown>,
-      callback?: (event: { totalBytesWritten: number; totalBytesExpectedToWrite: number }) => void
-    ) => { downloadAsync: () => Promise<unknown>; pauseAsync?: () => Promise<unknown> };
-    getInfoAsync: (
-      path: string,
-      options?: { size?: boolean }
-    ) => Promise<{ exists: boolean; size?: number }>;
-    makeDirectoryAsync: (path: string, options?: { intermediates?: boolean }) => Promise<void>;
+type LegacyFileSystem = {
+  createDownloadResumable: (
+    src: string,
+    dest: string,
+    options: Record<string, unknown>,
+    callback?: (event: { totalBytesWritten: number; totalBytesExpectedToWrite: number }) => void
+  ) => {
+    downloadAsync: () => Promise<{ status?: number } | undefined>;
+    pauseAsync?: () => Promise<unknown>;
   };
+  getInfoAsync: (path: string, options?: { size?: boolean }) => Promise<{ exists: boolean; size?: number }>;
+  makeDirectoryAsync: (path: string, options?: { intermediates?: boolean }) => Promise<void>;
+  moveAsync: (options: { from: string; to: string }) => Promise<void>;
+  deleteAsync: (path: string, options?: { idempotent?: boolean }) => Promise<void>;
+};
+
+function toHex(buffer: ArrayBuffer) {
+  return Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Downloads with the file system of the phone. Each file is written to `<destination>.<job>.part`
+ * and moved over the saved copy only when the manager has checked the whole song.
+ */
+export class ExpoDownloadAdapter implements DownloadAdapter {
+  constructor(private fs: LegacyFileSystem = require("expo-file-system/legacy") as LegacyFileSystem) {}
 
   private activeResumables = new Map<string, { pauseAsync?: () => Promise<unknown> }>();
 
@@ -137,33 +183,47 @@ class ExpoDownloadAdapter implements DownloadAdapter {
     sourceUrl: string,
     destinationPath: string,
     onProgress: (value0to1: number) => void,
-    context?: { jobId: string }
-  ) {
+    context?: { jobId: string; fileKind?: DownloadFileKind }
+  ): Promise<DownloadResult> {
     const dir = this.dirname(destinationPath);
     if (dir) {
       await this.fs.makeDirectoryAsync(dir, { intermediates: true });
     }
+    // one temporary file per job: a stopped job finishing late never touches the next one's file
+    const tempPath = `${destinationPath}.${context?.jobId ?? "download"}.part`;
 
-    const resumable = this.fs.createDownloadResumable(
-      sourceUrl,
-      destinationPath,
-      {},
-      (event) => {
-        const expected = event.totalBytesExpectedToWrite || 1;
-        onProgress(event.totalBytesWritten / expected);
+    let finished = false;
+    const resumable = this.fs.createDownloadResumable(sourceUrl, tempPath, {}, (event) => {
+      if (finished) {
+        return;
       }
-    );
+      const expected = event.totalBytesExpectedToWrite || 1;
+      onProgress(event.totalBytesWritten / expected);
+    });
     if (context?.jobId) {
       this.activeResumables.set(context.jobId, resumable);
     }
 
     try {
-      await resumable.downloadAsync();
-      const info = await this.fs.getInfoAsync(destinationPath, { size: true });
+      const response = await resumable.downloadAsync();
+      if (!response) {
+        // stopped (paused) before the end
+        throw new Error("ダウンロードが途中で止まりました。");
+      }
+      const info = await this.fs.getInfoAsync(tempPath, { size: true });
       return {
-        sizeBytes: info.size,
+        tempPath,
+        httpStatus: response.status,
+        sizeBytes: info.exists ? info.size : undefined,
       };
+    } catch (error) {
+      await this.discard(tempPath).catch(() => {});
+      throw error;
     } finally {
+      finished = true;
+      // The legacy API keeps its progress listener after the download ends (only a pause or
+      // a cancel removes it); left alone, a bulk download leaves hundreds of them behind.
+      (resumable as { removeSubscription?: () => void }).removeSubscription?.();
       if (context?.jobId) {
         this.activeResumables.delete(context.jobId);
       }
@@ -173,6 +233,27 @@ class ExpoDownloadAdapter implements DownloadAdapter {
   async exists(path: string): Promise<boolean> {
     const info = await this.fs.getInfoAsync(path);
     return Boolean(info.exists);
+  }
+
+  async commit(tempPath: string, destinationPath: string) {
+    // replaces the destination (the old copy stays until this moment)
+    await this.fs.moveAsync({ from: tempPath, to: destinationPath });
+  }
+
+  async discard(path: string) {
+    await this.fs.deleteAsync(path, { idempotent: true });
+  }
+
+  async hashFile(path: string): Promise<string | undefined> {
+    const { File } = require("expo-file-system") as {
+      File: new (uri: string) => { arrayBuffer(): Promise<ArrayBuffer> };
+    };
+    const Crypto = require("expo-crypto") as {
+      digest: (algorithm: string, data: ArrayBuffer) => Promise<ArrayBuffer>;
+      CryptoDigestAlgorithm: { SHA256: string };
+    };
+    const bytes = await new File(path).arrayBuffer();
+    return toHex(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, bytes));
   }
 
   async cancel(jobId: string) {
@@ -190,23 +271,23 @@ class ExpoDownloadAdapter implements DownloadAdapter {
   }
 }
 
-function getFileExtension(urlLike: string, fallback: string) {
+/**
+ * The extension of a file to save, from its URL. Only known kinds are taken; anything else
+ * (or none) gives `fallback`, so a strange URL cannot choose the saved file's name.
+ */
+function getFileExtension(urlLike: string, fallback: string, allowed: ReadonlySet<string>) {
+  let pathname: string;
   try {
-    const parsed = new URL(urlLike);
-    const pathname = parsed.pathname;
-    const index = pathname.lastIndexOf(".");
-    if (index < 0 || index === pathname.length - 1) {
-      return fallback;
-    }
-    return pathname.slice(index);
+    pathname = new URL(urlLike).pathname;
   } catch {
-    const pathOnly = urlLike.split("?")[0].split("#")[0];
-    const index = pathOnly.lastIndexOf(".");
-    if (index < 0 || index === pathOnly.length - 1) {
-      return fallback;
-    }
-    return pathOnly.slice(index);
+    pathname = urlLike.split("?")[0].split("#")[0];
   }
+  const index = pathname.lastIndexOf(".");
+  if (index < 0 || index === pathname.length - 1 || pathname.lastIndexOf("/") > index) {
+    return fallback;
+  }
+  const ext = pathname.slice(index).toLowerCase();
+  return allowed.has(ext) ? ext : fallback;
 }
 
 function normalizeProgress(value: unknown) {
@@ -227,10 +308,6 @@ function isDownloadJobStatus(value: unknown): value is DownloadJobStatus {
   );
 }
 
-function isTransientStatus(status: DownloadJobStatus) {
-  return status === "queued" || status === "downloading" || status === "retrying";
-}
-
 function isActiveStatus(status: DownloadJobStatus) {
   return status === "queued" || status === "downloading" || status === "retrying";
 }
@@ -248,16 +325,16 @@ function normalizeHistoryData(raw: unknown, now: string): DownloadHistoryData {
     raw && typeof raw === "object" && "songs" in raw && raw.songs && typeof raw.songs === "object"
       ? (raw.songs as Record<string, unknown>)
       : {};
-  const songs: Record<string, SongDownloadMeta> = {};
+  const songs = createRecord<SongDownloadMeta>();
 
   for (const [songId, value] of Object.entries(sourceSongs)) {
-    if (!value || typeof value !== "object") {
+    if (!isSafeOfflineId(songId) || !value || typeof value !== "object") {
       continue;
     }
     const record = value as Record<string, unknown>;
     const status = isDownloadJobStatus(record.status) ? record.status : "failed";
-    const normalizedStatus = isTransientStatus(status) ? "failed" : status;
-    const interrupted = isTransientStatus(status) ? true : Boolean(record.interrupted);
+    const normalizedStatus = isActiveStatus(status) ? "failed" : status;
+    const interrupted = isActiveStatus(status) ? true : Boolean(record.interrupted);
     const fallbackError = interrupted ? INTERRUPTED_ERROR_MESSAGE : undefined;
 
     songs[songId] = {
@@ -291,6 +368,34 @@ async function defaultMeasureFileSize(path: string) {
   return info.size;
 }
 
+async function defaultGetFreeDiskBytes(): Promise<number | undefined> {
+  try {
+    const fs = require("expo-file-system/legacy") as { getFreeDiskStorageAsync?: () => Promise<number> };
+    const free = await fs.getFreeDiskStorageAsync?.();
+    return typeof free === "number" && Number.isFinite(free) ? free : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Bytes a list of songs will take: the sizes the song list gives, an estimate for the rest. */
+export function estimateDownloadBytes(songs: SongManifestItem[]) {
+  return songs.reduce((total, song) => {
+    const audio = song.audio.sizeBytes;
+    if (audio === undefined) {
+      return total + ESTIMATED_SONG_BYTES;
+    }
+    // the song list gives the main files only; piano and page images are about this much more
+    const rest = 512 * 1024;
+    return total + audio + (song.lyrics.sizeBytes ?? 0) + (song.score.sizeBytes ?? 0) + rest;
+  }, 0);
+}
+
+/** The single audio file of an old-style song list entry is both the vocal and the piano. */
+function hasSingleAudioFile(song: SongManifestItem) {
+  return song.audio.pianoMp3Url === song.audio.vocalMp3Url;
+}
+
 function buildDownloadFiles(song: SongManifestItem, files: OfflineSongPaths): DownloadFile[] {
   const downloadFiles: DownloadFile[] = [
     {
@@ -304,6 +409,7 @@ function buildDownloadFiles(song: SongManifestItem, files: OfflineSongPaths): Do
       kind: "piano",
       sourceUrl: song.audio.pianoMp3Url,
       destinationPath: files.pianoAudioPath,
+      ...(hasSingleAudioFile(song) ? { sizeBytes: song.audio.sizeBytes, sha256: song.audio.sha256 } : {}),
     },
     {
       kind: "lyrics",
@@ -370,7 +476,8 @@ async function buildCompletedEntry({
   }) as OfflineEntry["sizes"];
   const hashes = compactRecord<string>({
     vocal: song.audio.sha256,
-    piano: song.audio.sha256,
+    // the song list's audio hash is the vocal file's; it is the piano's only when they are one file
+    piano: hasSingleAudioFile(song) ? song.audio.sha256 : undefined,
     lyrics: song.lyrics.sha256,
     score: song.score.sha256,
   }) as OfflineEntry["hashes"];
@@ -391,14 +498,16 @@ export function createDownloadService({
   historyStorage = new AsyncStorageDownloadHistoryStorage(),
   now = () => new Date().toISOString(),
   measureFileSize = defaultMeasureFileSize,
+  getFreeDiskBytes = defaultGetFreeDiskBytes,
 }: {
   offlineRepo?: OfflineRepoPort;
   manager?: ReturnType<typeof createDownloadManager>;
   historyStorage?: DownloadHistoryStorage;
   now?: () => string;
   measureFileSize?: (path: string) => Promise<number | undefined>;
+  /** Free space on the phone in bytes; undefined when it cannot be told (nothing is then refused). */
+  getFreeDiskBytes?: () => Promise<number | undefined>;
 } = {}) {
-  const tracked = new Map<string, TrackedDownload>();
   const listeners = new Set<(snapshot: ServiceDownloadSnapshot) => void>();
   let savedRevision = 0;
   const withRevision = (snapshot: DownloadSnapshot): ServiceDownloadSnapshot => ({ ...snapshot, savedRevision });
@@ -407,29 +516,55 @@ export function createDownloadService({
     const latest = withRevision(manager.getSnapshot());
     listeners.forEach((listener) => listener(latest));
   };
+  /** Per job: the last status written down (progress alone is kept in memory only). */
   const lastSnapshotByJob = new Map<string, string>();
-  let historyData: DownloadHistoryData = { songs: {} };
-  let historyLoaded = false;
+  /** Songs being prepared for download (not queued yet), so a second tap joins the first. */
+  const preparing = new Map<string, Promise<string>>();
+  let historyData: DownloadHistoryData = { songs: createRecord<SongDownloadMeta>() };
 
   const historyReady = (async () => {
-    const loaded = await historyStorage.get();
+    let loaded: unknown = null;
+    try {
+      loaded = await historyStorage.get();
+    } catch {
+      // unreadable history: start a new one
+    }
     historyData = normalizeHistoryData(loaded, now());
-    historyLoaded = true;
-    await historyStorage.set(historyData);
+    try {
+      await historyStorage.set(historyData);
+    } catch {
+      // written again with the next change
+    }
+    // Nothing downloads before this is done, so half-written files from an app closed while
+    // downloading can be removed safely.
+    try {
+      await offlineRepo.removeLeftoverPartialFiles?.();
+    } catch {
+      // tried again on the next start
+    }
   })();
 
+  /**
+   * Writes the history. A failure is not fatal: what is in memory stays right and is written
+   * again with the next change, so it is only kept from becoming an unhandled error.
+   */
   async function persistHistory() {
-    if (!historyLoaded) {
-      await historyReady;
+    await historyReady;
+    try {
+      await historyStorage.set(historyData);
+    } catch {
+      // see above
     }
-    await historyStorage.set(historyData);
   }
 
   function getJobBySongId(snapshot: DownloadSnapshot, songId: string) {
-    const jobs = [...snapshot.jobs]
-      .filter((job) => job.songId === songId)
-      .sort((left, right) => left.jobId.localeCompare(right.jobId));
-    return jobs.at(-1) ?? null;
+    let latest: DownloadSnapshot["jobs"][number] | null = null;
+    for (const job of snapshot.jobs) {
+      if (job.songId === songId && (!latest || jobSequence(job.jobId) >= jobSequence(latest.jobId))) {
+        latest = job;
+      }
+    }
+    return latest;
   }
 
   function updateSongMetaFromJob(item: DownloadSnapshot["jobs"][number]) {
@@ -446,71 +581,105 @@ export function createDownloadService({
     };
   }
 
+  async function recordSnapshot(snapshot: DownloadSnapshot) {
+    await historyReady;
+    let changed = false;
+    for (const item of snapshot.jobs) {
+      // progress alone is kept in memory; only a change of status is worth writing down
+      const fingerprint = `${item.status}:${item.attempts}:${item.error ?? ""}`;
+      if (lastSnapshotByJob.get(item.jobId) === fingerprint) {
+        const meta = historyData.songs[item.songId];
+        if (meta && meta.jobId === item.jobId) {
+          meta.progress = normalizeProgress(item.progress);
+        }
+        continue;
+      }
+      lastSnapshotByJob.set(item.jobId, fingerprint);
+      // an older job of the song reporting late must not overwrite the newer one's state
+      const current = historyData.songs[item.songId];
+      if (current && current.jobId !== item.jobId && jobSequence(current.jobId) > jobSequence(item.jobId)) {
+        continue;
+      }
+      updateSongMetaFromJob(item);
+      changed = true;
+    }
+    // jobs the manager no longer lists need no memory here either
+    if (lastSnapshotByJob.size > snapshot.jobs.length) {
+      const listed = new Set(snapshot.jobs.map((job) => job.jobId));
+      for (const jobId of [...lastSnapshotByJob.keys()]) {
+        if (!listed.has(jobId)) {
+          lastSnapshotByJob.delete(jobId);
+        }
+      }
+    }
+
+    if (changed) {
+      await persistHistory();
+    }
+  }
+
+  // notices are handled one after another, in the order they came
+  let recording: Promise<void> = Promise.resolve();
   manager.subscribe((snapshot) => {
-    void (async () => {
-      await historyReady;
-      let changed = false;
-      for (const item of snapshot.jobs) {
-        // progress alone is kept in memory; only a change of status is worth writing down
-        const fingerprint = `${item.status}:${item.attempts}:${item.error ?? ""}`;
-        if (lastSnapshotByJob.get(item.jobId) === fingerprint) {
-          const meta = historyData.songs[item.songId];
-          if (meta && meta.jobId === item.jobId) {
-            meta.progress = normalizeProgress(item.progress);
-          }
-          continue;
-        }
-        lastSnapshotByJob.set(item.jobId, fingerprint);
-        updateSongMetaFromJob(item);
-        changed = true;
-
-        if (item.status === "completed") {
-          const target = tracked.get(item.jobId);
-          if (target) {
-            const entry = await buildCompletedEntry({
-              song: target.song,
-              files: target.files,
-              now,
-              measureFileSize,
-            });
-            await offlineRepo.upsertEntry(entry);
-            // The "completed" notice reached the screens before this entry was written;
-            // tell them again now that it is there, so 未 turns into 済 at once.
-            notifySavedChanged();
-          }
-        }
-
-        if (item.status === "completed" || item.status === "failed" || item.status === "cancelled") {
-          tracked.delete(item.jobId);
-        }
-      }
-
-      if (changed) {
-        await persistHistory();
-      }
-    })();
+    recording = recording.then(() => recordSnapshot(snapshot)).catch(() => {});
   });
 
-  const downloadSong = async (song: SongManifestItem) => {
+  async function prepareAndEnqueue(song: SongManifestItem) {
     await historyReady;
     const files = await offlineRepo.prepareSongPaths(song.id, {
-      vocalExt: getFileExtension(song.audio.vocalMp3Url, ".mp3"),
-      pianoExt: getFileExtension(song.audio.pianoMp3Url, ".mp3"),
+      vocalExt: getFileExtension(song.audio.vocalMp3Url, ".mp3", AUDIO_EXTENSIONS),
+      pianoExt: getFileExtension(song.audio.pianoMp3Url, ".mp3", AUDIO_EXTENSIONS),
       vocalAlternateExtById: Object.fromEntries(
         (song.audio.vocalAlternates ?? []).map((alternate) => [
           alternate.id,
-          getFileExtension(alternate.mp3Url, ".mp3"),
+          getFileExtension(alternate.mp3Url, ".mp3", AUDIO_EXTENSIONS),
         ])
       ),
-      scoreImageExts: (song.score.imageUrls ?? []).map((url) => getFileExtension(url, ".png")),
+      scoreImageExts: (song.score.imageUrls ?? []).map((url) => getFileExtension(url, ".png", IMAGE_EXTENSIONS)),
     });
-    const jobId = manager.enqueue({
+    const active = getJobBySongId(manager.getSnapshot(), song.id);
+    if (active && isActiveStatus(active.status)) {
+      return active.jobId;
+    }
+    return manager.enqueue({
       songId: song.id,
       files: buildDownloadFiles(song, files),
+      // The song is recorded as saved before the job counts as completed; if recording fails,
+      // the job fails (it used to say "completed" with nothing recorded).
+      finalize: async () => {
+        const entry = await buildCompletedEntry({ song, files, now, measureFileSize });
+        await offlineRepo.upsertEntry(entry);
+        // the "completed" notice that follows carries the new revision, so screens re-read
+        savedRevision += 1;
+      },
     });
+  }
 
-    tracked.set(jobId, { song, files });
-    return jobId;
+  /**
+   * Queues a song. A song that is already waiting or downloading is not queued again (two
+   * jobs would write the same files); the call gives the running job's id instead.
+   */
+  const downloadSong = (song: SongManifestItem): Promise<string> => {
+    if (!isSafeOfflineId(song.id)) {
+      return Promise.reject(new Error("この曲は保存できません（曲の ID が正しくありません）。"));
+    }
+    const active = getJobBySongId(manager.getSnapshot(), song.id);
+    if (active && isActiveStatus(active.status)) {
+      return Promise.resolve(active.jobId);
+    }
+    const pending = preparing.get(song.id);
+    if (pending) {
+      return pending;
+    }
+    const run = prepareAndEnqueue(song);
+    preparing.set(song.id, run);
+    const forget = () => {
+      if (preparing.get(song.id) === run) {
+        preparing.delete(song.id);
+      }
+    };
+    run.then(forget, forget);
+    return run;
   };
 
   async function downloadSongsBulk(
@@ -522,20 +691,17 @@ export function createDownloadService({
     const existingEntries = new Map(
       (await offlineRepo.listEntries()).map((entry) => [entry.songId, entry] as const)
     );
-    const latestJobs = new Map<string, DownloadSnapshot["jobs"][number]>();
-    for (const job of manager.getSnapshot().jobs) {
-      latestJobs.set(job.songId, job);
-    }
+    const snapshot = manager.getSnapshot();
 
-    const jobIds: string[] = [];
+    const targets: SongManifestItem[] = [];
     const songIds = new Set<string>();
     for (const song of songs) {
       if (songIds.has(song.id)) {
         continue;
       }
       songIds.add(song.id);
-      const latestJob = latestJobs.get(song.id);
-      if (latestJob && isActiveStatus(latestJob.status)) {
+      const latestJob = getJobBySongId(snapshot, song.id);
+      if ((latestJob && isActiveStatus(latestJob.status)) || preparing.has(song.id)) {
         continue;
       }
       const entry = existingEntries.get(song.id);
@@ -544,8 +710,20 @@ export function createDownloadService({
       if (!includeAlreadyDownloaded && alreadyDownloaded) {
         continue;
       }
-      const jobId = await downloadSong(song);
-      jobIds.push(jobId);
+      targets.push(song);
+    }
+
+    if (targets.length > 0) {
+      const free = await getFreeDiskBytes().catch(() => undefined);
+      const required = estimateDownloadBytes(targets) + FREE_SPACE_RESERVE_BYTES;
+      if (free !== undefined && free < required) {
+        throw new InsufficientStorageError(required, free, targets.length);
+      }
+    }
+
+    const jobIds: string[] = [];
+    for (const song of targets) {
+      jobIds.push(await downloadSong(song));
     }
     return jobIds;
   }
@@ -568,7 +746,6 @@ export function createDownloadService({
 
   async function retryFailedBulkDownloads(songs: SongManifestItem[]) {
     await historyReady;
-    const metaBySongId = new Map(Object.entries(historyData.songs));
     const retriedJobIds: string[] = [];
     const seen = new Set<string>();
 
@@ -577,7 +754,7 @@ export function createDownloadService({
         continue;
       }
       seen.add(song.id);
-      const meta = metaBySongId.get(song.id);
+      const meta = historyData.songs[song.id];
       if (!meta) {
         continue;
       }
@@ -597,7 +774,10 @@ export function createDownloadService({
       if (filter && !filter.has(job.songId)) {
         continue;
       }
-      latestBySongId.set(job.songId, job);
+      const known = latestBySongId.get(job.songId);
+      if (!known || jobSequence(job.jobId) >= jobSequence(known.jobId)) {
+        latestBySongId.set(job.songId, job);
+      }
     }
 
     let queued = 0;
@@ -634,6 +814,15 @@ export function createDownloadService({
     };
   }
 
+  /** The saved files of a song that are really on the phone; null when it is not saved. */
+  async function getUsableOfflineFiles(songId: string): Promise<UsableOfflineFiles | null> {
+    if (offlineRepo.getUsableFiles) {
+      return offlineRepo.getUsableFiles(songId);
+    }
+    const entry = await offlineRepo.getEntry(songId);
+    return entry ? { songId: entry.songId, ...entry.files } : null;
+  }
+
   return {
     subscribe: (listener: (snapshot: ServiceDownloadSnapshot) => void) => {
       listeners.add(listener);
@@ -647,6 +836,7 @@ export function createDownloadService({
     getJobBySongId,
     listOfflineEntries: () => offlineRepo.listEntries(),
     getOfflineEntry: (songId: string) => offlineRepo.getEntry(songId),
+    getUsableOfflineFiles,
     getSongDownloadMeta: async (songId: string) => {
       await historyReady;
       return historyData.songs[songId] ?? null;
@@ -677,13 +867,11 @@ export function createDownloadService({
       if (!job) {
         return;
       }
-      if (job.status === "queued" || job.status === "downloading" || job.status === "retrying") {
+      if (isActiveStatus(job.status)) {
         manager.cancel(job.jobId);
       }
     },
-    retrySongDownload: async (song: SongManifestItem) => {
-      return downloadSong(song);
-    },
+    retrySongDownload: (song: SongManifestItem) => downloadSong(song),
     downloadSongsBulk,
     cancelBulkDownloads,
     retryFailedBulkDownloads,

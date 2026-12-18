@@ -99,4 +99,13 @@ describe("hasSongUpdate", () => {
     const base = entry({ sizes: undefined, hashes: undefined });
     expect(hasSongUpdate(target, base)).toBe(false);
   });
+
+  it("counts a different hash as an update only when both the song list and the saved entry have one", () => {
+    // both: a different file
+    expect(hasSongUpdate(song({ lyrics: { htmlUrl: "l", sizeBytes: 10, sha256: "new" } }), entry())).toBe(true);
+    // only the song list has hashes (saved before they were listed): not an update by itself
+    expect(hasSongUpdate(song({ lyrics: { htmlUrl: "l", sizeBytes: 10, sha256: "new" } }), entry({ hashes: undefined }))).toBe(false);
+    // only the saved entry has one
+    expect(hasSongUpdate(song({ lyrics: { htmlUrl: "l", sizeBytes: 10 } }), entry({ hashes: { lyrics: "old" } }))).toBe(false);
+  });
 });

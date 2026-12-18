@@ -18,6 +18,7 @@ import { MidiTimbre } from "../../features/player/webMidiEngine";
 import { upcomingQueue } from "../../domain/queue";
 import { recentlyPlayedRepository } from "../../features/history/recentlyPlayed";
 import { useSongLibraryState } from "../../features/songs/useSongLibraryState";
+import { useUsableOfflineFiles } from "../../features/download/useUsableOfflineFiles";
 import { resolveScorePages, resolveScoreSource } from "../../features/score/resolveScoreSource";
 import { loadLyricsHtml } from "../../features/lyrics/loadLyricsHtml";
 import { describePlaybackError } from "../../domain/playbackError";
@@ -103,24 +104,24 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
   }, [playerState.currentSong, hasOfflineEntry]);
 
   // Score for the 歌詞｜楽譜 switch: page images (the saved ones once downloaded). The PDF is only
-  // for a downloaded song without page images, and only iOS can show it.
+  // for a downloaded song without page images, and only iOS can show it. Saved files count only
+  // when they are really on the phone.
+  const usableFiles = useUsableOfflineFiles(currentSongId, currentOfflineEntry?.downloadedAt);
   const scorePages = useMemo(
     () =>
       playerState.currentSong
         ? resolveScorePages(
             playerState.currentSong,
-            currentOfflineEntry
-              ? { songId: currentOfflineEntry.songId, scoreImagePaths: currentOfflineEntry.files.scoreImagePaths }
-              : null,
+            usableFiles ? { songId: usableFiles.songId, scoreImagePaths: usableFiles.scoreImagePaths } : null,
           )
         : [],
-    [currentOfflineEntry, playerState.currentSong],
+    [usableFiles, playerState.currentSong],
   );
   const scoreOfflinePdf =
-    playerState.currentSong && currentOfflineEntry?.files.scorePath && scorePages.length === 0
+    playerState.currentSong && usableFiles?.scorePath && scorePages.length === 0
       ? resolveScoreSource(playerState.currentSong, {
           songId: playerState.currentSong.id,
-          scorePath: currentOfflineEntry.files.scorePath,
+          scorePath: usableFiles.scorePath,
         })
       : undefined;
 

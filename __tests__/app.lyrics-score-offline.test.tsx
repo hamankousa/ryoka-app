@@ -74,16 +74,12 @@ jest.mock("../src/features/songs/loadSongs", () => ({
 
 jest.mock("../src/features/download/downloadService", () => ({
   downloadService: {
-    getOfflineEntry: jest.fn(async () => ({
+    getUsableOfflineFiles: jest.fn(async () => ({
       songId: "m45",
-      updatedAt: "2026-02-17T00:00:00Z",
-      downloadedAt: "2026-02-17T00:00:00Z",
-      files: {
-        vocalAudioPath: "file:///offline/audio/vocal/m45.mp3",
-        pianoAudioPath: "file:///offline/audio/piano/m45.midi",
-        lyricsPath: "file:///offline/lyrics/m45.html",
-        scorePath: "file:///offline/score/m45.pdf",
-      },
+      vocalAudioPath: "file:///offline/audio/vocal/m45.mp3",
+      pianoAudioPath: "file:///offline/audio/piano/m45.midi",
+      lyricsPath: "file:///offline/lyrics/m45.html",
+      scorePath: "file:///offline/score/m45.pdf",
     })),
     getSnapshot: jest.fn(() => ({ activeCount: 0, jobs: [] })),
     subscribe: jest.fn(() => () => {}),
@@ -108,7 +104,7 @@ describe("lyrics/score offline source", () => {
     await render(<ScoreScreen />);
 
     await waitFor(() => {
-      expect(downloadService.getOfflineEntry).toHaveBeenCalledWith("m45");
+      expect(downloadService.getUsableOfflineFiles).toHaveBeenCalledWith("m45");
     });
   });
 
@@ -170,7 +166,7 @@ describe("lyrics/score offline source", () => {
   it("explains in Japanese, with a retry, when offline lyrics were never downloaded", async () => {
     const LyricsScreen = require("../app/(tabs)/lyrics/[songId]").default;
     const { downloadService } = require("../src/features/download/downloadService");
-    downloadService.getOfflineEntry.mockResolvedValue(null);
+    downloadService.getUsableOfflineFiles.mockResolvedValue(null);
     const fetchMock = jest.fn(async () => {
       throw new TypeError("Network request failed");
     });
@@ -184,7 +180,7 @@ describe("lyrics/score offline source", () => {
       await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(calls));
     } finally {
       global.fetch = originalFetch;
-      downloadService.getOfflineEntry.mockReset();
+      downloadService.getUsableOfflineFiles.mockReset();
     }
   });
 
@@ -204,17 +200,13 @@ describe("lyrics/score offline source", () => {
         },
       ],
     });
-    downloadService.getOfflineEntry.mockResolvedValueOnce({
+    downloadService.getUsableOfflineFiles.mockResolvedValueOnce({
       songId: "m45",
-      updatedAt: "2026-02-17T00:00:00Z",
-      downloadedAt: "2026-02-17T00:00:00Z",
-      files: {
-        vocalAudioPath: "file:///offline/audio/vocal/m45.mp3",
-        pianoAudioPath: "file:///offline/audio/piano/m45.midi",
-        lyricsPath: "file:///offline/lyrics/m45.html",
-        scorePath: "file:///offline/score/m45.pdf",
-        scoreImagePaths: ["file:///offline/score/m45-p1.png"],
-      },
+      vocalAudioPath: "file:///offline/audio/vocal/m45.mp3",
+      pianoAudioPath: "file:///offline/audio/piano/m45.midi",
+      lyricsPath: "file:///offline/lyrics/m45.html",
+      scorePath: "file:///offline/score/m45.pdf",
+      scoreImagePaths: ["file:///offline/score/m45-p1.png"],
     });
     const ScoreScreen = require("../app/(tabs)/score/[songId]").default;
     await render(<ScoreScreen />);
@@ -223,5 +215,32 @@ describe("lyrics/score offline source", () => {
     await fireEvent(viewer, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 640 } } });
     const page = await screen.findByTestId("score-pages-page-1");
     expect(page.props.source).toEqual({ uri: "file:///offline/score/m45-p1.png" });
+  });
+
+  it("shows the online score pages when the saved page images are gone from the phone", async () => {
+    const { loadSongs } = require("../src/features/songs/loadSongs");
+    const { downloadService } = require("../src/features/download/downloadService");
+    loadSongs.mockResolvedValueOnce({
+      version: "1",
+      songs: [
+        {
+          id: "m45",
+          title: "都ぞ弥生",
+          updatedAt: "2026-02-17T00:00:00Z",
+          audio: { vocalMp3Url: "https://example.com/vocal.mp3", pianoMp3Url: "https://example.com/piano.midi", defaultSource: "vocal" },
+          lyrics: { htmlUrl: "https://example.com/lyrics.html" },
+          score: { pdfUrl: "https://example.com/score.pdf", imageUrls: ["https://example.com/score/m45-1.png"] },
+        },
+      ],
+    });
+    // saved once, but a page image is missing now: no saved page list is given
+    downloadService.getUsableOfflineFiles.mockResolvedValueOnce({ songId: "m45", lyricsPath: "file:///offline/lyrics/m45.html" });
+    const ScoreScreen = require("../app/(tabs)/score/[songId]").default;
+    await render(<ScoreScreen />);
+
+    const viewer = await screen.findByTestId("score-pages");
+    await fireEvent(viewer, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 640 } } });
+    const page = await screen.findByTestId("score-pages-page-1");
+    expect(page.props.source).toEqual({ uri: "https://example.com/score/m45-1.png" });
   });
 });

@@ -124,4 +124,52 @@ describe("SongDetailScreen", () => {
 
     expect(await screen.findByTestId("playlist-add-target-p1")).toBeTruthy();
   });
+
+  it("asks before deleting the saved song, in Japanese", async () => {
+    const SongDetailScreen = require("../app/(tabs)/song/[songId]").default;
+    const { downloadService } = require("../src/features/download/downloadService");
+    downloadService.getOfflineEntry.mockResolvedValueOnce({
+      songId: "m45",
+      updatedAt: "2026-02-17T00:00:00Z",
+      downloadedAt: "2026-02-17T00:00:00Z",
+      files: { vocalAudioPath: "v", pianoAudioPath: "p", lyricsPath: "l", scorePath: "s" },
+    });
+    downloadService.getSongDownloadMeta.mockResolvedValueOnce(null);
+    downloadService.deleteSong.mockClear();
+    await render(<SongDetailScreen />);
+
+    await fireEvent.press(await screen.findByTestId("song-detail-delete"));
+    expect(downloadService.deleteSong).not.toHaveBeenCalled();
+    expect(screen.getByText("ダウンロードを削除しますか？")).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("song-detail-delete-confirm"));
+    await waitFor(() => expect(downloadService.deleteSong).toHaveBeenCalledWith("m45"));
+  });
+
+  it("does nothing on a second tap while the download is being started", async () => {
+    const SongDetailScreen = require("../app/(tabs)/song/[songId]").default;
+    const { downloadService } = require("../src/features/download/downloadService");
+    let release!: () => void;
+    downloadService.retrySongDownload.mockClear();
+    downloadService.retrySongDownload.mockImplementationOnce(
+      () => new Promise<string>((resolve) => (release = () => resolve("m45-2")))
+    );
+    await render(<SongDetailScreen />);
+
+    const retry = await screen.findByTestId("song-detail-retry");
+    await fireEvent.press(retry);
+    await fireEvent.press(screen.getByTestId("song-detail-retry"));
+    expect(downloadService.retrySongDownload).toHaveBeenCalledTimes(1);
+    release();
+  });
+
+  it("shows why the download could not start", async () => {
+    const SongDetailScreen = require("../app/(tabs)/song/[songId]").default;
+    const { downloadService } = require("../src/features/download/downloadService");
+    downloadService.retrySongDownload.mockRejectedValueOnce(new Error("この曲は保存できません（曲の ID が正しくありません）。"));
+    await render(<SongDetailScreen />);
+
+    await fireEvent.press(await screen.findByTestId("song-detail-retry"));
+    expect(await screen.findByText("この曲は保存できません（曲の ID が正しくありません）。")).toBeTruthy();
+  });
 });

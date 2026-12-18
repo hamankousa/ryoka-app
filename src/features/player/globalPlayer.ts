@@ -74,14 +74,15 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
     return;
   }
 
-  const offlineEntry = await downloadService.getOfflineEntry(store.currentSong.id);
+  // only saved files that are really there; a missing one is streamed instead
+  const offlineFiles = await downloadService.getUsableOfflineFiles(store.currentSong.id);
   const candidates = getPlayableAudioCandidates(
     store.currentSong,
-    offlineEntry
+    offlineFiles
       ? {
           songId: store.currentSong.id,
-          vocalPath: offlineEntry.files.vocalAudioPath,
-          pianoPath: offlineEntry.files.pianoAudioPath,
+          vocalPath: offlineFiles.vocalAudioPath,
+          pianoPath: offlineFiles.pianoAudioPath,
         }
       : undefined,
     store.source,

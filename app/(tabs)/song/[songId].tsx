@@ -17,12 +17,14 @@ import { IconifyIcon } from "../../../src/ui/icons/IconifyIcon";
 import { IconifyIconName } from "../../../src/ui/icons/iconifyXml";
 import { GroupedSection } from "../../../src/ui/ios/GroupedSection";
 import { ICON_ROW_SEPARATOR_INSET, ListRow } from "../../../src/ui/ios/ListRow";
+import { ActionSheet } from "../../../src/ui/ios/ActionSheet";
 import { Screen } from "../../../src/ui/ios/Screen";
 import { Tappable } from "../../../src/ui/ios/Tappable";
 import { PAGE_INSET, type } from "../../../src/ui/ios/typography";
 import { LoadingPulse } from "../../../src/ui/loading/LoadingPulse";
 import { SongActionSheet } from "../../../src/ui/songs/SongActionSheet";
 import { SongArtwork } from "../../../src/ui/songs/SongArtwork";
+import { useSingleFlight } from "../../../src/ui/hooks/useSingleFlight";
 
 const manifestRepository = createManifestRepository({});
 const ARTWORK_SIZE = 200;
@@ -92,6 +94,23 @@ export default function SongDetailScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [playlistSheetOpen, setPlaylistSheetOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  // one download / retry / delete at a time: a quick second tap does nothing
+  const { busy: downloadBusy, run: runOnce } = useSingleFlight();
+
+  const runDownloadAction = useCallback(
+    (task: () => Promise<unknown>, failure: string) =>
+      void runOnce(async () => {
+        try {
+          await task();
+          setActionError(null);
+        } catch (error) {
+          setActionError(error instanceof Error ? error.message : failure);
+        }
+      }),
+    [runOnce]
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -279,14 +298,17 @@ export default function SongDetailScreen() {
       >
         {!isWeb ? <ListRow title="状態" value={downloadState.badge} testID="song-detail-download-state" /> : null}
         {!isWeb && savedSize > 0 ? <ListRow title="保存している容量" value={formatBytes(savedSize)} /> : null}
-        {!isWeb && meta?.error ? <ListRow title="エラー" subtitle={meta.error} subtitleLines={4} /> : null}
+        {!isWeb && (actionError ?? meta?.error) ? (
+          <ListRow title="エラー" subtitle={actionError ?? meta?.error} subtitleLines={4} />
+        ) : null}
         {!isWeb && downloadState.canDownload ? (
           <ListRow
             title={downloadState.badge === "更新あり" ? "最新版をダウンロード" : "ダウンロード"}
             icon="download"
             tinted
             testID="song-detail-download"
-            onPress={() => void downloadService.downloadSong(song)}
+            disabled={downloadBusy}
+            onPress={() => runDownloadAction(() => downloadService.downloadSong(song), "ダウンロードを始められませんでした。")}
           />
         ) : null}
         {!isWeb && downloadState.canRetry ? (
@@ -296,7 +318,10 @@ export default function SongDetailScreen() {
             tinted
             testID="song-detail-retry"
             accessibilityLabel="ダウンロードを再試行"
-            onPress={() => void downloadService.retrySongDownload(song)}
+            disabled={downloadBusy}
+            onPress={() =>
+              runDownloadAction(() => downloadService.retrySongDownload(song), "ダウンロードを始められませんでした。")
+            }
           />
         ) : null}
         {!isWeb && downloadState.canCancel ? (
@@ -316,7 +341,8 @@ export default function SongDetailScreen() {
             destructive
             testID="song-detail-delete"
             accessibilityLabel="ダウンロードを削除"
-            onPress={() => void downloadService.deleteSong(song.id)}
+            disabled={downloadBusy}
+            onPress={() => setConfirmDeleteOpen(true)}
           />
         ) : null}
       </GroupedSection>
@@ -326,6 +352,26 @@ export default function SongDetailScreen() {
         <ListRow title="年度" value={song.yearLabel ?? "-"} />
         <ListRow title="作歌・作曲" subtitle={credits ?? "-"} subtitleLines={4} />
       </GroupedSection>
+
+      <ActionSheet
+        visible={confirmDeleteOpen}
+        onClose={() => setConfirmDeleteOpen(false)}
+        testID="song-detail-delete-sheet"
+        title="ダウンロードを削除しますか？"
+        subtitle={`「${song.title}」の保存したファイルを端末から削除します。電波がない場所では使えなくなります。`}
+        groups={[
+          [
+            {
+              key: "delete",
+              label: "削除する",
+              icon: "delete",
+              destructive: true,
+              testID: "song-detail-delete-confirm",
+              onPress: () => runDownloadAction(() => downloadService.deleteSong(song.id), "削除できませんでした。"),
+            },
+          ],
+        ]}
+      />
 
       <SongActionSheet
         song={playlistSheetOpen ? song : null}

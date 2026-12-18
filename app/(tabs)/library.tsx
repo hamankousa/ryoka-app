@@ -29,6 +29,9 @@ import { LoadingPulse } from "../../src/ui/loading/LoadingPulse";
 import { SongActionSheet } from "../../src/ui/songs/SongActionSheet";
 import { usePlayChoice } from "../../src/ui/songs/PlayChoice";
 import { SONG_ROW_SEPARATOR_INSET, SongRow } from "../../src/ui/songs/SongRow";
+import { startBulkDownload } from "../../src/ui/songs/startBulkDownload";
+import { useSingleFlight } from "../../src/ui/hooks/useSingleFlight";
+import { useStableHandlers } from "../../src/ui/hooks/useStableHandlers";
 
 const manifestRepository = createManifestRepository({});
 
@@ -91,6 +94,10 @@ export default function LibraryTabScreen() {
   // times a second. It is redrawn as songs start and finish, which is often enough.
   const library = useSongLibraryState({ active: focused });
   const playChoice = usePlayChoice();
+  // song rows and cards are memoized: give them the same handlers on every render
+  const stable = useStableHandlers();
+  // queuing many songs takes a moment; a second tap meanwhile does nothing
+  const bulkAction = useSingleFlight();
   const isWeb = Platform.OS === "web";
   const [songs, setSongs] = useState<SongManifestItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -294,14 +301,14 @@ export default function LibraryTabScreen() {
                 song={song}
                 size={gridCardSize}
                 isCurrent={library.currentSongId === song.id}
-                isPlaying={library.isPlaying}
-                onPress={() =>
+                isPlaying={library.currentSongId === song.id && library.isPlaying}
+                onPress={stable(`recent-play-${song.id}`, () =>
                   playChoice.ask(
                     { title: song.title, songId: song.id },
                     (source) => void playSongWithQueue(recentlyPlayed, song, source, true),
-                  )
-                }
-                onMore={() => setMenuSong(song)}
+                  ),
+                )}
+                onMore={stable(`recent-more-${song.id}`, () => setMenuSong(song))}
               />
             ))}
           </View>
@@ -391,12 +398,12 @@ export default function LibraryTabScreen() {
                   song={song}
                   subtitle={[song.yearLabel, size].filter(Boolean).join(" · ") || undefined}
                   isCurrent={library.currentSongId === song.id}
-                  isPlaying={library.isPlaying}
+                  isPlaying={library.currentSongId === song.id && library.isPlaying}
                   downloadMark={library.getDownloadMark(song)}
-                  onPress={() =>
-                    playChoice.ask({ title: song.title, songId: song.id }, (source) => void playSong(song, source))
-                  }
-                  onMore={() => setMenuSong(song)}
+                  onPress={stable(`play-${song.id}`, () =>
+                    playChoice.ask({ title: song.title, songId: song.id }, (source) => void playSong(song, source)),
+                  )}
+                  onMore={stable(`more-${song.id}`, () => setMenuSong(song))}
                 />
               );
             })}
@@ -436,14 +443,18 @@ export default function LibraryTabScreen() {
             title={`全${songs.length}曲をダウンロード`}
             icon="download"
             tinted
-            onPress={() => void downloadService.downloadSongsBulk(songs)}
+            disabled={bulkAction.busy}
+            onPress={() => void bulkAction.run(() => startBulkDownload(() => downloadService.downloadSongsBulk(songs)))}
           />
           <ListRow
             testID="library-bulk-retry-failed"
             title="できなかった曲を再試行"
             icon="refresh"
             tinted
-            onPress={() => void downloadService.retryFailedBulkDownloads(songs)}
+            disabled={bulkAction.busy}
+            onPress={() =>
+              void bulkAction.run(() => startBulkDownload(() => downloadService.retryFailedBulkDownloads(songs)))
+            }
           />
           <ListRow
             testID="library-bulk-cancel-all"

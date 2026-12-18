@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
 jest.mock("../../src/features/settings/SettingsContext", () => ({
   useAppSettings: () => ({
@@ -98,5 +98,42 @@ describe("BulkDownloadMenu", () => {
     expect(screen.getByText("すべてダウンロード済み")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("list-bulk-download"));
     expect(downloadService.downloadSongsBulk).not.toHaveBeenCalled();
+  });
+
+  it("tells, in Japanese, when the songs would not fit on the phone", async () => {
+    const { Alert } = require("react-native");
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    mockLibrary.offlineEntries = {};
+    (downloadService.downloadSongsBulk as jest.Mock).mockRejectedValueOnce(
+      new Error("空き容量が足りません。3曲を保存するには、およそ110MBの空きが必要です（いまの空きは50MB）。")
+    );
+    await render(
+      <BulkDownloadMenu testIDPrefix="list" songs={[song("m40"), song("m41"), song("m42")]} scopeLabel="全3曲" downloadSnapshot={null} />
+    );
+    await fireEvent.press(screen.getByTestId("list-bulk-menu"));
+    await fireEvent.press(screen.getByTestId("list-bulk-download"));
+
+    await waitFor(() =>
+      expect(alert).toHaveBeenCalledWith("ダウンロードを始められません", expect.stringContaining("空き容量が足りません"))
+    );
+    alert.mockRestore();
+  });
+
+  it("does not start a second bulk download while the first is being queued", async () => {
+    mockLibrary.offlineEntries = {};
+    let release!: () => void;
+    (downloadService.downloadSongsBulk as jest.Mock).mockImplementationOnce(
+      () => new Promise((resolve) => (release = () => resolve([])))
+    );
+    await render(
+      <BulkDownloadMenu testIDPrefix="list" songs={[song("m40"), song("m41")]} scopeLabel="全2曲" downloadSnapshot={null} />
+    );
+    await fireEvent.press(screen.getByTestId("list-bulk-menu"));
+    await fireEvent.press(screen.getByTestId("list-bulk-download"));
+    await fireEvent.press(screen.getByTestId("list-bulk-menu"));
+    await fireEvent.press(screen.getByTestId("list-bulk-download"));
+
+    expect(downloadService.downloadSongsBulk).toHaveBeenCalledTimes(1);
+    release();
   });
 });

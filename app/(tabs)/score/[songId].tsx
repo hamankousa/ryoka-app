@@ -72,10 +72,11 @@ export default function ScoreScreen() {
           return;
         }
         setSong(found);
-        const offlineEntry = await downloadService.getOfflineEntry(found.id);
+        // only saved files that are really there; otherwise the online score is shown
+        const offlineFiles = await downloadService.getUsableOfflineFiles(found.id);
         if (mounted) {
-          setOfflineScorePath(offlineEntry?.files.scorePath);
-          setOfflineScoreImages(offlineEntry?.files.scoreImagePaths);
+          setOfflineScorePath(offlineFiles?.scorePath);
+          setOfflineScoreImages(offlineFiles?.scoreImagePaths);
         }
       } catch (error) {
         if (!mounted) return;

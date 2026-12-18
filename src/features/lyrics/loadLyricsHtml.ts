@@ -18,8 +18,8 @@ function defaultDeps(): Deps {
     getOfflineLyricsPath: async (songId) => {
       // required lazily: the download service pulls in the file system and storage
       const { downloadService } = require("../download/downloadService") as typeof import("../download/downloadService");
-      const entry = await downloadService.getOfflineEntry(songId);
-      return entry?.files.lyricsPath;
+      const files = await downloadService.getUsableOfflineFiles(songId);
+      return files?.lyricsPath;
     },
     readFile: async (path) => {
       const fs = require("expo-file-system/legacy") as { readAsStringAsync: (p: string) => Promise<string> };

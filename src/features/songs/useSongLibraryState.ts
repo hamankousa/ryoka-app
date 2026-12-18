@@ -16,6 +16,18 @@ function readCurrentSongId() {
   return typeof getter === "function" ? getter()?.currentSong?.id ?? null : null;
 }
 
+/**
+ * Records keyed by song id, without the usual inherited keys: a song id such as "constructor"
+ * must find nothing, not a function.
+ */
+function byId<T>(items: T[], idOf: (item: T) => string): Record<string, T> {
+  const record = Object.create(null) as Record<string, T>;
+  for (const item of items) {
+    record[idOf(item)] = item;
+  }
+  return record;
+}
+
 type SavedState = {
   offlineEntries: Record<string, OfflineEntry>;
   downloadMetas: Record<string, SongDownloadMeta>;
@@ -32,8 +44,8 @@ type SavedState = {
  * change of status and the screens share the result.
  */
 let saved: SavedState = {
-  offlineEntries: {},
-  downloadMetas: {},
+  offlineEntries: byId<OfflineEntry>([], (entry) => entry.songId),
+  downloadMetas: byId<SongDownloadMeta>([], (meta) => meta.songId),
   downloadSnapshot: downloadService.getSnapshot(),
   progressSnapshot: downloadService.getSnapshot(),
 };
@@ -98,10 +110,8 @@ async function readSaved({ entries = true }: { entries?: boolean } = {}) {
       }
       saved = {
         ...saved,
-        offlineEntries: offline
-          ? Object.fromEntries(offline.map((entry) => [entry.songId, entry]))
-          : saved.offlineEntries,
-        downloadMetas: Object.fromEntries(metas.map((meta) => [meta.songId, meta])),
+        offlineEntries: offline ? byId(offline, (entry) => entry.songId) : saved.offlineEntries,
+        downloadMetas: byId(metas, (meta) => meta.songId),
       };
       tellStatusSoon();
       tell(progressListeners);
