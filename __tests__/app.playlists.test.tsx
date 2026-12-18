@@ -350,6 +350,34 @@ describe("playlist screens", () => {
     expect(mockImportPlaylist).not.toHaveBeenCalled();
   });
 
+  it("makes one playlist on a quick double tap of 作成, even after the first is done", async () => {
+    mockListPlaylists.mockResolvedValue([]);
+    mockCreatePlaylist.mockResolvedValue({ id: "pl-5", name: "練習", items: [], createdAt: "x", updatedAt: "x" });
+    let now = 1_000_000;
+    const clock = jest.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const PlaylistsScreen = require("../app/(tabs)/playlists").default;
+      await render(<PlaylistsScreen />);
+      await waitFor(() => expect(screen.getByText("まだプレイリストがありません")).toBeTruthy());
+
+      await fireEvent.changeText(screen.getByTestId("playlist-create-name-input"), "練習");
+      await fireEvent.press(screen.getByTestId("playlist-create-submit"));
+      await waitFor(() => expect(screen.getByText("プレイリスト「練習」を作りました。")).toBeTruthy());
+      // the second tap lands after the first has finished and emptied the name box
+      now += 200;
+      await fireEvent.press(screen.getByTestId("playlist-create-submit"));
+      expect(mockCreatePlaylist).toHaveBeenCalledTimes(1);
+
+      // a later, deliberate tap still makes one (with the default name)
+      now += 1500;
+      await fireEvent.press(screen.getByTestId("playlist-create-submit"));
+      await waitFor(() => expect(mockCreatePlaylist).toHaveBeenCalledTimes(2));
+      expect(mockCreatePlaylist).toHaveBeenLastCalledWith("新しいプレイリスト");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("imports only once when 取り込む is pressed twice quickly", async () => {
     mockListPlaylists.mockResolvedValue([]);
     let finishImport: (value: unknown) => void = () => {};

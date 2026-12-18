@@ -23,6 +23,9 @@ function navigate(href: string) {
   (ExpoRouter as { router?: typeof ExpoRouter.router }).router?.push(href as never);
 }
 
+/** After making a playlist, taps within this time do not make another (a double tap). */
+const CREATE_AGAIN_AFTER_MS = 1000;
+
 export default function PlaylistsScreen() {
   const { palette } = useAppSettings();
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
@@ -69,18 +72,27 @@ export default function PlaylistsScreen() {
   }, []);
   usePlaylistRefresh(() => void refresh());
 
-  const createPlaylist = () => saving.run(async () => {
-    try {
-      const name = newName.trim().length > 0 ? newName : "新しいプレイリスト";
-      await playlistRepository.createPlaylist(name);
-      setNewName("");
-      setMessage(`プレイリスト「${name.trim()}」を作りました。`);
-      setErrorMessage(null);
-      await refresh();
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "作成に失敗しました。");
+  // The second tap of a quick double tap can arrive just after the first has made the playlist
+  // and emptied the name box; it would then make a second one named 「新しいプレイリスト」.
+  const lastCreatedAtRef = useRef(0);
+  const createPlaylist = () => {
+    if (Date.now() - lastCreatedAtRef.current < CREATE_AGAIN_AFTER_MS) {
+      return Promise.resolve();
     }
-  });
+    return saving.run(async () => {
+      try {
+        const name = newName.trim().length > 0 ? newName : "新しいプレイリスト";
+        await playlistRepository.createPlaylist(name);
+        lastCreatedAtRef.current = Date.now();
+        setNewName("");
+        setMessage(`プレイリスト「${name.trim()}」を作りました。`);
+        setErrorMessage(null);
+        await refresh();
+      } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : "作成に失敗しました。");
+      }
+    });
+  };
 
   const deletePlaylist = (playlistId: string) => saving.run(async () => {
     try {
