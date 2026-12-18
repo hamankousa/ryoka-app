@@ -1,3 +1,4 @@
+import "../src/infra/zodConfig";
 import { Stack, useGlobalSearchParams, usePathname } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
