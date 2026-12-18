@@ -11,7 +11,7 @@ import {
   View,
 } from "react-native";
 
-import { SongManifestItem } from "../src/domain/manifest";
+import { getAvailableAudioSources, hasAudioSource, SongManifestItem } from "../src/domain/manifest";
 import { downloadService } from "../src/features/download/downloadService";
 import { downloadStatusKey, getSongDownloadState } from "../src/features/download/downloadState";
 import { OfflineEntry } from "../src/features/offline/offlineRepo";
@@ -21,6 +21,7 @@ import {
   createPlayerStore,
   getPlayableAudioCandidates,
   NO_AUDIO_MESSAGE,
+  resolveAudioSource,
 } from "../src/features/player/playerStore";
 import { MidiTimbre } from "../src/features/player/webMidiEngine";
 import { loadSongs } from "../src/features/songs/loadSongs";
@@ -254,9 +255,15 @@ export default function SongsScreen() {
     };
   }, [currentSong]);
 
-  const playSongWithSource = async (song: SongManifestItem, source: AudioSource) => {
+  const playSongWithSource = async (song: SongManifestItem, requested: AudioSource) => {
     const index = songs.findIndex((item) => item.id === song.id);
     if (index < 0) {
+      return;
+    }
+    // A song without the requested source plays the one it has.
+    const source = resolveAudioSource(song, requested);
+    if (!source) {
+      setPlaybackError(NO_AUDIO_MESSAGE);
       return;
     }
     playerStore.setQueue(songs, index);
@@ -286,9 +293,7 @@ export default function SongsScreen() {
         }
       }
       if (!played) {
-        throw lastError instanceof Error
-          ? lastError
-          : new Error(candidates.length === 0 ? NO_AUDIO_MESSAGE : "再生に失敗しました。");
+        throw lastError instanceof Error ? lastError : new Error("再生に失敗しました。");
       }
       setPlaybackError(null);
       setCurrentSongTitle(song.title);
@@ -512,7 +517,9 @@ export default function SongsScreen() {
 
                         <View style={styles.playButtons}>
                           <Pressable
-                            style={styles.playButtonVocal}
+                            style={[styles.playButtonVocal, !hasAudioSource(item, "vocal") && styles.playButtonUnavailable]}
+                            disabled={!hasAudioSource(item, "vocal")}
+                            accessibilityState={{ disabled: !hasAudioSource(item, "vocal") }}
                             onPress={() => {
                               void playSongWithSource(item, "vocal");
                             }}
@@ -520,7 +527,9 @@ export default function SongsScreen() {
                             <Text style={styles.playButtonText}>Vocal</Text>
                           </Pressable>
                           <Pressable
-                            style={styles.playButtonPiano}
+                            style={[styles.playButtonPiano, !hasAudioSource(item, "piano") && styles.playButtonUnavailable]}
+                            disabled={!hasAudioSource(item, "piano")}
+                            accessibilityState={{ disabled: !hasAudioSource(item, "piano") }}
                             onPress={() => {
                               void playSongWithSource(item, "piano");
                             }}
@@ -660,6 +669,7 @@ export default function SongsScreen() {
         yearLabel={currentSong?.yearLabel}
         creditsText={currentCreditsText}
         lyricsHtml={lyricsHtml}
+        availableSources={currentSong ? getAvailableAudioSources(currentSong) : undefined}
         onSelectSource={(source) => {
           if (!currentSong) {
             return;
@@ -777,6 +787,9 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 7,
+  },
+  playButtonUnavailable: {
+    opacity: 0.35,
   },
   playButtonAltVocal: {
     backgroundColor: "#0EA5E9",
