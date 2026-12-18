@@ -122,6 +122,13 @@ export function recordRoutePath(path: string, now: number = Date.now()) {
   // update the entry instead of adding one, so "戻る" never lands on the same screen.
   if (last && (stripQuery(last) === stripQuery(normalized) || REDIRECT_ONLY_PATHS.has(stripQuery(last)))) {
     routeHistory[routeHistory.length - 1] = normalized;
+    // a redirect back to the page it was opened from (/list → /songs → /list) must not leave the
+    // same page twice in a row: "戻る" would then lead to the page already on view and do nothing
+    const before = routeHistory[routeHistory.length - 2];
+    if (before !== undefined && stripQuery(before) === stripQuery(normalized)) {
+      routeHistory.pop();
+      routeHistory[routeHistory.length - 1] = normalized;
+    }
     return;
   }
 

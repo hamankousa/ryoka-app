@@ -60,8 +60,13 @@ export function normalizePlaylistName(name: string): string {
 
 /** Cuts a name to the longest length allowed, without splitting a character such as an emoji. */
 export function truncatePlaylistName(name: string, maxLength = PLAYLIST_NAME_MAX_LENGTH): string {
-  const characters = Array.from(name);
-  let result = name;
+  if (name.length <= maxLength) {
+    return name.trimEnd();
+  }
+  // every character is at least one code unit, so no more than `maxLength` of them can fit;
+  // cutting there first keeps a huge (damaged) stored name from taking seconds to shorten
+  const characters = Array.from(name).slice(0, Math.max(0, maxLength));
+  let result = characters.join("");
   while (result.length > maxLength && characters.length > 0) {
     characters.pop();
     result = characters.join("");

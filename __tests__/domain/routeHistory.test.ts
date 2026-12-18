@@ -159,4 +159,14 @@ describe("routeHistory", () => {
     expect(getCurrentRoutePath()).toBe("/list");
     expect(getPreviousRoutePath()).toBe("/home");
   });
+
+  it("does not keep the same page twice when a redirect leads back to where it was opened", () => {
+    recordRoutePath("/home");
+    recordRoutePath("/list");
+    recordRoutePath("/songs");
+    recordRoutePath("/list");
+    expect(getCurrentRoutePath()).toBe("/list");
+    // 戻る goes to the page before the list, not to the list already on view
+    expect(getPreviousRoutePath()).toBe("/home");
+  });
 });

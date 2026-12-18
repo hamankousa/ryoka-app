@@ -1,5 +1,5 @@
 import { Playlist } from "../../src/domain/playlist";
-import { PLAYLIST_MAX_SONGS } from "../../src/domain/playlist";
+import { PLAYLIST_MAX_SONGS, truncatePlaylistName } from "../../src/domain/playlist";
 import {
   decodePlaylistFromYaml,
   encodePlaylistToYaml,
@@ -75,5 +75,15 @@ describe("playlistShareCodec", () => {
     const cut = resolveImportedPlaylistName(emojiName, [emojiName]);
     expect(cut.length).toBeLessThanOrEqual(80);
     expect(cut).toBe(`${"あ".repeat(75)} (2)`);
+  });
+
+  it("cuts a huge (damaged) stored name quickly, without splitting an emoji", () => {
+    const started = Date.now();
+    const cut = truncatePlaylistName("あ".repeat(200_000));
+    expect(cut).toBe("あ".repeat(80));
+    expect(Date.now() - started).toBeLessThan(500);
+
+    expect(truncatePlaylistName(`${"あ".repeat(79)}😀`)).toBe("あ".repeat(79));
+    expect(truncatePlaylistName("通学  ")).toBe("通学");
   });
 });
