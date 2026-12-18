@@ -3,6 +3,8 @@
  * Pure logic: split the lyrics HTML into verses, order the slides, map keys, guess a font size.
  */
 
+import { HtmlAllowList, sanitizeHtmlWithAllowList } from "./htmlAllowList";
+
 export type SlideVerse = {
   /** "1番", a heading such as "詩", or "" when the song has no verse headings. */
   label: string;
@@ -22,18 +24,12 @@ export type SlideKeyAction =
   | { type: "toggleRuby" }
   | { type: "exit" };
 
-const RUBY_TAGS = new Set(["ruby", "rb", "rt", "rp"]);
+const RUBY_ONLY: HtmlAllowList = { tags: new Set(["ruby", "rb", "rt", "rp"]), attributes: new Set() };
+const TEXT_ONLY: HtmlAllowList = { tags: new Set(), attributes: new Set() };
 
 /** Keep only <ruby>/<rb>/<rt>/<rp> (without attributes); everything else becomes plain text. */
 export function sanitizeSlideLine(html: string): string {
-  return html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
-    .replace(/<\s*(\/?)\s*([a-zA-Z0-9]+)[^>]*>/g, (_, slash: string, name: string) => {
-      const tag = name.toLowerCase();
-      return RUBY_TAGS.has(tag) ? `<${slash}${tag}>` : "";
-    })
-    .replace(/\s+/g, " ")
-    .trim();
+  return sanitizeHtmlWithAllowList(html, RUBY_ONLY).replace(/\s+/g, " ").trim();
 }
 
 /** Number of characters on screen (readings and markup not counted). */
@@ -48,7 +44,8 @@ export function slideTextLength(html: string): number {
 
 /** "1." → "1番". Headings written as "春 ( はる ) の…" become ruby. */
 export function formatVerseLabel(raw: string): string {
-  const text = raw.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+  // plain, escaped text: the ruby built below from it is the only markup the label can hold
+  const text = sanitizeHtmlWithAllowList(raw, TEXT_ONLY).replace(/\s+/g, " ").trim();
   const number = /^(\d+)\.?$/.exec(text);
   if (number) {
     return `${Number(number[1])}番`;

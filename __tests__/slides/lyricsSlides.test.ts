@@ -183,3 +183,21 @@ describe("estimateSlideFontSize", () => {
     expect(estimateSlideFontSize({ lineLengths: [], width: 1000, height: 1000, vertical: false })).toBeGreaterThan(0);
   });
 });
+
+describe("slide markup from a tampered lyrics page", () => {
+  it.each([
+    ["a tag rebuilt from what is left after removing another", `<<b>img src=x onerror=alert(1)>`],
+    ["a script hidden inside a script", `<scr<script></script>ipt>alert(1)</script>`],
+    ["an svg with a load handler", `<svg onload=alert(1)>`],
+    ["a ruby tag carrying a handler", `<ruby onclick="alert(1)"><rb>都</rb></ruby>`],
+  ])("never lets %s through as markup", (_label, input) => {
+    const line = sanitizeSlideLine(input);
+    expect(line.replace(/<\/?(?:ruby|rb|rt|rp)>/g, "")).not.toMatch(/[<>"]/);
+    const label = formatVerseLabel(`${input} ( よみ )`);
+    expect(label.replace(/<\/?(?:ruby|rb|rt|rp)>/g, "")).not.toMatch(/[<>"]/);
+  });
+
+  it("keeps a lone < as text", () => {
+    expect(sanitizeSlideLine("a < b")).toBe("a &lt; b");
+  });
+});

@@ -1,4 +1,45 @@
+import { escapeHtmlText, sanitizeHtmlWithAllowList } from "../../domain/htmlAllowList";
+
+export { escapeHtmlText };
+
 const LOADING_FALLBACK_HTML = "<p>歌詞を読み込み中...</p>";
+
+/**
+ * Elements a lyrics page may keep: exactly what the content site's lyrics pages use
+ * (article/header/section/h1/h2/p/dl/dt/dd/div and ruby with rb/rt/rp), plus a few inert
+ * ones. Every other element is dropped; its text stays unless it is code or a style.
+ */
+const ALLOWED_TAGS: ReadonlySet<string> = new Set([
+  "article",
+  "header",
+  "section",
+  "h1",
+  "h2",
+  "h3",
+  "p",
+  "div",
+  "span",
+  "br",
+  "dl",
+  "dt",
+  "dd",
+  "ruby",
+  "rb",
+  "rt",
+  "rp",
+  "em",
+  "strong",
+]);
+
+/** Attributes a kept element may carry. None of them can run code, link or load anything. */
+const ALLOWED_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "class",
+  "lang",
+  "data-role",
+  "data-verse",
+  "data-credit-role",
+  "data-format-version",
+]);
 
 function readBodyHtml(source: string): string {
   const match = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(source);
@@ -11,17 +52,27 @@ export function sanitizeLyricsInlineHtml(rawHtml: string | null | undefined): st
     return LOADING_FALLBACK_HTML;
   }
 
-  const bodyHtml = readBodyHtml(source)
-    .replace(/<!doctype[^>]*>/gi, "")
-    .replace(/<\/?(?:html|head|body)[^>]*>/gi, "")
-    .replace(/<style[\s\S]*?<\/style>/gi, "")
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<link[^>]*>/gi, "")
-    .replace(/<meta[^>]*>/gi, "")
-    .replace(/<title[^>]*>[\s\S]*?<\/title>/gi, "")
-    .trim();
-
+  const bodyHtml = sanitizeHtmlWithAllowList(readBodyHtml(source), {
+    tags: ALLOWED_TAGS,
+    attributes: ALLOWED_ATTRIBUTES,
+  }).trim();
   return bodyHtml || LOADING_FALLBACK_HTML;
+}
+
+/** Id of the page's reader style element; the reader updates it in place when settings change. */
+export const LYRICS_READER_STYLE_ID = "ryoka-reader-style";
+
+/**
+ * A whole page for a WebView holding only the sanitized lyrics: none of the content site's own
+ * styles or scripts, and nothing that loads from anywhere. `readerCss` (the app's own) is put in
+ * from the start, so the page is styled even before any script could run.
+ */
+export function buildLyricsDocument(rawHtml: string | null | undefined, readerCss = ""): string {
+  // CSS has no use for "<" outside strings; written as a CSS escape it can never end the element
+  const style = readerCss ? `<style id="${LYRICS_READER_STYLE_ID}">${readerCss.replace(/</g, "\\3c ")}</style>` : "";
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${style}</head><body>${sanitizeLyricsInlineHtml(
+    rawHtml
+  )}</body></html>`;
 }
 
 type StyledLyricsOptions = {
