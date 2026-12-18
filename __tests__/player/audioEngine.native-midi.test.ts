@@ -379,6 +379,20 @@ describe("AudioEngine native-midi backend", () => {
     // and the player shows why, instead of nothing happening
     expect(engine.getSnapshot()).toMatchObject({ isPlaying: false, error: NATIVE_MIDI_UNSUPPORTED_MESSAGE });
   });
+
+  it("tells whether this device plays the piano, so piano-only songs are left out where it does not", () => {
+    const withPiano = new AudioEngine({
+      webMidi: createWebMidiStub() as any,
+      nativeMidi: createNativeMidiStub({ supported: true }) as any,
+    });
+    const withoutPiano = new AudioEngine({
+      webMidi: createWebMidiStub() as any,
+      nativeMidi: createNativeMidiStub({ supported: false }) as any,
+    });
+
+    expect(withPiano.canPlayMidi()).toBe(true);
+    expect(withoutPiano.canPlayMidi()).toBe(false);
+  });
 });
 
 describe("AudioEngine mp3 playback (expo-audio)", () => {

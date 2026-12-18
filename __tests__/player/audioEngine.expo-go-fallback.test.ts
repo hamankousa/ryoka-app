@@ -2,9 +2,12 @@ jest.mock("../../src/features/player/audioEngine", () => ({
   audioEngine: {
     play: jest.fn(async (uri: string) => {
       if (uri.endsWith(".midi")) {
-        throw new Error("Piano(MIDI)はExpo Goでは非対応です。Dev Clientで有効化するかVocalを選択してください。");
+        // what the real engine says in Expo Go, where there is no piano player
+        const { NATIVE_MIDI_UNSUPPORTED_MESSAGE } = jest.requireActual("../../src/features/player/nativeMidiEngine");
+        throw new Error(NATIVE_MIDI_UNSUPPORTED_MESSAGE);
       }
     }),
+    canPlayMidi: jest.fn(() => false),
     pause: jest.fn(async () => {}),
     resume: jest.fn(async () => {}),
     stop: jest.fn(async () => {}),
@@ -36,7 +39,7 @@ jest.mock("../../src/features/download/downloadService", () => ({
   },
 }));
 
-import { playSongWithQueue } from "../../src/features/player/globalPlayer";
+import { getGlobalPlayerState, PIANO_UNAVAILABLE_NOTICE, playSongWithQueue } from "../../src/features/player/globalPlayer";
 import { audioEngine } from "../../src/features/player/audioEngine";
 
 describe("audioEngine expo-go fallback", () => {
@@ -62,5 +65,8 @@ describe("audioEngine expo-go fallback", () => {
 
     expect(audioEngine.play).toHaveBeenNthCalledWith(1, "https://example.com/m45-piano.midi", expect.objectContaining({ title: expect.any(String) }));
     expect(audioEngine.play).toHaveBeenNthCalledWith(2, "https://example.com/m45-vocal.mp3", expect.objectContaining({ title: expect.any(String) }));
+    // taken as "this phone has no piano player", not as a piano that failed this once
+    expect(getGlobalPlayerState().notice).toBe(PIANO_UNAVAILABLE_NOTICE);
+    expect(getGlobalPlayerState().source).toBe("vocal");
   });
 });

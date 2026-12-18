@@ -1,7 +1,8 @@
-import { getAvailableAudioSources, SongManifestItem } from "../../domain/manifest";
+import { getAvailableAudioSources, hasAudioSource, SongManifestItem } from "../../domain/manifest";
 import { Platform } from "react-native";
 import { downloadService } from "../download/downloadService";
 import { audioEngine } from "./audioEngine";
+import { isMidiUrl } from "./audioSource";
 import { NATIVE_MIDI_UNSUPPORTED_MESSAGE } from "./nativeMidiEngine";
 import {
   AudioSource,
@@ -28,6 +29,23 @@ type GlobalPlayerState = {
 
 export const PIANO_UNAVAILABLE_NOTICE = "この端末ではピアノを再生できないため、歌を流しています。";
 export const PIANO_FAILED_NOTICE = "ピアノを再生できなかったため、歌を流しています。";
+/** A song with only the piano part, chosen on a phone that cannot play the piano. */
+export const PIANO_ONLY_UNPLAYABLE_MESSAGE = "この曲はピアノの音源しかなく、この端末ではピアノを再生できないため再生できません。";
+
+/**
+ * Whether this device can play something of the song: its sung track, or its piano part where
+ * the piano plays (a piano-only song does not play on iPhone and in Expo Go).
+ */
+function canPlayOnThisDevice(song: SongManifestItem) {
+  if (hasAudioSource(song, "vocal")) {
+    return true;
+  }
+  const piano = song.audio.pianoMp3Url;
+  if (!piano) {
+    return false;
+  }
+  return !isMidiUrl(piano) || audioEngine.canPlayMidi();
+}
 
 const playerStore = createPlayerStore();
 /**
@@ -172,6 +190,9 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
     }
   }
 
+  // The player shows the song that could not play (with the engine's error), not the one before.
+  state = { ...state, notice: undefined };
+  syncStateFromStore();
   throw lastError instanceof Error ? lastError : new Error("playback failed");
 }
 
@@ -220,7 +241,8 @@ audioEngine.subscribe((snapshot) => {
   lastAudioSnapshot = snapshot;
 
   if (didFinishCurrentTrack) {
-    void handleTrackFinished();
+    // nobody waits for this: a next song that cannot play shows its error in the player
+    void handleTrackFinished().catch(() => undefined);
   }
 });
 
@@ -255,8 +277,12 @@ export async function playSongWithQueue(
   if (getAvailableAudioSources(song).length === 0) {
     throw new Error(NO_AUDIO_MESSAGE);
   }
-  // Songs without any recording are left out of the queue, so "next" never stops on one.
-  const playable = songs.filter((item) => getAvailableAudioSources(item).length > 0);
+  if (!canPlayOnThisDevice(song)) {
+    throw new Error(PIANO_ONLY_UNPLAYABLE_MESSAGE);
+  }
+  // Songs this device cannot play (no recording, or only a piano part where the piano does not
+  // play) are left out of the queue, so "next" and the end of a song never stop on one.
+  const playable = songs.filter(canPlayOnThisDevice);
   const index = playable.findIndex((item) => item.id === song.id);
   if (index < 0) {
     return;

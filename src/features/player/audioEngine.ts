@@ -455,6 +455,11 @@ export class AudioEngine {
     return true;
   }
 
+  /** Whether this device plays a piano (MIDI) part at all (not on iPhone and in Expo Go). */
+  canPlayMidi() {
+    return Platform.OS === "web" || this.nativeMidi.isSupported();
+  }
+
   /** `info`: the song's name for the lock screen and the playback notification. */
   async play(uri: string, info?: NowPlayingInfo) {
     // Every await below may let a newer choice in (another song, 歌⇔ピアノ tapped quickly);

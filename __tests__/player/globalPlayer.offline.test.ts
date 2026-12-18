@@ -1,6 +1,8 @@
 jest.mock("../../src/features/player/audioEngine", () => ({
   audioEngine: {
     play: jest.fn(async () => {}),
+    // a phone with the piano player (Android)
+    canPlayMidi: jest.fn(() => true),
     pause: jest.fn(async () => {}),
     resume: jest.fn(async () => {}),
     stop: jest.fn(async () => {}),

@@ -52,6 +52,12 @@ class RyokaMidiModule : Module() {
   /** The next song while it is being prepared, and the app's call waiting for it. */
   private var preparing: MediaPlayer? = null
   private var pendingLoad: Promise? = null
+  /**
+   * Whether the song being prepared starts once it is ready. The notification, the lock screen
+   * and headphones can pause or close the piano meanwhile (the main thread is free while it is
+   * prepared); then it stays paused instead of starting by itself afterwards.
+   */
+  private var startWhenPrepared = true
   private var ended = false
   private var lastError: String? = null
   private var fileSerial = 0
@@ -244,7 +250,7 @@ class RyokaMidiModule : Module() {
             prepared.seekTo(startMs)
           }
           player = prepared
-          if (options.autoPlay) {
+          if (startWhenPrepared) {
             start(prepared)
           }
           updateNotice()
@@ -256,6 +262,7 @@ class RyokaMidiModule : Module() {
       }
       preparing = created
       pendingLoad = promise
+      startWhenPrepared = options.autoPlay
       created.prepareAsync()
     } catch (error: Exception) {
       abortLoad(next, file, promise, CodedException("ERR_RYOKA_MIDI_LOAD", "Could not load the MIDI file: ${error.message}", error))
@@ -290,6 +297,8 @@ class RyokaMidiModule : Module() {
 
   private fun pause() {
     resumeOnFocusGain = false
+    // a song still being prepared does not start when it is ready
+    startWhenPrepared = false
     val current = player ?: return
     if (current.isPlaying) {
       current.pause()
@@ -360,6 +369,10 @@ class RyokaMidiModule : Module() {
   private val notificationControls = object : RyokaMidiControls {
     override fun play() {
       if (player == null) {
+        // the song being prepared starts when it is ready (also after a pause meanwhile)
+        if (preparing != null) {
+          startWhenPrepared = true
+        }
         return
       }
       resume()
