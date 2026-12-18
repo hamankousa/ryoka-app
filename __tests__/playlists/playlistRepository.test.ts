@@ -249,6 +249,22 @@ describe("playlistRepository", () => {
     expect(imported.items.map((item) => item.songId)).toEqual(["m45", "m46", "m45"]);
   });
 
+  it("tells the copies of a song in an import apart, so 外す takes out the row that was chosen", async () => {
+    const repo = makeRepo();
+    const imported = await repo.importPlaylist("通学", ["m45", "m46", "m45"]);
+
+    const addedTimes = imported.items.map((item) => item.addedAt);
+    expect(new Set(addedTimes).size).toBe(3);
+    // still in the order they were added
+    expect([...addedTimes].sort()).toEqual(addedTimes);
+
+    const afterRemove = await repo.removeSong(imported.id, imported.items[2]);
+    expect(afterRemove.items).toEqual(imported.items.slice(0, 2));
+
+    const afterMove = await repo.moveSong(imported.id, imported.items[1], 1);
+    expect(afterMove.items.map((item) => item.songId)).toEqual(["m45", "m46"]);
+  });
+
   it("leaves no half-made playlist when an import cannot be saved", async () => {
     const storage = new InMemoryPlaylistStorage();
     const repo = makeRepo({

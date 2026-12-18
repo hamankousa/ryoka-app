@@ -64,6 +64,19 @@ function normalizeSongId(songId: string) {
   return trimmed;
 }
 
+/**
+ * The time a song was added, made different for each entry of one import: entries are told apart
+ * by song and time added, so two copies of a song with the same time could not be (taking out
+ * the third row would take out the first).
+ */
+function addedAtForImport(timestamp: string, index: number) {
+  const time = Date.parse(timestamp);
+  if (Number.isFinite(time)) {
+    return new Date(time + index).toISOString();
+  }
+  return index === 0 ? timestamp : `${timestamp}#${index}`;
+}
+
 function sortByUpdatedAtDesc(playlists: Playlist[]) {
   return [...playlists].sort((left, right) => {
     const leftTime = new Date(left.updatedAt).getTime();
@@ -246,7 +259,7 @@ export function createPlaylistRepository(options: CreatePlaylistRepositoryOption
         const playlist: Playlist = {
           id: idFactory(),
           name: uniqueName,
-          items: normalizedSongIds.map((songId) => ({ songId, addedAt: timestamp })),
+          items: normalizedSongIds.map((songId, index) => ({ songId, addedAt: addedAtForImport(timestamp, index) })),
           createdAt: timestamp,
           updatedAt: timestamp,
         };
