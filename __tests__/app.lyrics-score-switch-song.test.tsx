@@ -185,6 +185,24 @@ describe("opening another song on the score screen", () => {
 });
 
 describe("reader CSS on the native lyrics page", () => {
+  it("keeps the content site's look for the parts the reader CSS leaves alone, now that its own style is gone", async () => {
+    mockReadFile.mockResolvedValueOnce(
+      `<html><head><style>.song-credits dt { font-weight: 700; }</style></head><body><dl class="song-credits"><div class="credit-item"><dt>作歌</dt><dd>横山芳介君</dd></div></dl><p class="lyric-line">都ぞ弥生</p></body></html>`,
+    );
+    const LyricsScreen = require("../app/(tabs)/lyrics/[songId]").default;
+    await render(<LyricsScreen />);
+    await waitFor(() => expect(String((lastWebView().source as { html: string }).html)).toContain("都ぞ弥生"));
+    const html = (lastWebView().source as { html: string }).html;
+
+    // the site's own <style> is not in the page; the app's reader style carries its rules instead
+    expect(html.match(/<style\b/g)).toHaveLength(1);
+    expect(html).toContain("<dt>作歌</dt>");
+    expect(html).toContain(".song-credits dt { font-weight: 700; }");
+    expect(html).toContain(".song-credits dd { overflow-wrap: anywhere; }");
+    expect(html).toContain(".song-credits { align-items: start; }");
+    expect(html).toContain(".verse-label { letter-spacing: 0.03em; }");
+  });
+
   it("applies a new size to the page's own style and to one added before the page loaded", async () => {
     const LyricsScreen = require("../app/(tabs)/lyrics/[songId]").default;
     await render(<LyricsScreen />);

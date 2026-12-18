@@ -74,11 +74,19 @@ ${sel(".verse-label")} { color: ${colors.subText}${imp}; font-size: 0.8em${imp};
 `.trim();
 }
 
-/** Native page CSS: full-page colors and a centered, width-limited column. */
+/**
+ * Native page CSS: full-page colors and a centered, width-limited column. The page holds only the
+ * sanitized lyrics (not the content site's own <style>), so the few rules of that style the reader
+ * CSS does not already set are repeated here, keeping the page looking as it did.
+ */
 function buildNativePageCss(colors: ReaderColors, fontSizePx: number, bottomPadding: number) {
   return `
 html { -webkit-text-size-adjust: 100%; background-color: ${colors.background} !important; }
 body { background-color: ${colors.background} !important; box-sizing: border-box; margin: 0 auto !important; max-width: ${LYRICS_MAX_WIDTH}px; padding: 20px ${PAGE_INSET + 4}px ${bottomPadding}px !important; }
+.song-credits { align-items: start; }
+.song-credits dt { font-weight: 700; }
+.song-credits dd { overflow-wrap: anywhere; }
+.verse-label { letter-spacing: 0.03em; }
 ${buildReaderCss("", colors, fontSizePx, true)}
 `.trim();
 }
