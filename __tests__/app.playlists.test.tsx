@@ -9,8 +9,10 @@ const mockCreatePlaylist = jest.fn();
 const mockRenamePlaylist = jest.fn();
 const mockDeletePlaylist = jest.fn(async () => {});
 const mockAddSongToPlaylist = jest.fn(async () => {});
-const mockRemoveSongAt = jest.fn();
+const mockRemoveSong = jest.fn();
 const mockMoveSong = jest.fn();
+const mockImportPlaylist = jest.fn();
+const mockPlaylistListeners = new Set<() => void>();
 
 jest.mock("expo-router", () => ({
   Link: ({ children }: { children: ReactNode }) => children,
@@ -51,8 +53,13 @@ jest.mock("../src/features/playlists/playlistRepository", () => ({
     renamePlaylist: mockRenamePlaylist,
     deletePlaylist: mockDeletePlaylist,
     addSongToPlaylist: mockAddSongToPlaylist,
-    removeSongAt: mockRemoveSongAt,
+    removeSong: mockRemoveSong,
     moveSong: mockMoveSong,
+    importPlaylist: mockImportPlaylist,
+    subscribe: (listener: () => void) => {
+      mockPlaylistListeners.add(listener);
+      return () => mockPlaylistListeners.delete(listener);
+    },
   },
 }));
 
@@ -120,8 +127,10 @@ describe("playlist screens", () => {
     mockRenamePlaylist.mockReset();
     mockDeletePlaylist.mockReset();
     mockAddSongToPlaylist.mockReset();
-    mockRemoveSongAt.mockReset();
+    mockRemoveSong.mockReset();
     mockMoveSong.mockReset();
+    mockImportPlaylist.mockReset();
+    mockPlaylistListeners.clear();
     mockToggleShuffle.mockReset();
     mockShuffleEnabled = false;
   });
@@ -138,6 +147,13 @@ describe("playlist screens", () => {
     ]);
     mockCreatePlaylist.mockResolvedValue({
       id: "pl-2",
+      name: "練習",
+      items: [],
+      createdAt: "2026-02-20T00:00:00Z",
+      updatedAt: "2026-02-20T00:00:00Z",
+    });
+    mockImportPlaylist.mockResolvedValue({
+      id: "pl-3",
       name: "通学 (2)",
       items: [],
       createdAt: "2026-02-20T00:00:00Z",
@@ -164,9 +180,11 @@ describe("playlist screens", () => {
     );
     await fireEvent.press(screen.getByTestId("playlist-import-submit"));
     await waitFor(() => {
-      expect(mockCreatePlaylist).toHaveBeenNthCalledWith(2, "通学 (2)");
-      expect(mockAddSongToPlaylist).toHaveBeenCalledWith("pl-2", "x99");
+      // the whole playlist is made in one call (one save); the name gets its number there
+      expect(mockImportPlaylist).toHaveBeenCalledWith("通学", ["m45", "x99"]);
     });
+    expect(mockCreatePlaylist).toHaveBeenCalledTimes(1);
+    expect(mockAddSongToPlaylist).not.toHaveBeenCalled();
 
     await fireEvent.press(screen.getByTestId("playlist-edit-toggle"));
     await fireEvent.press(screen.getByTestId("playlist-delete-pl-1"));
@@ -196,7 +214,7 @@ describe("playlist screens", () => {
       createdAt: "2026-02-20T00:00:00Z",
       updatedAt: "2026-02-20T00:00:02Z",
     });
-    mockRemoveSongAt.mockResolvedValue({
+    mockRemoveSong.mockResolvedValue({
       id: "pl-1",
       name: "通学",
       items: [{ songId: "m45", addedAt: "2026-02-20T00:00:00Z" }],
@@ -218,7 +236,7 @@ describe("playlist screens", () => {
     await fireEvent.press(screen.getByTestId("playlist-row-more-1"));
     await fireEvent.press(screen.getByTestId("playlist-remove-row-1"));
     await waitFor(() => {
-      expect(mockRemoveSongAt).toHaveBeenCalledWith("pl-1", 1);
+      expect(mockRemoveSong).toHaveBeenCalledWith("pl-1", { songId: "x99", addedAt: "2026-02-20T00:00:01Z" });
     });
   });
 
@@ -260,7 +278,105 @@ describe("playlist screens", () => {
     await fireEvent.press(screen.getByTestId("playlist-play-row-0-more"));
     await fireEvent.press(screen.getByTestId("playlist-move-down-0"));
     await waitFor(() => {
-      expect(mockMoveSong).toHaveBeenCalledWith("pl-1", 0, 1);
+      expect(mockMoveSong).toHaveBeenCalledWith("pl-1", { songId: "m45", addedAt: "2026-02-20T00:00:00Z" }, 1);
     });
+  });
+
+  it("shows the import error in Japanese and makes nothing", async () => {
+    mockListPlaylists.mockResolvedValue([]);
+    const PlaylistsScreen = require("../app/(tabs)/playlists").default;
+    await render(<PlaylistsScreen />);
+    await waitFor(() => expect(screen.getByText("まだプレイリストがありません")).toBeTruthy());
+
+    await fireEvent.press(screen.getByTestId("playlist-import-open"));
+    await fireEvent.changeText(screen.getByTestId("playlist-import-input"), "schema: [壊れた");
+    await fireEvent.press(screen.getByTestId("playlist-import-submit"));
+
+    await waitFor(() => {
+      expect(screen.getByText(/共有された文字を読み取れませんでした。/)).toBeTruthy();
+    });
+    expect(mockImportPlaylist).not.toHaveBeenCalled();
+  });
+
+  it("imports only once when 取り込む is pressed twice quickly", async () => {
+    mockListPlaylists.mockResolvedValue([]);
+    let finishImport: (value: unknown) => void = () => {};
+    mockImportPlaylist.mockImplementation(() => new Promise((resolve) => (finishImport = resolve)));
+    const PlaylistsScreen = require("../app/(tabs)/playlists").default;
+    await render(<PlaylistsScreen />);
+    await waitFor(() => expect(screen.getByText("まだプレイリストがありません")).toBeTruthy());
+
+    await fireEvent.press(screen.getByTestId("playlist-import-open"));
+    await fireEvent.changeText(
+      screen.getByTestId("playlist-import-input"),
+      "schema: ryoka-playlist/v1\nname: 通学\nsongIds:\n  - m45\nexportedAt: x\n"
+    );
+    await fireEvent.press(screen.getByTestId("playlist-import-submit"));
+    await fireEvent.press(screen.getByTestId("playlist-import-submit"));
+    finishImport({ id: "pl-9", name: "通学", items: [], createdAt: "x", updatedAt: "x" });
+
+    await waitFor(() => expect(screen.getByText("プレイリスト「通学」を取り込みました。")).toBeTruthy());
+    expect(mockImportPlaylist).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows changes made elsewhere (a song added from another screen)", async () => {
+    const before = {
+      id: "pl-1",
+      name: "通学",
+      items: [{ songId: "m45", addedAt: "2026-02-20T00:00:00Z" }],
+      createdAt: "2026-02-20T00:00:00Z",
+      updatedAt: "2026-02-20T00:00:00Z",
+    };
+    mockListPlaylists.mockResolvedValue([before]);
+    mockGetPlaylist.mockResolvedValue(before);
+    const PlaylistsScreen = require("../app/(tabs)/playlists").default;
+    const PlaylistDetailScreen = require("../app/(tabs)/playlist/[playlistId]").default;
+    await render(
+      <>
+        <PlaylistsScreen />
+        <PlaylistDetailScreen />
+      </>
+    );
+    await waitFor(() => expect(screen.getAllByText("1曲").length).toBeGreaterThanOrEqual(2));
+
+    const after = { ...before, items: [...before.items, { songId: "m45", addedAt: "2026-02-20T00:00:05Z" }] };
+    mockListPlaylists.mockResolvedValue([after]);
+    mockGetPlaylist.mockResolvedValue(after);
+    mockPlaylistListeners.forEach((listener) => listener());
+
+    await waitFor(() => {
+      expect(screen.getAllByText("2曲").length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it("takes out the chosen song only once, even when 外す is pressed twice", async () => {
+    const playlist = {
+      id: "pl-1",
+      name: "通学",
+      items: [
+        { songId: "x98", addedAt: "2026-02-20T00:00:00Z" },
+        { songId: "x99", addedAt: "2026-02-20T00:00:01Z" },
+      ],
+      createdAt: "2026-02-20T00:00:00Z",
+      updatedAt: "2026-02-20T00:00:00Z",
+    };
+    mockGetPlaylist.mockResolvedValue(playlist);
+    let finishRemove: (value: unknown) => void = () => {};
+    mockRemoveSong.mockImplementation(() => new Promise((resolve) => (finishRemove = resolve)));
+
+    const PlaylistDetailScreen = require("../app/(tabs)/playlist/[playlistId]").default;
+    await render(<PlaylistDetailScreen />);
+    await waitFor(() => expect(screen.getByText("不明曲: x98")).toBeTruthy());
+
+    await fireEvent.press(screen.getByTestId("playlist-row-more-0"));
+    const removeButton = screen.getByTestId("playlist-remove-row-0");
+    await fireEvent.press(removeButton);
+    await fireEvent.press(removeButton);
+    finishRemove({ ...playlist, items: [playlist.items[1]] });
+
+    await waitFor(() => expect(screen.getByText("プレイリストから外しました。")).toBeTruthy());
+    expect(mockRemoveSong).toHaveBeenCalledTimes(1);
+    expect(mockRemoveSong).toHaveBeenCalledWith("pl-1", { songId: "x98", addedAt: "2026-02-20T00:00:00Z" });
+    expect(screen.getByText("不明曲: x99")).toBeTruthy();
   });
 });

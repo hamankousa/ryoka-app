@@ -1,5 +1,10 @@
 import { goBackWithFallback } from "../../src/ui/navigation/backNavigation";
-import { getCurrentRoutePath, recordRoutePath, resetRouteHistoryForTest } from "../../src/ui/navigation/routeHistory";
+import {
+  getCurrentRoutePath,
+  isBackNavigationPending,
+  recordRoutePath,
+  resetRouteHistoryForTest,
+} from "../../src/ui/navigation/routeHistory";
 
 describe("goBackWithFallback", () => {
   beforeEach(() => {
@@ -49,5 +54,46 @@ describe("goBackWithFallback", () => {
     goBackWithFallback({ navigate });
 
     expect(navigate).toHaveBeenCalledWith("/home");
+  });
+
+  it("goes back only one screen when 戻る is pressed twice quickly", () => {
+    const navigate = jest.fn();
+    recordRoutePath("/home", 0);
+    recordRoutePath("/list", 0);
+    recordRoutePath("/song/m45", 0);
+
+    goBackWithFallback({ navigate }, { now: 1000 });
+    // the second press arrives before /list has been shown
+    goBackWithFallback({ navigate }, { now: 1100 });
+
+    expect(navigate.mock.calls.map((call) => call[0])).toEqual(["/list"]);
+    expect(getCurrentRoutePath()).toBe("/list");
+    expect(isBackNavigationPending(1100)).toBe(true);
+  });
+
+  it("accepts the next 戻る as soon as the screen it went to is shown", () => {
+    const navigate = jest.fn();
+    recordRoutePath("/home", 0);
+    recordRoutePath("/list", 0);
+    recordRoutePath("/song/m45", 0);
+
+    goBackWithFallback({ navigate }, { now: 1000 });
+    recordRoutePath("/list", 1050);
+    goBackWithFallback({ navigate }, { now: 1060 });
+
+    expect(navigate.mock.calls.map((call) => call[0])).toEqual(["/list", "/home"]);
+  });
+
+  it("does not stay stuck when the screen never reports back", () => {
+    const navigate = jest.fn();
+    recordRoutePath("/home", 0);
+    recordRoutePath("/list", 0);
+    recordRoutePath("/song/m45", 0);
+
+    goBackWithFallback({ navigate }, { now: 1000 });
+    expect(isBackNavigationPending(1500)).toBe(true);
+    goBackWithFallback({ navigate }, { now: 5000 });
+
+    expect(navigate.mock.calls.map((call) => call[0])).toEqual(["/list", "/home"]);
   });
 });

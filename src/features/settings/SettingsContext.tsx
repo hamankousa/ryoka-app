@@ -1,4 +1,4 @@
-import { ReactNode, createContext, useContext, useEffect, useMemo, useState } from "react";
+import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useColorScheme } from "react-native";
 
 import {
@@ -50,30 +50,64 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
   const systemTheme = useColorScheme();
   const [settings, setSettings] = useState<AppSettings>(defaultAppSettings);
   const [loaded, setLoaded] = useState(false);
+  const settingsRef = useRef<AppSettings>(defaultAppSettings);
+  const loadedRef = useRef(false);
+  // Changes made before the stored settings have been read: applied on top of them once read,
+  // so an early change neither gets lost nor wipes out the other stored settings.
+  const earlyChangesRef = useRef<Partial<AppSettings>>({});
+  // Saves run one after another, so an older save never lands after a newer one.
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  const persist = useCallback((next: AppSettings) => {
+    saveChainRef.current = saveChainRef.current
+      .then(() => saveAppSettings(next))
+      .catch(() => {
+        // storage refused (e.g. a browser that blocks it): the settings still work until closed
+      });
+  }, []);
 
   useEffect(() => {
     let mounted = true;
     async function run() {
-      const loadedSettings = await loadAppSettings();
+      let stored = defaultAppSettings;
+      try {
+        stored = await loadAppSettings();
+      } catch {
+        // storage could not be read: carry on with the defaults instead of loading forever
+      }
       if (!mounted) {
         return;
       }
-      setSettings(loadedSettings);
+      const earlyChanges = earlyChangesRef.current;
+      earlyChangesRef.current = {};
+      const next = { ...stored, ...earlyChanges };
+      settingsRef.current = next;
+      loadedRef.current = true;
+      setSettings(next);
       setLoaded(true);
+      if (Object.keys(earlyChanges).length > 0) {
+        persist(next);
+      }
     }
     void run();
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [persist]);
 
-  const updateSettings = (patch: Partial<AppSettings>) => {
-    setSettings((current) => {
-      const next = { ...current, ...patch };
-      void saveAppSettings(next);
-      return next;
-    });
-  };
+  const updateSettings = useCallback(
+    (patch: Partial<AppSettings>) => {
+      const next = { ...settingsRef.current, ...patch };
+      settingsRef.current = next;
+      setSettings(next);
+      if (!loadedRef.current) {
+        earlyChangesRef.current = { ...earlyChangesRef.current, ...patch };
+        return;
+      }
+      persist(next);
+    },
+    [persist]
+  );
 
   const resolvedTheme = resolveThemeMode(
     settings.themeMode,
@@ -93,7 +127,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       setLyricsFont: (font) => updateSettings({ lyricsFont: font }),
       setTextSize: (size) => updateSettings({ textSize: size }),
     }),
-    [loaded, resolvedTheme, settings],
+    [loaded, resolvedTheme, settings, updateSettings],
   );
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;

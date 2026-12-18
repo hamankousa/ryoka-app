@@ -1,11 +1,12 @@
 import * as ExpoRouter from "expo-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { Text, TextInput } from "../../src/ui/fonts/Text";
 
 import { Playlist } from "../../src/domain/playlist";
 import { playlistRepository } from "../../src/features/playlists/playlistRepository";
-import { decodePlaylistFromYaml, resolveImportedPlaylistName } from "../../src/features/playlists/playlistShareCodec";
+import { decodePlaylistFromYaml } from "../../src/features/playlists/playlistShareCodec";
+import { usePlaylistRefresh } from "../../src/features/playlists/usePlaylistRefresh";
 import { useAppSettings } from "../../src/features/settings/SettingsContext";
 import { IconifyIcon } from "../../src/ui/icons/IconifyIcon";
 import { ActionSheet } from "../../src/ui/ios/ActionSheet";
@@ -27,47 +28,46 @@ export default function PlaylistsScreen() {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
   const [editing, setEditing] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Playlist | null>(null);
-  // a quick double tap must not make the playlist twice
+  // a quick double tap must not make (or import) the playlist twice
   const saving = useSingleFlight();
 
-  const refresh = async () => {
-    const next = await playlistRepository.listPlaylists();
-    setPlaylists(next);
-  };
-
+  const mountedRef = useRef(true);
   useEffect(() => {
-    let mounted = true;
-    async function run() {
-      setIsLoading(true);
-      setErrorMessage(null);
-      try {
-        const next = await playlistRepository.listPlaylists();
-        if (!mounted) {
-          return;
-        }
-        setPlaylists(next);
-      } catch (error) {
-        if (!mounted) {
-          return;
-        }
-        setErrorMessage(error instanceof Error ? error.message : "プレイリストの読み込みに失敗しました。");
-      } finally {
-        if (mounted) {
-          setIsLoading(false);
-        }
-      }
-    }
-    void run();
+    mountedRef.current = true;
     return () => {
-      mounted = false;
+      mountedRef.current = false;
     };
   }, []);
+
+  // Read again each time the screen comes back into view and after any playlist change,
+  // so counts and new playlists made elsewhere show up (only the first read shows "読み込み中").
+  const refresh = useCallback(async () => {
+    try {
+      const next = await playlistRepository.listPlaylists();
+      if (!mountedRef.current) {
+        return;
+      }
+      setPlaylists(next);
+      setLoadError(null);
+    } catch (error) {
+      if (!mountedRef.current) {
+        return;
+      }
+      setLoadError(error instanceof Error ? error.message : "プレイリストの読み込みに失敗しました。");
+    } finally {
+      if (mountedRef.current) {
+        setIsLoading(false);
+      }
+    }
+  }, []);
+  usePlaylistRefresh(() => void refresh());
 
   const createPlaylist = () => saving.run(async () => {
     try {
@@ -96,18 +96,11 @@ export default function PlaylistsScreen() {
   const importYaml = () => saving.run(async () => {
     try {
       const decoded = decodePlaylistFromYaml(importText);
-      const existing = await playlistRepository.listPlaylists();
-      const uniqueName = resolveImportedPlaylistName(
-        decoded.name,
-        existing.map((playlist) => playlist.name)
-      );
-      const created = await playlistRepository.createPlaylist(uniqueName);
-      for (const songId of decoded.songIds) {
-        await playlistRepository.addSongToPlaylist(created.id, songId);
-      }
+      // one save for the whole playlist: a failure leaves nothing half made
+      const created = await playlistRepository.importPlaylist(decoded.name, decoded.songIds);
       setImportText("");
       setImportOpen(false);
-      setMessage(`プレイリスト「${uniqueName}」を取り込みました。`);
+      setMessage(`プレイリスト「${created.name}」を取り込みました。`);
       setErrorMessage(null);
       await refresh();
     } catch (error) {
@@ -139,12 +132,12 @@ export default function PlaylistsScreen() {
           hintColor={palette.textSecondary}
         />
       ) : null}
-      {errorMessage ? (
+      {errorMessage ?? loadError ? (
         <Text style={[styles.message, { color: palette.danger }]} accessibilityLiveRegion="polite">
-          {errorMessage}
+          {errorMessage ?? loadError}
         </Text>
       ) : null}
-      {message && !errorMessage ? (
+      {message && !errorMessage && !loadError ? (
         <Text style={[styles.message, { color: palette.textSecondary }]} accessibilityLiveRegion="polite">
           {message}
         </Text>
@@ -255,7 +248,7 @@ export default function PlaylistsScreen() {
             title="取り込む"
             icon="check"
             tinted
-            disabled={importText.trim().length === 0}
+            disabled={importText.trim().length === 0 || saving.busy}
             onPress={() => void importYaml()}
           />
         ) : null}

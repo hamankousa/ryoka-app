@@ -1,4 +1,11 @@
-import { consumePreviousRoutePath, getCurrentRoutePath, parentRoutePath, replaceCurrentRoutePath } from "./routeHistory";
+import {
+  consumePreviousRoutePath,
+  getCurrentRoutePath,
+  isBackNavigationPending,
+  markBackNavigationPending,
+  parentRoutePath,
+  replaceCurrentRoutePath,
+} from "./routeHistory";
 
 type BackNavigationPort = {
   /** Show the given path (switches tab / sets params). */
@@ -7,6 +14,8 @@ type BackNavigationPort = {
 
 type GoBackWithFallbackOptions = {
   fallbackHref?: string;
+  /** Clock for tests. */
+  now?: number;
 };
 
 /**
@@ -16,9 +25,17 @@ type GoBackWithFallbackOptions = {
  */
 export function goBackWithFallback(port: BackNavigationPort, options: GoBackWithFallbackOptions = {}) {
   const fallbackHref = options.fallbackHref ?? "/home";
+  const now = options.now ?? Date.now();
+
+  // A quick second press (or the button and the swipe together) arrives before the first
+  // "戻る" has shown its screen; going back again then would skip a screen.
+  if (isBackNavigationPending(now)) {
+    return;
+  }
 
   const previousPath = consumePreviousRoutePath();
   if (previousPath) {
+    markBackNavigationPending(previousPath, now);
     port.navigate(previousPath);
     return;
   }
@@ -28,5 +45,6 @@ export function goBackWithFallback(port: BackNavigationPort, options: GoBackWith
   const target = (current && parentRoutePath(current)) ?? fallbackHref;
   // forget the page we are leaving so the next "戻る" does not come back to it
   replaceCurrentRoutePath(target);
+  markBackNavigationPending(target, now);
   port.navigate(target);
 }

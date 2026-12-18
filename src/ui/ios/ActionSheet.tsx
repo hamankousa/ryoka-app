@@ -60,9 +60,18 @@ export function ActionSheet({
   const { height: windowHeight } = useWindowDimensions();
   const reduceMotion = useReduceMotion();
   const [mounted, setMounted] = useState(visible);
+  // While the sheet slides away, nothing in it can be pressed or grabbed: a second tap on
+  // "外す" would otherwise act on whatever the sheet shows next.
+  const [closing, setClosing] = useState(false);
   const sheetHeightRef = useRef(windowHeight * 0.6);
   const translateY = useRef(new Animated.Value(windowHeight)).current;
   const closingRef = useRef(false);
+  const mountedRef = useRef(visible);
+  const unmountedRef = useRef(false);
+  // Each animation gets a number; the end of an older one (stopped by a newer one) is ignored.
+  const animationIdRef = useRef(0);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const scrimOpacity = translateY.interpolate({
     inputRange: [0, Math.max(1, sheetHeightRef.current)],
@@ -70,8 +79,23 @@ export function ActionSheet({
     extrapolate: "clamp",
   });
 
+  const setClosingState = useCallback((value: boolean) => {
+    closingRef.current = value;
+    setClosing(value);
+  }, []);
+
+  const unmountSheet = useCallback(() => {
+    mountedRef.current = false;
+    setMounted(false);
+  }, []);
+
+  /**
+   * Moves the sheet. `done` runs when the move ends, and with `evenIfStopped` also when it is
+   * cut short (e.g. the sheet was grabbed while leaving), but never for a move replaced by a newer one.
+   */
   const animateTo = useCallback(
-    (toValue: number, velocity = 0, done?: () => void) => {
+    (toValue: number, velocity = 0, done?: () => void, evenIfStopped = false) => {
+      const animationId = ++animationIdRef.current;
       if (reduceMotion) {
         translateY.setValue(toValue);
         done?.();
@@ -85,7 +109,10 @@ export function ActionSheet({
         restDisplacementThreshold: 0.5,
         restSpeedThreshold: 0.5,
       }).start(({ finished }) => {
-        if (finished) {
+        if (animationId !== animationIdRef.current) {
+          return;
+        }
+        if (finished || evenIfStopped) {
           done?.();
         }
       });
@@ -93,39 +120,64 @@ export function ActionSheet({
     [reduceMotion, translateY]
   );
 
+  const finishClose = useCallback(() => {
+    if (unmountedRef.current || !closingRef.current) {
+      return;
+    }
+    setClosingState(false);
+    unmountSheet();
+    onCloseRef.current();
+  }, [setClosingState, unmountSheet]);
+
   const dismiss = useCallback(
     (velocity = 0) => {
       if (closingRef.current) {
         return;
       }
-      closingRef.current = true;
-      animateTo(sheetHeightRef.current + 40, velocity, () => {
-        setMounted(false);
-        closingRef.current = false;
-        onClose();
-      });
+      setClosingState(true);
+      // even when the slide is stopped halfway the sheet still closes, so it can never be left
+      // half open with every button (and the back gesture) ignored
+      animateTo(sheetHeightRef.current + 40, velocity, finishClose, true);
     },
-    [animateTo, onClose]
+    [animateTo, finishClose, setClosingState]
   );
 
   useEffect(() => {
     if (visible) {
-      closingRef.current = false;
+      setClosingState(false);
+      mountedRef.current = true;
       setMounted(true);
       translateY.setValue(sheetHeightRef.current + 40);
       animateTo(0);
-    } else if (mounted && !closingRef.current) {
-      setMounted(false);
+    } else if (mountedRef.current) {
+      // the parent closed it: take it away now, whatever it was doing
+      const wasClosing = closingRef.current;
+      animationIdRef.current += 1;
+      translateY.stopAnimation();
+      setClosingState(false);
+      unmountSheet();
+      if (wasClosing) {
+        // the sheet had started closing itself and its onClose never ran
+        onCloseRef.current();
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  useEffect(() => () => translateY.stopAnimation(), [translateY]);
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      animationIdRef.current += 1;
+      translateY.stopAnimation();
+    };
+  }, [translateY]);
 
   const pan = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dy) > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+        onMoveShouldSetPanResponder: (_e, g) =>
+          !closingRef.current && Math.abs(g.dy) > 6 && Math.abs(g.dy) > Math.abs(g.dx),
         onPanResponderGrant: () => {
           translateY.stopAnimation();
         },
@@ -151,7 +203,7 @@ export function ActionSheet({
 
   return (
     <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={() => dismiss()}>
-      <View style={styles.root} testID={testID}>
+      <View style={styles.root} testID={testID} pointerEvents={closing ? "none" : "auto"}>
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: palette.scrim, opacity: scrimOpacity }]}>
           <Pressable
             style={StyleSheet.absoluteFill}
@@ -211,6 +263,9 @@ export function ActionSheet({
                       disabled={action.disabled}
                       style={[styles.action, action.disabled && styles.disabled]}
                       onPress={() => {
+                        if (closingRef.current) {
+                          return;
+                        }
                         action.onPress();
                         if (!action.keepOpen) {
                           dismiss();

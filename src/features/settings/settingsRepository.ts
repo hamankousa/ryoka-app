@@ -11,8 +11,14 @@ function getStorage(): StorageLike {
   return require("@react-native-async-storage/async-storage").default as StorageLike;
 }
 
-export async function loadAppSettings(storage: StorageLike = getStorage()): Promise<AppSettings> {
-  const raw = await storage.getItem(APP_SETTINGS_KEY);
+export async function loadAppSettings(storage?: StorageLike): Promise<AppSettings> {
+  let raw: string | null;
+  try {
+    raw = await (storage ?? getStorage()).getItem(APP_SETTINGS_KEY);
+  } catch {
+    // storage refused (e.g. a browser that blocks it): use the defaults
+    return defaultAppSettings;
+  }
   if (!raw) {
     return defaultAppSettings;
   }

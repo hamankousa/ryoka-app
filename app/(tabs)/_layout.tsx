@@ -17,6 +17,11 @@ import { type } from "../../src/ui/ios/typography";
 import { GlobalMiniPlayer } from "../../src/ui/player/GlobalMiniPlayer";
 import { useSafeInsets } from "../../src/ui/ios/useSafeInsets";
 import { InTabsContext } from "../../src/ui/navigation/useIsFocusedSafe";
+import { AppErrorFallback } from "../../src/ui/system/AppErrorFallback";
+
+// A tab screen that throws while drawing shows "問題が起きました" here, inside the app's
+// settings and fonts, instead of a blank page (web) or the app closing.
+export const ErrorBoundary = AppErrorFallback;
 
 const PRIMARY_TABS: Array<{ name: string; title: string; icon: IconifyIconName }> = [
   { name: "home", title: "ホーム", icon: "tabHome" },
