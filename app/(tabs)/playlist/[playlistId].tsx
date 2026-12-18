@@ -1,10 +1,10 @@
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Share, StyleSheet, View } from "react-native";
 import { Text, TextInput } from "../../../src/ui/fonts/Text";
 
 import { SongManifestItem } from "../../../src/domain/manifest";
-import { Playlist } from "../../../src/domain/playlist";
+import { isSamePlaylistItem, Playlist, PlaylistItemRef } from "../../../src/domain/playlist";
 import {
   getGlobalPlayerState,
   playSongWithQueue,
@@ -14,6 +14,7 @@ import { AudioSource } from "../../../src/features/player/playerStore";
 import { playPlaylistFromIndex } from "../../../src/features/playlists/playlistPlayback";
 import { playlistRepository } from "../../../src/features/playlists/playlistRepository";
 import { encodePlaylistToYaml } from "../../../src/features/playlists/playlistShareCodec";
+import { usePlaylistRefresh } from "../../../src/features/playlists/usePlaylistRefresh";
 import { useAppSettings } from "../../../src/features/settings/SettingsContext";
 import { loadSongs } from "../../../src/features/songs/loadSongs";
 import { useSongLibraryState } from "../../../src/features/songs/useSongLibraryState";
@@ -28,6 +29,7 @@ import { HeaderButton, Screen } from "../../../src/ui/ios/Screen";
 import { Tappable } from "../../../src/ui/ios/Tappable";
 import { MIN_TOUCH, PAGE_INSET, type } from "../../../src/ui/ios/typography";
 import { LoadingPulse } from "../../../src/ui/loading/LoadingPulse";
+import { useSingleFlight } from "../../../src/ui/hooks/useSingleFlight";
 import { openSlides } from "../../../src/ui/slides/openSlides";
 import { SongActionSheet } from "../../../src/ui/songs/SongActionSheet";
 import { usePlayChoice } from "../../../src/ui/songs/PlayChoice";
@@ -55,12 +57,22 @@ export default function PlaylistDetailScreen() {
   const params = useLocalSearchParams<{ playlistId?: string }>();
   const playlistId = typeof params.playlistId === "string" ? params.playlistId : "";
   const [playlist, setPlaylist] = useState<Playlist | null>(null);
+  const [playlistLoaded, setPlaylistLoaded] = useState(false);
   const [songs, setSongs] = useState<SongManifestItem[]>([]);
+  const [songsLoaded, setSongsLoaded] = useState(false);
   const [nameInput, setNameInput] = useState("");
-  const [isLoading, setIsLoading] = useState(true);
+  const [playlistError, setPlaylistError] = useState<string | null>(null);
+  const [songsError, setSongsError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [menuIndex, setMenuIndex] = useState<number | null>(null);
+  // The song whose "…" menu is open, named by song and time added (never by position:
+  // after a song is taken out, the same position holds the next song).
+  const [menuRef, setMenuRef] = useState<PlaylistItemRef | null>(null);
+  // a quick double tap must not take out, move, or rename twice
+  const saving = useSingleFlight();
+  const mountedRef = useRef(true);
+  const requestRef = useRef(0);
+  const loadedNameRef = useRef<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [showShareText, setShowShareText] = useState(false);
 
@@ -74,49 +86,82 @@ export default function PlaylistDetailScreen() {
   );
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // The song list is read once; the playlist is read again whenever it may have changed.
+  useEffect(() => {
     let mounted = true;
-    async function run() {
-      setIsLoading(true);
-      setErrorMessage(null);
-      try {
-        const [nextPlaylist, manifest] = await Promise.all([
-          playlistRepository.getPlaylist(playlistId),
-          loadSongs(manifestRepository),
-        ]);
-        if (!mounted) {
-          return;
-        }
-        if (!nextPlaylist) {
-          setErrorMessage("プレイリストが見つかりません。");
-          setPlaylist(null);
-          return;
-        }
-        setPlaylist(nextPlaylist);
-        setNameInput(nextPlaylist.name);
-        setSongs(manifest.songs);
-      } catch (error) {
-        if (!mounted) {
-          return;
-        }
-        setErrorMessage(error instanceof Error ? error.message : "プレイリストの読み込みに失敗しました。");
-      } finally {
+    loadSongs(manifestRepository)
+      .then((manifest) => {
         if (mounted) {
-          setIsLoading(false);
+          setSongs(manifest.songs);
         }
-      }
-    }
-    void run();
+      })
+      .catch((error) => {
+        if (mounted) {
+          setSongsError(error instanceof Error ? error.message : "曲の一覧の読み込みに失敗しました。");
+        }
+      })
+      .finally(() => {
+        if (mounted) {
+          setSongsLoaded(true);
+        }
+      });
     return () => {
       mounted = false;
     };
+  }, []);
+
+  const reloadPlaylist = useCallback(async () => {
+    const request = ++requestRef.current;
+    const isStale = () => request !== requestRef.current || !mountedRef.current;
+    try {
+      const next = await playlistRepository.getPlaylist(playlistId);
+      if (isStale()) {
+        return;
+      }
+      setPlaylist(next);
+      setPlaylistError(null);
+      if (next) {
+        // keep a name the person is typing; otherwise follow the stored name
+        const previousName = loadedNameRef.current;
+        setNameInput((current) => (previousName === null || current === previousName ? next.name : current));
+        loadedNameRef.current = next.name;
+      }
+    } catch (error) {
+      if (isStale()) {
+        return;
+      }
+      setPlaylistError(error instanceof Error ? error.message : "プレイリストの読み込みに失敗しました。");
+    } finally {
+      if (!isStale()) {
+        setPlaylistLoaded(true);
+      }
+    }
   }, [playlistId]);
 
-  const rename = async () => {
+  // another playlist opened in the same (kept) screen: start over
+  useEffect(() => {
+    setPlaylist(null);
+    setPlaylistLoaded(false);
+    setMenuRef(null);
+    setMessage(null);
+    setErrorMessage(null);
+    loadedNameRef.current = null;
+  }, [playlistId]);
+  usePlaylistRefresh(() => void reloadPlaylist(), playlistId);
+
+  const rename = () => saving.run(async () => {
     if (!playlist) {
       return;
     }
     try {
       const renamed = await playlistRepository.renamePlaylist(playlist.id, nameInput);
+      loadedNameRef.current = renamed.name;
       setPlaylist(renamed);
       setNameInput(renamed.name);
       setMessage("名前を変えました。");
@@ -124,35 +169,35 @@ export default function PlaylistDetailScreen() {
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "名前の変更に失敗しました。");
     }
-  };
+  });
 
-  const removeAt = async (index: number) => {
+  const removeItem = (item: PlaylistItemRef) => saving.run(async () => {
     if (!playlist) {
       return;
     }
     try {
-      const next = await playlistRepository.removeSongAt(playlist.id, index);
+      const next = await playlistRepository.removeSong(playlist.id, item);
       setPlaylist(next);
       setMessage("プレイリストから外しました。");
       setErrorMessage(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "削除に失敗しました。");
     }
-  };
+  });
 
-  const move = async (fromIndex: number, toIndex: number) => {
+  const moveItem = (item: PlaylistItemRef, offset: -1 | 1) => saving.run(async () => {
     if (!playlist) {
       return;
     }
     try {
-      const next = await playlistRepository.moveSong(playlist.id, fromIndex, toIndex);
+      const next = await playlistRepository.moveSong(playlist.id, item, offset);
       setPlaylist(next);
       setMessage("曲の順番を変えました。");
       setErrorMessage(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "並び替えに失敗しました。");
     }
-  };
+  });
 
   const setShuffle = (enabled: boolean) => {
     if (Boolean(getGlobalPlayerState()?.shuffleEnabled) !== enabled) {
@@ -238,15 +283,16 @@ export default function PlaylistDetailScreen() {
     }
   };
 
-  const rowActions = (index: number): SheetAction[] => {
+  const rowActions = (item: PlaylistItemRef, index: number): SheetAction[] => {
     const count = playlist?.items.length ?? 0;
+    const target = { songId: item.songId, addedAt: item.addedAt };
     const actions: SheetAction[] = [];
     if (index > 0) {
       actions.push({
         key: "move-up",
         label: "1つ上へ移動",
         testID: `playlist-move-up-${index}`,
-        onPress: () => void move(index, index - 1),
+        onPress: () => void moveItem(target, -1),
       });
     }
     if (index < count - 1) {
@@ -254,7 +300,7 @@ export default function PlaylistDetailScreen() {
         key: "move-down",
         label: "1つ下へ移動",
         testID: `playlist-move-down-${index}`,
-        onPress: () => void move(index, index + 1),
+        onPress: () => void moveItem(target, 1),
       });
     }
     actions.push({
@@ -263,12 +309,14 @@ export default function PlaylistDetailScreen() {
       icon: "delete",
       destructive: true,
       testID: `playlist-remove-row-${index}`,
-      onPress: () => void removeAt(index),
+      onPress: () => void removeItem(target),
     });
     return actions;
   };
 
-  if (isLoading || !playlist || errorMessage === "プレイリストが見つかりません。") {
+  const isLoading = !playlistLoaded || !songsLoaded;
+  const loadError = playlistError ?? songsError;
+  if (isLoading || !playlist) {
     return (
       <Screen title="プレイリスト" showBack>
         {isLoading ? (
@@ -280,14 +328,15 @@ export default function PlaylistDetailScreen() {
           />
         ) : (
           <Text style={[styles.message, { color: palette.danger }]}>
-            {errorMessage ?? "プレイリストが見つかりません。"}
+            {loadError ?? "プレイリストが見つかりません。"}
           </Text>
         )}
       </Screen>
     );
   }
 
-  const menuItem = menuIndex !== null ? (playlist.items[menuIndex] ?? null) : null;
+  const menuIndex = menuRef ? playlist.items.findIndex((item) => isSamePlaylistItem(item, menuRef)) : -1;
+  const menuItem = menuIndex >= 0 ? playlist.items[menuIndex] : null;
   const menuSong = menuItem ? (songsById.get(menuItem.songId) ?? null) : null;
   const shareText = showShareText ? encodePlaylistToYaml(playlist) : null;
   const systemShare = canUseSystemShare();
@@ -356,12 +405,12 @@ export default function PlaylistDetailScreen() {
         />
       </View>
 
-      {errorMessage ? (
+      {errorMessage ?? loadError ? (
         <Text style={[styles.message, { color: palette.danger }]} accessibilityLiveRegion="polite">
-          {errorMessage}
+          {errorMessage ?? loadError}
         </Text>
       ) : null}
-      {message && !errorMessage ? (
+      {message && !errorMessage && !loadError ? (
         <Text style={[styles.message, { color: palette.textSecondary }]} accessibilityLiveRegion="polite">
           {message}
         </Text>
@@ -375,7 +424,7 @@ export default function PlaylistDetailScreen() {
         >
           {playlist.items.map((item, index) => {
             const song = songsById.get(item.songId) ?? null;
-            const key = `${item.songId}:${index}`;
+            const key = `${item.songId}:${item.addedAt}:${index}`;
             if (!song) {
               return (
                 <ListRow
@@ -387,7 +436,7 @@ export default function PlaylistDetailScreen() {
                       testID={`playlist-row-more-${index}`}
                       accessibilityLabel={`${index + 1}曲目のその他の操作`}
                       style={styles.moreButton}
-                      onPress={() => setMenuIndex(index)}
+                      onPress={() => setMenuRef({ songId: item.songId, addedAt: item.addedAt })}
                     >
                       <IconifyIcon name="more" size={22} color={palette.textSecondary} />
                     </Tappable>
@@ -407,7 +456,7 @@ export default function PlaylistDetailScreen() {
                 onPress={() =>
                   playChoice.ask({ title: song.title, songId: song.id }, (source) => void playAt(index, source))
                 }
-                onMore={() => setMenuIndex(index)}
+                onMore={() => setMenuRef({ songId: item.songId, addedAt: item.addedAt })}
               />
             );
           })}
@@ -444,7 +493,7 @@ export default function PlaylistDetailScreen() {
           testID="playlist-rename-submit"
           title="名前を保存"
           tinted
-          disabled={!nameChanged}
+          disabled={!nameChanged || saving.busy}
           onPress={() => void rename()}
         />
       </GroupedSection>
@@ -453,20 +502,20 @@ export default function PlaylistDetailScreen() {
       {playChoice.sheet}
       <SongActionSheet
         song={menuSong}
-        onClose={() => setMenuIndex(null)}
+        onClose={() => setMenuRef(null)}
         onPlay={(song, source) => void playFromSheet(song, source)}
         downloadState={menuSong ? library.getDownloadState(menuSong) : null}
-        extraActions={menuIndex !== null && menuSong ? rowActions(menuIndex) : undefined}
+        extraActions={menuItem && menuSong ? rowActions(menuItem, menuIndex) : undefined}
       />
 
       {/* "…" for a song that is no longer in the song list. */}
       <ActionSheet
-        visible={menuIndex !== null && menuItem !== null && !menuSong}
-        onClose={() => setMenuIndex(null)}
+        visible={menuItem !== null && !menuSong}
+        onClose={() => setMenuRef(null)}
         testID="playlist-row-sheet"
         title={menuItem ? `不明曲: ${menuItem.songId}` : undefined}
         subtitle="曲の一覧に見つからないため再生できません。"
-        groups={menuIndex !== null ? [rowActions(menuIndex)] : []}
+        groups={menuItem ? [rowActions(menuItem, menuIndex)] : []}
       />
 
       <ActionSheet

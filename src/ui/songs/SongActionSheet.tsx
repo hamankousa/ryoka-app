@@ -75,8 +75,12 @@ export function SongActionSheet({
   }, [song]);
 
   const loadPlaylists = async () => {
-    const list = await playlistRepository.listPlaylists();
-    setPlaylists(list.map((item) => ({ id: item.id, name: item.name, count: item.items?.length ?? 0 })));
+    try {
+      const list = await playlistRepository.listPlaylists();
+      setPlaylists(list.map((item) => ({ id: item.id, name: item.name, count: item.items?.length ?? 0 })));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "プレイリストの読み込みに失敗しました。");
+    }
   };
 
   const addTo = (playlistId: string) => saving.run(async () => {
