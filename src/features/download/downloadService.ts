@@ -397,6 +397,15 @@ export function estimateDownloadBytes(songs: SongManifestItem[]) {
   }, 0);
 }
 
+/**
+ * A file the list gives no size or hash for (the older manifest.json) may not exist on the host:
+ * that list names every vocal, piano and score file, also of songs that have none. Such a file
+ * may be missing; the lyrics never may.
+ */
+function mayBeMissing(sizeBytes: number | undefined, sha256: string | undefined) {
+  return sizeBytes === undefined && sha256 === undefined;
+}
+
 function buildDownloadFiles(song: SongManifestItem, files: OfflineSongPaths): DownloadFile[] {
   // Only what the song has: the list leaves out a missing vocal, piano part or score.
   const downloadFiles: DownloadFile[] = [];
@@ -407,6 +416,7 @@ function buildDownloadFiles(song: SongManifestItem, files: OfflineSongPaths): Do
       destinationPath: files.vocalAudioPath,
       sizeBytes: song.audio.vocalSizeBytes,
       sha256: song.audio.vocalSha256,
+      optional: mayBeMissing(song.audio.vocalSizeBytes, song.audio.vocalSha256),
     });
   }
   if (song.audio.pianoMp3Url) {
@@ -416,6 +426,7 @@ function buildDownloadFiles(song: SongManifestItem, files: OfflineSongPaths): Do
       destinationPath: files.pianoAudioPath,
       sizeBytes: song.audio.pianoSizeBytes,
       sha256: song.audio.pianoSha256,
+      optional: mayBeMissing(song.audio.pianoSizeBytes, song.audio.pianoSha256),
     });
   }
   downloadFiles.push({
@@ -432,6 +443,7 @@ function buildDownloadFiles(song: SongManifestItem, files: OfflineSongPaths): Do
       destinationPath: files.scorePath,
       sizeBytes: song.score.sizeBytes,
       sha256: song.score.sha256,
+      optional: mayBeMissing(song.score.sizeBytes, song.score.sha256),
     });
   }
 
@@ -445,6 +457,7 @@ function buildDownloadFiles(song: SongManifestItem, files: OfflineSongPaths): Do
         destinationPath,
         sizeBytes: song.score.imageSizeBytes?.[index],
         sha256: song.score.imageSha256?.[index],
+        optional: mayBeMissing(song.score.imageSizeBytes?.[index], song.score.imageSha256?.[index]),
       });
     }
   });
@@ -460,6 +473,7 @@ function buildDownloadFiles(song: SongManifestItem, files: OfflineSongPaths): Do
       destinationPath,
       sizeBytes: alternate.sizeBytes,
       sha256: alternate.sha256,
+      optional: mayBeMissing(alternate.sizeBytes, alternate.sha256),
     });
   }
 

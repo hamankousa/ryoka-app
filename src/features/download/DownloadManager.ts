@@ -6,6 +6,13 @@ export type DownloadFile = {
   destinationPath: string;
   sizeBytes?: number;
   sha256?: string;
+  /**
+   * The song list does not vouch that this file exists. The older manifest.json lists every
+   * vocal / piano / score URL, also of files never made, with no size or hash; the app reads it
+   * while the content host has no manifest.v2.json. When the server says it has no such file
+   * (404 / 410), the song is saved without it instead of failing as a whole.
+   */
+  optional?: boolean;
 };
 
 export type DownloadJob = {
@@ -66,6 +73,11 @@ export class PermanentDownloadError extends Error {}
 export function jobSequence(jobId: string): number {
   const value = Number(jobId.slice(jobId.lastIndexOf("-") + 1));
   return Number.isInteger(value) ? value : -1;
+}
+
+/** The server's answer that it has no such file (an optional file is then left out). */
+function isNotOnServer(httpStatus: number | undefined) {
+  return httpStatus === 404 || httpStatus === 410;
 }
 
 function describeError(error: unknown) {
@@ -303,14 +315,22 @@ export function createDownloadManager({
             },
             { jobId: internal.jobId, fileKind: file.kind }
           )) ?? {};
+        const leftOut = Boolean(file.optional) && isNotOnServer(result.httpStatus);
         if (result.tempPath) {
-          downloaded.push({ tempPath: result.tempPath, destinationPath: file.destinationPath });
+          if (leftOut) {
+            // the body of the error page: never saved
+            await discardAll([result.tempPath]);
+          } else {
+            downloaded.push({ tempPath: result.tempPath, destinationPath: file.destinationPath });
+          }
         }
         if (isCancelled(internal.jobId)) {
           await discardAll(temporary());
           return false;
         }
-        await validateDownload(file, result);
+        if (!leftOut) {
+          await validateDownload(file, result);
+        }
         const finishedProgress = ((fileIndex + 1) / total) * 100;
         updateProgress(internal.jobId, normalizeProgress(finishedProgress));
       }

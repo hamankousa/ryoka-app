@@ -312,6 +312,67 @@ describe("DownloadManager", () => {
       expect(log).toEqual(["discard a.part"]);
     });
 
+    it("saves the song without a file the list does not vouch for, when the server has none (404 / 410)", async () => {
+      const { adapter, log } = partAdapter({
+        "https://x/vocal": { httpStatus: 404, sizeBytes: 1200 },
+        "https://x/score": { httpStatus: 410, sizeBytes: 900 },
+      });
+      const manager = createDownloadManager({ adapter, retryLimit: 3, sleep: async () => {}, statusEmitMs: 0 });
+
+      const jobId = manager.enqueue({
+        songId: "h26",
+        files: [
+          { kind: "vocal", sourceUrl: "https://x/vocal", destinationPath: "vocal", optional: true },
+          { kind: "piano", sourceUrl: "https://x/piano", destinationPath: "piano", optional: true },
+          { kind: "lyrics", sourceUrl: "https://x/lyrics", destinationPath: "lyrics" },
+          { kind: "score", sourceUrl: "https://x/score", destinationPath: "score", optional: true },
+        ],
+      });
+      const job = await finalJob(manager, jobId);
+
+      expect(job.status).toBe("completed");
+      expect(job.attempts).toBe(0);
+      // the error pages are thrown away; the parts the server has are saved
+      expect(log).toEqual([
+        "discard vocal.part",
+        "discard score.part",
+        "commit piano.part -> piano",
+        "commit lyrics.part -> lyrics",
+      ]);
+    });
+
+    it("still fails a missing optional file on other errors, and missing lyrics always", async () => {
+      const serverError = partAdapter({ "https://x/vocal": { httpStatus: 503, sizeBytes: 10 } });
+      const manager = createDownloadManager({
+        adapter: serverError.adapter,
+        retryLimit: 0,
+        sleep: async () => {},
+        statusEmitMs: 0,
+      });
+      const busy = manager.enqueue({
+        songId: "h26",
+        files: [
+          { kind: "vocal", sourceUrl: "https://x/vocal", destinationPath: "vocal", optional: true },
+          { kind: "lyrics", sourceUrl: "https://x/lyrics", destinationPath: "lyrics" },
+        ],
+      });
+      expect((await finalJob(manager, busy)).error).toBe("ファイルを取得できませんでした（HTTP 503）。");
+
+      const noLyrics = partAdapter({ "https://x/lyrics": { httpStatus: 404, sizeBytes: 10 } });
+      const other = createDownloadManager({ adapter: noLyrics.adapter, retryLimit: 3, sleep: async () => {}, statusEmitMs: 0 });
+      const lyricsJob = other.enqueue({
+        songId: "h30",
+        files: [
+          { kind: "vocal", sourceUrl: "https://x/vocal", destinationPath: "vocal", optional: true },
+          { kind: "lyrics", sourceUrl: "https://x/lyrics", destinationPath: "lyrics" },
+        ],
+      });
+      const failed = await finalJob(other, lyricsJob);
+      expect(failed.status).toBe("failed");
+      expect(failed.error).toBe("ファイルを取得できませんでした（HTTP 404）。");
+      expect(noLyrics.log).toEqual(["discard vocal.part", "discard lyrics.part"]);
+    });
+
     it("tries a server error (503) again", async () => {
       let calls = 0;
       const adapter: DownloadAdapter = {

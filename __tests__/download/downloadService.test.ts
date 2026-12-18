@@ -515,6 +515,72 @@ describe("downloadService", () => {
     expect(entry?.hashes).toEqual({ piano: "p-sha" });
   });
 
+  it("with the older song list (no sizes), saves a song whose vocal, piano part or score is not on the host", async () => {
+    // manifest.json names every file, also of songs that have none; the host answers 404 for those
+    const missing = new Set(["https://example.com/audio/vocal/h26.mp3", "https://example.com/score/img/h26-1.png"]);
+    const manager = createDownloadManager({
+      statusEmitMs: 0,
+      adapter: {
+        download: async (sourceUrl, destinationPath) => ({
+          httpStatus: missing.has(sourceUrl) ? 404 : 200,
+          sizeBytes: 5,
+          tempPath: `${destinationPath}.part`,
+        }),
+        exists: async () => true,
+        commit: async () => {},
+        discard: async () => {},
+      },
+      concurrency: 1,
+      retryLimit: 3,
+      sleep: async () => {},
+    });
+    const enqueue = jest.spyOn(manager, "enqueue");
+    const offlineRepo = createOfflineRepoStub();
+    offlineRepo.prepareSongPaths.mockImplementation(async (songId: string) => ({
+      ...pathsFixture(songId),
+      scoreImagePaths: [`file:///offline/score/${songId}-p1.png`],
+    }));
+    const service = createDownloadService({
+      manager,
+      offlineRepo,
+      historyStorage: createHistoryStorageStub(),
+      now: () => "2026-02-17T01:00:00Z",
+      measureFileSize: async () => undefined,
+    });
+
+    const olderListSong: SongManifestItem = {
+      id: "h26",
+      title: "姫月に重ねて",
+      updatedAt: "2026-02-16T14:33:00.027Z",
+      audio: {
+        vocalMp3Url: "https://example.com/audio/vocal/h26.mp3",
+        pianoMp3Url: "https://example.com/audio/piano/h26.midi",
+        defaultSource: "vocal",
+      },
+      lyrics: { htmlUrl: "https://example.com/lyrics/h26.html" },
+      score: { pdfUrl: "https://example.com/score/h26.pdf", imageUrls: ["https://example.com/score/img/h26-1.png"] },
+    };
+    await service.downloadSong(olderListSong);
+    await expect(waitForSongStatus(service, "h26", ["completed", "failed"])).resolves.toBe("completed");
+
+    // only the lyrics must be there; every other part may be missing from the older list
+    expect(enqueue.mock.calls[0][0].files.map(({ kind, optional }) => ({ kind, optional }))).toEqual([
+      { kind: "vocal", optional: true },
+      { kind: "piano", optional: true },
+      { kind: "lyrics", optional: undefined },
+      { kind: "score", optional: true },
+      { kind: "score", optional: true },
+    ]);
+    expect(await service.getOfflineEntry("h26")).not.toBeNull();
+
+    // the new list gives a size and hash for every file: nothing of it may be missing
+    enqueue.mockClear();
+    await service.downloadSong(songFixture());
+    await waitForSongStatus(service, "m45", ["completed", "failed"]);
+    const newerFiles = enqueue.mock.calls[0][0].files;
+    expect(newerFiles.filter((file) => file.sizeBytes !== undefined).every((file) => !file.optional)).toBe(true);
+  });
+
   describe("the same song twice", () => {
     it("queues a song once when download is tapped twice quickly", async () => {
       const gate = deferred<void>();
