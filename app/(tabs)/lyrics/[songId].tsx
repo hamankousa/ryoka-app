@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from "expo-router";
 import { ComponentRef, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { Alert, Platform, StyleSheet, View } from "react-native";
 import { Text } from "../../../src/ui/fonts/Text";
 import { WebView } from "react-native-webview";
 
@@ -221,8 +221,10 @@ export default function LyricsScreen() {
   const title = song?.title ?? "歌詞";
 
   // Start the song right from its lyrics (hidden once it is the song in the player).
-  // Only the sources the song has; no bar for a song without any recording.
-  const playSources = song ? getAvailableAudioSources(song) : [];
+  // Only the sources the song has; no bar for a song without any recording, nor for a piano-only
+  // song where the piano does not play (iPhone, Expo Go).
+  const canPlayHere = (globalPlayer as Partial<typeof globalPlayer>).canPlayOnThisDevice;
+  const playSources = song && (!canPlayHere || canPlayHere(song)) ? getAvailableAudioSources(song) : [];
   const playBar =
     song && currentSongId !== song.id && playSources.length > 0 ? (
       <View pointerEvents="box-none" style={[styles.playBarWrap, { bottom: bottomInset + 10 }]}>
@@ -237,7 +239,9 @@ export default function LyricsScreen() {
                 style={[styles.playButton, source === "vocal" && { backgroundColor: palette.accent }]}
                 onPress={() => {
                   const queue = allSongs.length > 0 ? allSongs : [song];
-                  void globalPlayer.playSongWithQueue?.(queue, song, source, false);
+                  globalPlayer.playSongWithQueue?.(queue, song, source, false)?.catch((error: unknown) => {
+                    Alert.alert("再生できません", error instanceof Error ? error.message : "再生に失敗しました。");
+                  });
                 }}
               >
                 <IconifyIcon

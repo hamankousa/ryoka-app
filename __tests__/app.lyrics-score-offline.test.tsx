@@ -46,7 +46,9 @@ jest.mock("../src/features/settings/SettingsContext", () => ({
 
 const mockPlaySongWithQueue = jest.fn(async () => {});
 let mockCurrentSongId: string | null = null;
+let mockCanPlayHere = true;
 jest.mock("../src/features/player/globalPlayer", () => ({
+  canPlayOnThisDevice: () => mockCanPlayHere,
   playSongWithQueue: (...args: unknown[]) => mockPlaySongWithQueue(...(args as [])),
   getGlobalPlayerState: () => ({ currentSong: mockCurrentSongId ? { id: mockCurrentSongId } : null }),
   subscribeGlobalPlayer: () => () => {},
@@ -140,6 +142,52 @@ describe("lyrics/score offline source", () => {
       "piano",
       false
     );
+  });
+
+  it("shows no play buttons for a song this device cannot play (a piano-only song on iPhone)", async () => {
+    const { loadSongs } = require("../src/features/songs/loadSongs");
+    const LyricsScreen = require("../app/(tabs)/lyrics/[songId]").default;
+    mockCurrentSongId = null;
+    mockCanPlayHere = false;
+    loadSongs.mockResolvedValueOnce({
+      version: "1",
+      songs: [
+        {
+          id: "m45",
+          title: "都ぞ弥生",
+          updatedAt: "2026-02-17T00:00:00Z",
+          audio: { pianoMp3Url: "https://example.com/piano.midi", defaultSource: "piano" },
+          lyrics: { htmlUrl: "https://example.com/lyrics.html" },
+          score: {},
+        },
+      ],
+    });
+    try {
+      await render(<LyricsScreen />);
+      await screen.findByTestId("lyrics-font-larger");
+      expect(screen.queryByTestId("lyrics-play-bar")).toBeNull();
+    } finally {
+      mockCanPlayHere = true;
+    }
+  });
+
+  it("tells why when the song from its lyrics page cannot start", async () => {
+    const { Alert } = require("react-native");
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    const LyricsScreen = require("../app/(tabs)/lyrics/[songId]").default;
+    mockCurrentSongId = null;
+    mockPlaySongWithQueue.mockImplementationOnce(async () => {
+      throw new Error("この曲はピアノの音源しかなく、この端末ではピアノを再生できないため再生できません。");
+    });
+    try {
+      await render(<LyricsScreen />);
+      await fireEvent.press(await screen.findByTestId("lyrics-play-piano"));
+      await waitFor(() => {
+        expect(alert).toHaveBeenCalledWith("再生できません", expect.stringContaining("ピアノを再生できない"));
+      });
+    } finally {
+      alert.mockRestore();
+    }
   });
 
   it("hides the play buttons when this song is already in the player", async () => {

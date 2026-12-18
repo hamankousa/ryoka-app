@@ -74,7 +74,10 @@ jest.mock("../src/features/player/audioEngine", () => ({
   },
 }));
 
+// Like an iPhone: a piano-only song (MIDI) does not play here.
+let mockPianoPlays = true;
 jest.mock("../src/features/player/globalPlayer", () => ({
+  canPlayOnThisDevice: (song: { audio: { vocalMp3Url?: string } }) => Boolean(song.audio.vocalMp3Url) || mockPianoPlays,
   playSongWithQueue: mockPlaySongWithQueue,
   getGlobalPlayerState: () => ({ shuffleEnabled: mockShuffleEnabled }),
   toggleShuffleGlobal: () => {
@@ -113,6 +116,17 @@ jest.mock("../src/features/songs/loadSongs", () => ({
         lyrics: { htmlUrl: "https://example.com/lyrics.html" },
         score: { pdfUrl: "https://example.com/score.pdf" },
       },
+      {
+        id: "a001",
+        title: "ピアノだけの曲",
+        updatedAt: "2026-02-17T00:00:00Z",
+        audio: {
+          pianoMp3Url: "https://example.com/a001.midi",
+          defaultSource: "piano",
+        },
+        lyrics: { htmlUrl: "https://example.com/a001.html" },
+        score: {},
+      },
     ],
   })),
 }));
@@ -133,6 +147,44 @@ describe("playlist screens", () => {
     mockPlaylistListeners.clear();
     mockToggleShuffle.mockReset();
     mockShuffleEnabled = false;
+    mockPianoPlays = true;
+  });
+
+  it("starts 再生 and シャッフル from a song this device can play, past a piano-only song", async () => {
+    mockPianoPlays = false;
+    mockGetPlaylist.mockResolvedValue({
+      id: "pl-1",
+      name: "ピアノだけが先頭",
+      items: [
+        { songId: "a001", addedAt: "2026-02-20T00:00:00Z" },
+        { songId: "m45", addedAt: "2026-02-20T00:00:01Z" },
+      ],
+      createdAt: "2026-02-20T00:00:00Z",
+      updatedAt: "2026-02-20T00:00:00Z",
+    });
+
+    const PlaylistDetailScreen = require("../app/(tabs)/playlist/[playlistId]").default;
+    await render(<PlaylistDetailScreen />);
+    await waitFor(() => {
+      expect(screen.getByText("2曲目")).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByTestId("playlist-play-start"));
+    await fireEvent.press(screen.getByTestId("play-choice-vocal"));
+    await waitFor(() => {
+      expect(mockPlayPlaylistFromIndex).toHaveBeenCalledWith(expect.objectContaining({ id: "pl-1" }), 1, expect.any(Array), "vocal");
+    });
+
+    for (let i = 0; i < 5; i += 1) {
+      await fireEvent.press(screen.getByTestId("playlist-shuffle-start"));
+      await fireEvent.press(screen.getByTestId("play-choice-vocal"));
+    }
+    await waitFor(() => {
+      expect(mockPlayPlaylistFromIndex).toHaveBeenCalledTimes(6);
+    });
+    for (const call of mockPlayPlaylistFromIndex.mock.calls as unknown as [unknown, number][]) {
+      expect(call[1]).toBe(1);
+    }
   });
 
   it("creates/imports/deletes playlists on list screen", async () => {

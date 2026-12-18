@@ -36,7 +36,7 @@ export const PIANO_ONLY_UNPLAYABLE_MESSAGE = "この曲はピアノの音源し�
  * Whether this device can play something of the song: its sung track, or its piano part where
  * the piano plays (a piano-only song does not play on iPhone and in Expo Go).
  */
-function canPlayOnThisDevice(song: SongManifestItem) {
+export function canPlayOnThisDevice(song: SongManifestItem) {
   if (hasAudioSource(song, "vocal")) {
     return true;
   }

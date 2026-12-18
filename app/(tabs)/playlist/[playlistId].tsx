@@ -5,6 +5,7 @@ import { Text, TextInput } from "../../../src/ui/fonts/Text";
 
 import { getAvailableAudioSources, SongManifestItem } from "../../../src/domain/manifest";
 import { isSamePlaylistItem, Playlist, PlaylistItemRef } from "../../../src/domain/playlist";
+import * as globalPlayerModule from "../../../src/features/player/globalPlayer";
 import {
   getGlobalPlayerState,
   playSongWithQueue,
@@ -218,9 +219,14 @@ export default function PlaylistDetailScreen() {
     }
   };
 
-  // Start from a song that has a recording (songs without one are skipped by the player too).
+  // Start from a song this device can play: the player skips the others in the queue, but it
+  // refuses to start on one (a song without any recording, or a piano-only song where the piano
+  // does not play, such as on iPhone and in Expo Go).
+  const canPlayHere = (globalPlayerModule as Partial<typeof globalPlayerModule>).canPlayOnThisDevice;
   const hasAnyAudio = (song: SongManifestItem | undefined) =>
-    song !== undefined && getAvailableAudioSources(song).length > 0;
+    song !== undefined &&
+    getAvailableAudioSources(song).length > 0 &&
+    (canPlayHere ? canPlayHere(song) : true);
 
   const playAll = async (source: AudioSource) => {
     if (!playlist) {
