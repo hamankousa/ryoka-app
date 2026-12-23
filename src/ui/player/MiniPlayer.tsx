@@ -22,6 +22,7 @@ import { PlayRipple } from "../motion/PlayRipple";
 
 import { SPRING_DEFAULT, SPRING_SHEET, rubberband, shouldDismissByProjection } from "../../domain/appleMotion";
 import { ResolvedThemeMode } from "../../domain/appSettings";
+import { AudioSourceKind, TranscribedConfidence } from "../../domain/manifest";
 import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
 import { getThemePalette, ThemePalette } from "../../domain/themePalette";
 import { lyricsWebViewNavigationProps } from "../../features/lyrics/lyricsWebView";
@@ -84,9 +85,14 @@ type Props = {
   scorePages?: string[];
   /** Downloaded score PDF (phone app), shown instead of the images so it works offline. */
   scoreOfflinePdf?: string;
-  onSelectSource: (source: "vocal" | "piano") => void;
-  /** The sources the current song has; the other one is greyed out. Leave out for both. */
-  availableSources?: Array<"vocal" | "piano">;
+  onSelectSource: (source: AudioSourceKind) => void;
+  /**
+   * The sources the current song has; a missing 歌 or ピアノ is greyed out (leave out for both).
+   * With "transcribed" among them, the 楽譜｜耳コピ switch shows while the piano plays.
+   */
+  availableSources?: AudioSourceKind[];
+  /** How much of the singing the transcribed melody (耳コピ) could follow; shown with its note. */
+  transcribedConfidence?: TranscribedConfidence;
   isExpanded: boolean;
   onExpand: () => void;
   onCollapse: () => void;
@@ -239,8 +245,13 @@ function sourceDisplay(sourceLabel?: string) {
   if (!sourceLabel) {
     return "";
   }
+  if (sourceLabel.startsWith("Transcribed")) {
+    return "耳コピ";
+  }
   return sourceLabel.startsWith("Piano") ? "ピアノ" : "歌";
 }
+
+const CONFIDENCE_WORDS: Record<TranscribedConfidence, string> = { high: "高", medium: "中", low: "低" };
 
 export function MiniPlayer({
   songId,
@@ -274,6 +285,7 @@ export function MiniPlayer({
   scoreOfflinePdf,
   onSelectSource,
   availableSources,
+  transcribedConfidence,
   isExpanded,
   onExpand,
   onCollapse,
@@ -322,7 +334,11 @@ export function MiniPlayer({
   const tempoRatio = useMemo(() => tempoRateToRatio(tempoRate), [tempoRate]);
   tempoRatioRef.current = tempoRatio;
   const effectiveLoopMode = loopMode ?? (loopEnabled ? "track" : "off");
-  const isPiano = sourceLabel?.startsWith("Piano") ?? false;
+  // 耳コピ (the melody written down from the vocal) is a MIDI file played with the piano's
+  // sound: the 歌｜ピアノ switch stays on ピアノ, and 楽譜｜耳コピ below chooses which melody.
+  const isTranscribed = sourceLabel?.startsWith("Transcribed") ?? false;
+  const isPiano = isTranscribed || (sourceLabel?.startsWith("Piano") ?? false);
+  const showMelodySwitch = isPiano && (availableSources?.includes("transcribed") ?? false);
 
   const inlineLyricsHtml = useMemo(
     () =>
@@ -500,7 +516,7 @@ export function MiniPlayer({
   const backdrop = useMemo(() => buildNowPlayingBackdrop(songId), [songId]);
   const sheetPalette = useMemo(() => getThemePalette("dark"), []);
   const hasExtras = Boolean(
-    (midiNotes && midiNotes.length > 0) || canControlTempo || canControlTimbre || canControlOctave,
+    (midiNotes && midiNotes.length > 0) || canControlTempo || canControlTimbre || canControlOctave || showMelodySwitch,
   );
   // Fill the screen below the top bar; extra piano controls live below the fold.
   const mainHeight = Math.max(
@@ -927,6 +943,7 @@ export function MiniPlayer({
                   />
                   {(["vocal", "piano"] as const).map((source) => {
                     const selected = source === "piano" ? isPiano : !isPiano;
+                    // a song with only the transcribed melody still has no ピアノ of the score
                     const available = !availableSources || availableSources.includes(source);
                     const name = source === "vocal" ? "歌" : "ピアノ";
                     return (
@@ -969,6 +986,58 @@ export function MiniPlayer({
                 </View>
               ) : null}
             </View>
+
+            {showMelodySwitch ? (
+              <View style={[styles.settingsCard, { backgroundColor: NP.card }]} testID="mini-player-melody-card">
+                <View style={styles.settingHeader}>
+                  <Text style={[styles.settingLabel, { color: NP.text }]}>旋律</Text>
+                  <View style={[styles.sourceTrack, { backgroundColor: NP.chip }]} accessibilityRole="tablist">
+                    <SlidingThumb
+                      x={isTranscribed ? SOURCE_SEGMENT_WIDTH : 0}
+                      shown
+                      width={SOURCE_SEGMENT_WIDTH}
+                      color={NP.text}
+                      reduceMotion={reduceMotion}
+                    />
+                    {(["score", "transcribed"] as const).map((melody) => {
+                      const selected = melody === "transcribed" ? isTranscribed : !isTranscribed;
+                      const scoreMissing = melody === "score" && !availableSources?.includes("piano");
+                      return (
+                        <Tappable
+                          key={melody}
+                          testID={`mini-player-melody-${melody}`}
+                          accessibilityRole="tab"
+                          accessibilityLabel={
+                            melody === "score" ? "楽譜どおりの旋律で再生" : "歌から起こした旋律（耳コピ）で再生"
+                          }
+                          accessibilityState={{ selected, disabled: scoreMissing }}
+                          disabled={scoreMissing}
+                          style={[styles.sourceSegment, scoreMissing && styles.sourceUnavailable]}
+                          onPress={() => onSelectSource(melody === "score" ? "piano" : "transcribed")}
+                        >
+                          <IconifyIcon
+                            name={melody === "score" ? "score" : "musicNote"}
+                            size={15}
+                            color={selected ? backdrop.bottom : NP.text}
+                          />
+                          <Text style={[styles.sourceLabel, { color: selected ? backdrop.bottom : NP.text }]}>
+                            {melody === "score" ? "楽譜" : "耳コピ"}
+                          </Text>
+                        </Tappable>
+                      );
+                    })}
+                  </View>
+                </View>
+                <Text style={[styles.settingHint, { color: NP.sub }]} testID="mini-player-melody-note">
+                  {isTranscribed
+                    ? "歌の録音から機械が自動で起こした旋律です。歌われたとおりの調で、まちがいを含みます。"
+                    : "耳コピ: 歌の録音から機械が自動で起こした旋律（まちがいを含みます）。"}
+                  {isTranscribed && transcribedConfidence
+                    ? `確かさ: ${CONFIDENCE_WORDS[transcribedConfidence]}`
+                    : ""}
+                </Text>
+              </View>
+            ) : null}
 
             {midiNotes && midiNotes.length > 0 ? (
               <View style={styles.block}>

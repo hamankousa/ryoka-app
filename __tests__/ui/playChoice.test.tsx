@@ -75,4 +75,22 @@ describe("usePlayChoice", () => {
     const song = { ...base("m40"), audio: { vocalMp3Url: "v.mp3", pianoMp3Url: "p.mid", defaultSource: "vocal" as const } };
     expect(songPlayTarget(song)).toEqual({ title: "曲m40", songId: "m40", sources: ["vocal", "piano"] });
   });
+  it("offers the melody transcribed from the vocal (耳コピ) only for a song that has it", async () => {
+    const onChoose = jest.fn();
+    const song = {
+      ...base("m45"),
+      audio: { vocalMp3Url: "v.mp3", pianoMp3Url: "p.mid", transcribedMidiUrl: "t.midi", defaultSource: "vocal" as const },
+    };
+    await render(<Harness song={song} onChoose={onChoose} />);
+
+    expect(screen.getByText("歌の録音から機械が起こした旋律（まちがいを含みます）")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("play-choice-transcribed"));
+    expect(onChoose).toHaveBeenCalledWith("transcribed");
+  });
+
+  it("does not show 耳コピ for a song without it", async () => {
+    const song = { ...base("m40"), audio: { vocalMp3Url: "v.mp3", pianoMp3Url: "p.mid", defaultSource: "vocal" as const } };
+    await render(<Harness song={song} onChoose={jest.fn()} />);
+    expect(screen.queryByTestId("play-choice-transcribed")).toBeNull();
+  });
 });

@@ -37,7 +37,14 @@ const AudioSchema = z.object({
   pianoSizeBytes: SizeField.optional(),
   pianoSha256: Sha256Field.optional(),
   vocalAlternates: z.array(AlternateSchema).optional(),
-  defaultSource: z.enum(["vocal", "piano"]).optional(),
+  /** The melody a program wrote down from the vocal recording (a MIDI file; uncertain). */
+  transcribedMidiUrl: UrlField.optional(),
+  transcribedSizeBytes: SizeField.optional(),
+  transcribedSha256: Sha256Field.optional(),
+  /** A word this app does not know is read as "not said" (the song is kept). */
+  transcribedConfidence: z.enum(["high", "medium", "low"]).optional().catch(undefined),
+  /** A source this app does not know is read as "not said" (the song is kept). */
+  defaultSource: z.enum(["vocal", "piano"]).optional().catch(undefined),
   /** Oldest format: one recording used for both sources. */
   mp3Url: UrlField.optional(),
   /** Older formats: size and hash of the whole audio, read as the vocal file's. */
@@ -95,9 +102,21 @@ export type AudioAsset = {
     sizeBytes?: number;
     sha256?: string;
   }>;
-  /** Always one the song has, when it has any. */
+  /**
+   * The melody a program wrote down from the vocal recording, as a MIDI file. It follows what
+   * was sung, not the score, and has mistakes. Missing for most songs without a vocal recording
+   * and for recordings too rough to follow.
+   */
+  transcribedMidiUrl?: string;
+  transcribedSizeBytes?: number;
+  transcribedSha256?: string;
+  /** How much of the singing the program could follow. */
+  transcribedConfidence?: TranscribedConfidence;
+  /** Always one the song has, when it has any. Never the transcribed melody. */
   defaultSource: "vocal" | "piano";
 };
+
+export type TranscribedConfidence = "high" | "medium" | "low";
 
 export type SongManifestItem = {
   id: string;
@@ -247,6 +266,8 @@ function normalizeAudio(audio: z.infer<typeof AudioSchema> | undefined, baseUrl:
     return mp3Url ? [compact({ ...alternate, mp3Url })] : [];
   });
 
+  const transcribedUrl = resolve(source.transcribedMidiUrl);
+
   const available = { vocal: Boolean(vocalUrl), piano: Boolean(pianoUrl) };
   const wanted = source.defaultSource ?? "vocal";
   const defaultSource = available[wanted] ? wanted : available.vocal ? "vocal" : available.piano ? "piano" : wanted;
@@ -259,6 +280,10 @@ function normalizeAudio(audio: z.infer<typeof AudioSchema> | undefined, baseUrl:
     pianoSizeBytes: pianoUrl ? pianoSizeBytes : undefined,
     pianoSha256: pianoUrl ? pianoSha256 : undefined,
     vocalAlternates: vocalAlternates.length > 0 ? vocalAlternates : undefined,
+    transcribedMidiUrl: transcribedUrl ?? undefined,
+    transcribedSizeBytes: transcribedUrl ? source.transcribedSizeBytes : undefined,
+    transcribedSha256: transcribedUrl ? source.transcribedSha256 : undefined,
+    transcribedConfidence: transcribedUrl ? source.transcribedConfidence : undefined,
     defaultSource,
   });
 }
@@ -342,16 +367,34 @@ export function parseManifest(input: unknown, baseUrl: string): Manifest {
   return { version: envelope.data.version, songs };
 }
 
-export type AudioSourceKind = "vocal" | "piano";
+/**
+ * What a song can be played from: the vocal recording, the piano part (the score as a MIDI
+ * file), or the melody a program wrote down from the vocal recording (a MIDI file; uncertain).
+ */
+export type AudioSourceKind = "vocal" | "piano" | "transcribed";
 
-/** Whether the song has a recording for this source (vocal recording, or piano part). */
+export const AUDIO_SOURCE_KINDS = ["vocal", "piano", "transcribed"] as const;
+
+/** The file of this source, or undefined when the song has none. */
+export function getAudioSourceUrl(song: SongManifestItem, source: AudioSourceKind): string | undefined {
+  switch (source) {
+    case "vocal":
+      return song.audio.vocalMp3Url;
+    case "piano":
+      return song.audio.pianoMp3Url;
+    case "transcribed":
+      return song.audio.transcribedMidiUrl;
+  }
+}
+
+/** Whether the song has a recording for this source. */
 export function hasAudioSource(song: SongManifestItem, source: AudioSourceKind) {
-  return Boolean(source === "piano" ? song.audio.pianoMp3Url : song.audio.vocalMp3Url);
+  return Boolean(getAudioSourceUrl(song, source));
 }
 
 /** The sources the song can play, vocal first. Empty when it has no recording at all. */
 export function getAvailableAudioSources(song: SongManifestItem): AudioSourceKind[] {
-  return (["vocal", "piano"] as const).filter((source) => hasAudioSource(song, source));
+  return AUDIO_SOURCE_KINDS.filter((source) => hasAudioSource(song, source));
 }
 
 /** Whether the song has a score to show (the PDF, or its page images). */

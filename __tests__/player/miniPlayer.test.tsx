@@ -368,4 +368,61 @@ describe("MiniPlayer", () => {
     await fireEvent.press(screen.getByTestId("drum-option-off"));
     expect(onDrumModeChange).toHaveBeenCalledWith("off");
   });
+  describe("the melody transcribed from the vocal recording (耳コピ)", () => {
+    const all = ["vocal", "piano", "transcribed"] as const;
+
+    it("offers 楽譜 / 耳コピ below the fold while the piano plays, for songs that have it", async () => {
+      const props = baseProps();
+      await renderPlayer(<MiniPlayer {...props} sourceLabel="Piano" isExpanded availableSources={[...all]} />);
+
+      expect(screen.getByTestId("mini-player-melody-score").props.accessibilityState).toEqual(
+        expect.objectContaining({ selected: true }),
+      );
+      await fireEvent.press(screen.getByTestId("mini-player-melody-transcribed"));
+      expect(props.onSelectSource).toHaveBeenCalledWith("transcribed");
+    });
+
+    it("says what it is and how sure it is while it plays, and goes back to the score's piano", async () => {
+      const props = baseProps();
+      await renderPlayer(
+        <MiniPlayer
+          {...props}
+          sourceLabel="Transcribed"
+          isExpanded
+          availableSources={[...all]}
+          transcribedConfidence="low"
+        />,
+      );
+
+      expect(screen.getByText("耳コピで再生 · 明治四十五年寮歌")).toBeTruthy();
+      expect(screen.getByTestId("mini-player-melody-note").props.children.join("")).toContain("まちがいを含みます");
+      expect(screen.getByTestId("mini-player-melody-note").props.children.join("")).toContain("低");
+      // it is the piano's sound: the 歌｜ピアノ switch stays on ピアノ
+      expect(screen.getByTestId("mini-player-source-piano").props.accessibilityState).toEqual(
+        expect.objectContaining({ selected: true }),
+      );
+      await fireEvent.press(screen.getByTestId("mini-player-melody-score"));
+      expect(props.onSelectSource).toHaveBeenCalledWith("piano");
+    });
+
+    it("is not offered for songs without it, nor while the vocal plays", async () => {
+      const props = baseProps();
+      const { rerender } = await renderPlayer(
+        <MiniPlayer {...props} sourceLabel="Piano" isExpanded availableSources={["vocal", "piano"]} />,
+      );
+      expect(screen.queryByTestId("mini-player-melody-transcribed")).toBeNull();
+
+      await rerender(
+        <SafeAreaProvider
+          initialMetrics={{
+            frame: { x: 0, y: 0, width: 390, height: 844 },
+            insets: { top: 44, right: 0, bottom: 34, left: 0 },
+          }}
+        >
+          <MiniPlayer {...props} sourceLabel="Vocal" isExpanded availableSources={[...all]} />
+        </SafeAreaProvider>,
+      );
+      expect(screen.queryByTestId("mini-player-melody-transcribed")).toBeNull();
+    });
+  });
 });

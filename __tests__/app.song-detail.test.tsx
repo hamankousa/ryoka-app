@@ -156,6 +156,43 @@ describe("SongDetailScreen", () => {
     await waitFor(() => expect(playSongWithQueue).toHaveBeenCalledTimes(1));
   });
 
+  it("offers 耳コピで再生 for a song that has the transcribed melody, and not for others", async () => {
+    const { loadSongs } = require("../src/features/songs/loadSongs");
+    const { playSongWithQueue } = require("../src/features/player/globalPlayer");
+    const SongDetailScreen = require("../app/(tabs)/song/[songId]").default;
+
+    const first = await render(<SongDetailScreen />);
+    await screen.findByText("都ぞ弥生");
+    expect(screen.queryByTestId("song-detail-play-transcribed")).toBeNull();
+    await first.unmount();
+
+    playSongWithQueue.mockClear();
+    loadSongs.mockResolvedValueOnce({
+      version: "1",
+      songs: [
+        {
+          id: "m45",
+          title: "都ぞ弥生",
+          updatedAt: "2026-02-17T00:00:00Z",
+          audio: {
+            vocalMp3Url: "https://example.com/vocal.mp3",
+            pianoMp3Url: "https://example.com/piano.midi",
+            transcribedMidiUrl: "https://example.com/transcribed.midi",
+            defaultSource: "vocal",
+          },
+          lyrics: { htmlUrl: "https://example.com/lyrics.html" },
+          score: {},
+        },
+      ],
+    });
+    await render(<SongDetailScreen />);
+    await screen.findByText("都ぞ弥生");
+
+    await fireEvent.press(await screen.findByTestId("song-detail-play-transcribed"));
+    await waitFor(() => expect(playSongWithQueue).toHaveBeenCalledTimes(1));
+    expect(playSongWithQueue.mock.calls[0][2]).toBe("transcribed");
+  });
+
   it("asks before deleting the saved song, in Japanese", async () => {
     const SongDetailScreen = require("../app/(tabs)/song/[songId]").default;
     const { downloadService } = require("../src/features/download/downloadService");

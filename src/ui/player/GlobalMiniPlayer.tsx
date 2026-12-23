@@ -184,6 +184,7 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
           void selectSourceGlobal(source);
         }}
         availableSources={playerState.currentSong ? getAvailableAudioSources(playerState.currentSong) : undefined}
+        transcribedConfidence={playerState.currentSong?.audio.transcribedConfidence}
         drumMode={playbackSnapshot.drumMode}
         hasDrums={playbackSnapshot.hasDrums}
         canControlDrums={playbackSnapshot.canControlDrums}

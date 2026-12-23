@@ -29,6 +29,13 @@ type GlobalPlayerState = {
 
 export const PIANO_UNAVAILABLE_NOTICE = "この端末ではピアノを再生できないため、歌を流しています。";
 export const PIANO_FAILED_NOTICE = "ピアノを再生できなかったため、歌を流しています。";
+export const TRANSCRIBED_UNAVAILABLE_NOTICE = "この端末では耳コピを再生できないため、歌を流しています。";
+export const TRANSCRIBED_FAILED_NOTICE = "耳コピを再生できなかったため、歌を流しています。";
+
+/** The name of each source as the player state carries it (the player screen reads it). */
+const SOURCE_LABELS: Record<AudioSource, string> = { vocal: "Vocal", piano: "Piano", transcribed: "Transcribed" };
+/** Shown as the artist in the phone's own player when the song has no year. */
+const SOURCE_NAMES: Record<AudioSource, string> = { vocal: "歌", piano: "ピアノ", transcribed: "耳コピ" };
 /** A song with only the piano part, chosen on a phone that cannot play the piano. */
 export const PIANO_ONLY_UNPLAYABLE_MESSAGE = "この曲はピアノの音源しかなく、この端末ではピアノを再生できないため再生できません。";
 
@@ -98,7 +105,7 @@ function syncStateFromStore() {
     ...state,
     currentSong: store.currentSong ?? null,
     source: store.source,
-    sourceLabel: store.source === "piano" ? "Piano" : "Vocal",
+    sourceLabel: SOURCE_LABELS[store.source],
     queue: store.queue,
     queueIndex: store.currentIndex,
   };
@@ -158,26 +165,31 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
   let lastError: unknown;
   for (const [index, uri] of candidates.entries()) {
     try {
-      // only the first candidate is the piano; the next one is the sung track instead of it
-      const playsPiano = source === "piano" && index === 0;
+      // only the first candidate is the MIDI file (piano part or transcribed melody); the next
+      // one is the sung track instead of it
+      const playsMidi = source !== "vocal" && index === 0;
       await audioEngine.play(uri, {
         title: store.currentSong.title,
-        artist: store.currentSong.yearLabel ?? (playsPiano ? "ピアノ" : "歌"),
+        artist: store.currentSong.yearLabel ?? SOURCE_NAMES[playsMidi ? source : "vocal"],
       });
       if (generation !== playGeneration) {
         return;
       }
       let notice: string | undefined;
-      if (index > 0 && source === "piano") {
-        // The piano could not play (no piano player on iPhone and in Expo Go) and the sung
-        // track plays instead: show that, rather than "ピアノ" over the singing.
+      if (index > 0 && source !== "vocal") {
+        // The MIDI file could not play (no MIDI player on iPhone and in Expo Go) and the sung
+        // track plays instead: show that, rather than "ピアノ" or "耳コピ" over the singing.
         playerStore.setSource("vocal");
         const unsupported = lastError instanceof Error && lastError.message === NATIVE_MIDI_UNSUPPORTED_MESSAGE;
         if (unsupported) {
-          // this phone cannot play the piano at all: the next songs are chosen as sung ones
+          // this phone cannot play MIDI at all: the next songs are chosen as sung ones
           preferredSource = "vocal";
         }
-        notice = unsupported ? PIANO_UNAVAILABLE_NOTICE : PIANO_FAILED_NOTICE;
+        if (source === "transcribed") {
+          notice = unsupported ? TRANSCRIBED_UNAVAILABLE_NOTICE : TRANSCRIBED_FAILED_NOTICE;
+        } else {
+          notice = unsupported ? PIANO_UNAVAILABLE_NOTICE : PIANO_FAILED_NOTICE;
+        }
       }
       state = { ...state, notice };
       syncStateFromStore();

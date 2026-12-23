@@ -83,5 +83,15 @@ describe("SongActionSheet", () => {
     await fireEvent.press(screen.getByTestId("song-action-play-piano"));
     expect(onPlay).toHaveBeenCalledWith(pianoOnly, "piano");
   });
+  it("offers 耳コピで再生 only for a song that has the transcribed melody", async () => {
+    const onPlay = jest.fn();
+    const withTranscribed = { ...song, audio: { ...song.audio, transcribedMidiUrl: "https://example.com/t.midi" } };
+    const { rerender } = await render(<SongActionSheet song={song} onClose={jest.fn()} onPlay={onPlay} />);
+    expect(screen.queryByTestId("song-action-play-transcribed")).toBeNull();
+
+    await rerender(<SongActionSheet song={withTranscribed} onClose={jest.fn()} onPlay={onPlay} />);
+    await fireEvent.press(screen.getByTestId("song-action-play-transcribed"));
+    expect(onPlay).toHaveBeenCalledWith(withTranscribed, "transcribed");
+  });
 });
 

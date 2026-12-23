@@ -20,6 +20,7 @@ type Target = {
 };
 type Pending = Target & { onChoose: (source: AudioSource) => void };
 
+/** The two big buttons. 耳コピ (the transcribed melody) is a smaller row below, for songs that have it. */
 const CHOICES: Array<{ source: AudioSource; label: string; hint: string; icon: "sourceVocal" | "sourcePiano" }> = [
   { source: "vocal", label: "歌", hint: "歌声入りで聴く", icon: "sourceVocal" },
   { source: "piano", label: "ピアノ", hint: "伴奏に合わせて歌う", icon: "sourcePiano" },
@@ -31,7 +32,7 @@ export function songPlayTarget(song: SongManifestItem): Target {
 }
 
 /**
- * Asks "歌 or ピアノ?" every time a song is started from a list.
+ * Asks "歌 or ピアノ?" (or 耳コピ, when the song has it) every time a song is started from a list.
  * Usage: `const playChoice = usePlayChoice();` then `playChoice.ask(songPlayTarget(song), (source) => play(source))`
  * and render `{playChoice.sheet}` once in the screen.
  */
@@ -111,6 +112,23 @@ function PlayChoiceSheet({
           );
         })}
       </View>
+      {sources?.includes("transcribed") ? (
+        <Tappable
+          testID="play-choice-transcribed"
+          accessibilityLabel="耳コピで再生。歌の録音から機械が起こした旋律で、まちがいを含みます"
+          feedback="scale"
+          style={[styles.extra, { backgroundColor: palette.surfaceBackground }]}
+          onPress={() => onChoose("transcribed")}
+        >
+          <IconifyIcon name="musicNote" size={22} color={palette.accent} />
+          <View style={styles.extraText}>
+            <Text style={[styles.extraLabel, { color: palette.textPrimary }]}>耳コピ</Text>
+            <Text style={[styles.hint, styles.extraHint, { color: palette.textSecondary }]}>
+              歌の録音から機械が起こした旋律（まちがいを含みます）
+            </Text>
+          </View>
+        </Tappable>
+      ) : null}
     </ActionSheet>
   );
 }
@@ -137,6 +155,27 @@ const styles = StyleSheet.create({
   },
   unavailable: {
     opacity: 0.45,
+  },
+  extra: {
+    alignItems: "center",
+    borderRadius: 18,
+    flexDirection: "row",
+    gap: 12,
+    marginHorizontal: PAGE_INSET - 8,
+    marginTop: 12,
+    minHeight: 56,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  extraText: {
+    flex: 1,
+    gap: 2,
+  },
+  extraLabel: {
+    ...type.headline,
+  },
+  extraHint: {
+    textAlign: "left",
   },
   hint: {
     ...type.footnote,

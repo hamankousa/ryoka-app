@@ -181,6 +181,19 @@ export function SongActionSheet({
         onPress: () => onPlay(song, "piano"),
         ...(hasAudioSource(song, "piano") ? {} : { disabled: true, detail: "ありません" }),
       },
+      // 耳コピ (the melody a program wrote down from the vocal) only shows for songs that have it.
+      ...(hasAudioSource(song, "transcribed")
+        ? [
+            {
+              key: "transcribed",
+              label: "耳コピで再生",
+              icon: "musicNote" as const,
+              testID: "song-action-play-transcribed",
+              detail: "歌から自動",
+              onPress: () => onPlay(song, "transcribed"),
+            },
+          ]
+        : []),
     ],
     [
       { key: "lyrics", label: "歌詞を見る", icon: "lyrics", testID: "song-action-lyrics", onPress: () => go(`/lyrics/${song.id}`) },

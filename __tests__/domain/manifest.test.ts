@@ -291,3 +291,68 @@ describe("resolveContentUrl", () => {
   });
 });
 
+
+describe("parseManifest (the melody transcribed from the vocal recording)", () => {
+  const withTranscribed = (extra: Record<string, unknown> = {}) =>
+    v2Song("m45", {
+      audio: {
+        ...v2Song("m45").audio,
+        transcribedMidiUrl: "audio/transcribed/m45.midi",
+        transcribedSizeBytes: 15,
+        transcribedSha256: HASH("9"),
+        transcribedConfidence: "medium",
+        ...extra,
+      },
+    });
+
+  it("reads its URL, size, hash and how sure it is", () => {
+    const [song] = parseManifest({ version: "2026-12-23", songs: [withTranscribed()] }, BASE).songs;
+    expect(song.audio).toEqual(
+      expect.objectContaining({
+        transcribedMidiUrl: `${BASE}audio/transcribed/m45.midi`,
+        transcribedSizeBytes: 15,
+        transcribedSha256: HASH("9"),
+        transcribedConfidence: "medium",
+      })
+    );
+    expect(hasAudioSource(song, "transcribed")).toBe(true);
+    expect(getAvailableAudioSources(song)).toEqual(["vocal", "piano", "transcribed"]);
+  });
+
+  it("is a source of its own: a song without it has only the other two", () => {
+    const [song] = parseManifest({ version: "2026-12-23", songs: [v2Song("m40")] }, BASE).songs;
+    expect(song.audio.transcribedMidiUrl).toBeUndefined();
+    expect(hasAudioSource(song, "transcribed")).toBe(false);
+    expect(getAvailableAudioSources(song)).toEqual(["vocal", "piano"]);
+  });
+
+  it("is never the source a song starts with", () => {
+    const [song] = parseManifest(
+      { version: "2026-12-23", songs: [withTranscribed({ defaultSource: "transcribed" })] },
+      BASE
+    ).songs;
+    // an unknown default source does not lose the song, and the uncertain melody is not the default
+    expect(song).toBeDefined();
+    expect(song.audio.defaultSource).toBe("vocal");
+  });
+
+  it("drops only the melody when it points away from the content host", () => {
+    const [song] = parseManifest(
+      { version: "2026-12-23", songs: [withTranscribed({ transcribedMidiUrl: "https://evil.com/x.midi" })] },
+      BASE
+    ).songs;
+    expect(song.audio.transcribedMidiUrl).toBeUndefined();
+    expect(song.audio.transcribedSizeBytes).toBeUndefined();
+    expect(song.audio.transcribedConfidence).toBeUndefined();
+    expect(song.audio.vocalMp3Url).toBe(`${BASE}audio/vocal/m45.mp3`);
+  });
+
+  it("keeps the song when the list says how sure it is in a word this app does not know", () => {
+    const [song] = parseManifest(
+      { version: "2026-12-23", songs: [withTranscribed({ transcribedConfidence: "very-high" })] },
+      BASE
+    ).songs;
+    expect(song.audio.transcribedMidiUrl).toBe(`${BASE}audio/transcribed/m45.midi`);
+    expect(song.audio.transcribedConfidence).toBeUndefined();
+  });
+});

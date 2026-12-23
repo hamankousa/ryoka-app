@@ -282,6 +282,16 @@ export default function SongDetailScreen() {
       ) : null}
 
       <GroupedSection separatorInset={ICON_ROW_SEPARATOR_INSET}>
+        {hasAudioSource(song, "transcribed") ? (
+          <ListRow
+            title="耳コピで再生"
+            subtitle="歌の録音から機械が起こした旋律（まちがいを含みます）"
+            subtitleLines={2}
+            icon="musicNote"
+            testID="song-detail-play-transcribed"
+            onPress={() => void playSong(song, "transcribed")}
+          />
+        ) : null}
         <ListRow
           title="歌詞を見る"
           icon="lyrics"

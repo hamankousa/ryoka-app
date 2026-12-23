@@ -161,3 +161,62 @@ describe("songs without a vocal or piano part", () => {
     ]);
   });
 });
+
+describe("the melody transcribed from the vocal recording", () => {
+  const withTranscribed = (id: string): SongManifestItem => ({
+    ...song(id),
+    audio: {
+      vocalMp3Url: `https://example.com/vocal/${id}.mp3`,
+      pianoMp3Url: `https://example.com/piano/${id}.midi`,
+      transcribedMidiUrl: `https://example.com/transcribed/${id}.midi`,
+      defaultSource: "vocal",
+    },
+  });
+
+  it("plays when the listener chose it and the song has it", () => {
+    expect(resolveAudioSource(withTranscribed("m45"), "transcribed")).toBe("transcribed");
+  });
+
+  it("gives way to the piano part, then to the vocal, on a song without it", () => {
+    expect(resolveAudioSource(song("m46"), "transcribed")).toBe("piano");
+    const vocalOnly: SongManifestItem = {
+      ...song("s10"),
+      audio: { vocalMp3Url: "https://example.com/vocal/s10.mp3", defaultSource: "vocal" },
+    };
+    expect(resolveAudioSource(vocalOnly, "transcribed")).toBe("vocal");
+  });
+
+  it("never stands in for the vocal or the piano part while the song has the other one", () => {
+    const noPiano: SongManifestItem = {
+      ...withTranscribed("s11"),
+      audio: {
+        vocalMp3Url: "https://example.com/vocal/s11.mp3",
+        transcribedMidiUrl: "https://example.com/transcribed/s11.midi",
+        defaultSource: "vocal",
+      },
+    };
+    expect(resolveAudioSource(noPiano, "piano")).toBe("vocal");
+  });
+
+  it("is always played from the content host (it is not among the saved files)", () => {
+    const current = withTranscribed("m45");
+    const offline = {
+      songId: "m45",
+      vocalPath: "file:///offline/audio/vocal/m45.mp3",
+      pianoPath: "file:///offline/audio/piano/m45.midi",
+    };
+    expect(getPreferredAudioUrl(current, offline, "transcribed")).toBe("https://example.com/transcribed/m45.midi");
+    expect(getPreferredAudioUrl(song("m46"), offline, "transcribed")).toBeUndefined();
+  });
+
+  it("falls back to the vocal on phones when the MIDI player fails, as the piano part does", () => {
+    const current = withTranscribed("m45");
+    expect(getPlayableAudioCandidates(current, undefined, "transcribed", { platformOs: "android" })).toEqual([
+      "https://example.com/transcribed/m45.midi",
+      "https://example.com/vocal/m45.mp3",
+    ]);
+    expect(getPlayableAudioCandidates(current, undefined, "transcribed", { platformOs: "web" })).toEqual([
+      "https://example.com/transcribed/m45.midi",
+    ]);
+  });
+});

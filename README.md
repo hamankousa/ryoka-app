@@ -30,6 +30,7 @@ Expo + TypeScript + expo-router で作る、iOS / Android / Web 対応アプリ�
 - オフライン保存済み曲は再生/歌詞/楽譜でローカルファイル優先
 - MIDI再生は `Web: web-midi`（ブラウザで音を合成）/ `Android: native-midi`（端末の内蔵MIDI音源、`modules/ryoka-midi`）。iPhone と Expo Go は歌の音声に切り替わる
 - Expo Go で MIDI(Piano) が非対応の場合は Vocal にフォールバック
+- 耳コピ（歌の録音から機械が起こした旋律の MIDI）がある曲は、ピアノで再生中に「旋律: 楽譜｜耳コピ」を切り替えられる。まちがいを含む旨と確かさを表示し、端末には保存しない
 
 ## クイックスタート
 

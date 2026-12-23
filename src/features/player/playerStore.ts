@@ -1,7 +1,18 @@
-import { hasAudioSource, SongManifestItem } from "../../domain/manifest";
+import { AudioSourceKind, getAudioSourceUrl, hasAudioSource, SongManifestItem } from "../../domain/manifest";
 import { isMidiUrl } from "./audioSource";
 
-export type AudioSource = "vocal" | "piano";
+/** 歌 (vocal), ピアノ (piano: the score as MIDI) or 耳コピ (transcribed: the melody written down from the vocal). */
+export type AudioSource = AudioSourceKind;
+
+/**
+ * What to play instead when the song does not have the source asked for, in order. The
+ * transcribed melody is uncertain, so it only stands in when the song has nothing else.
+ */
+const FALLBACK_SOURCES: Record<AudioSource, AudioSource[]> = {
+  vocal: ["piano", "transcribed"],
+  piano: ["vocal", "transcribed"],
+  transcribed: ["piano", "vocal"],
+};
 
 /** Shown when a song has neither a vocal recording nor a piano part. */
 export const NO_AUDIO_MESSAGE = "この曲には音源（歌・ピアノ）がありません。";
@@ -26,20 +37,20 @@ export type PlayableAudioUrlOptions = {
 };
 
 /**
- * The source to play: the one asked for when the song has it, else the other one, else null
- * (the song has no recording at all).
+ * The source to play: the one asked for when the song has it, else the next best one it has
+ * (see FALLBACK_SOURCES), else null (the song has no recording at all).
  */
 export function resolveAudioSource(song: SongManifestItem, requested: AudioSource): AudioSource | null {
   if (hasAudioSource(song, requested)) {
     return requested;
   }
-  const other: AudioSource = requested === "piano" ? "vocal" : "piano";
-  return hasAudioSource(song, other) ? other : null;
+  return FALLBACK_SOURCES[requested].find((source) => hasAudioSource(song, source)) ?? null;
 }
 
 /**
  * Where to play this source from: the saved copy when there is one, else online. Undefined when
  * the song has no such source (a saved file of a part the list no longer has is not used).
+ * The transcribed melody is not among the saved files: it always plays from the content host.
  */
 export function getPreferredAudioUrl(
   song: SongManifestItem,
@@ -58,7 +69,7 @@ export function getPreferredAudioUrl(
     }
   }
 
-  return source === "piano" ? song.audio.pianoMp3Url : song.audio.vocalMp3Url;
+  return getAudioSourceUrl(song, source);
 }
 
 export function getPlayableAudioUrl(
@@ -72,8 +83,8 @@ export function getPlayableAudioUrl(
 
 /**
  * The URLs to try in order for this source. Empty when the song does not have it: pick another
- * source first (resolveAudioSource). On phones a piano (MIDI) part that fails falls back to the
- * vocal recording, when the song has one.
+ * source first (resolveAudioSource). On phones a MIDI file (the piano part, or the transcribed
+ * melody) that fails falls back to the vocal recording, when the song has one.
  */
 export function getPlayableAudioCandidates(
   song: SongManifestItem,
@@ -85,7 +96,7 @@ export function getPlayableAudioCandidates(
   if (!preferred) {
     return [];
   }
-  if (source !== "piano" || !isMidiUrl(preferred)) {
+  if (source === "vocal" || !isMidiUrl(preferred)) {
     return [preferred];
   }
 

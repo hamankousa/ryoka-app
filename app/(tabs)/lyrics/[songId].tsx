@@ -224,7 +224,11 @@ export default function LyricsScreen() {
   // Only the sources the song has; no bar for a song without any recording, nor for a piano-only
   // song where the piano does not play (iPhone, Expo Go).
   const canPlayHere = (globalPlayer as Partial<typeof globalPlayer>).canPlayOnThisDevice;
-  const playSources = song && (!canPlayHere || canPlayHere(song)) ? getAvailableAudioSources(song) : [];
+  // 歌 and ピアノ only: the transcribed melody (耳コピ) is chosen from the song's menu or the player.
+  const playSources =
+    song && (!canPlayHere || canPlayHere(song))
+      ? getAvailableAudioSources(song).filter((source): source is "vocal" | "piano" => source !== "transcribed")
+      : [];
   const playBar =
     song && currentSongId !== song.id && playSources.length > 0 ? (
       <View pointerEvents="box-none" style={[styles.playBarWrap, { bottom: bottomInset + 10 }]}>

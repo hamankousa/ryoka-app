@@ -5,6 +5,7 @@
 ## 1. 目的
 
 - 寮歌の `音源（vocal mp3 / piano midi）` `歌詞（html）` `楽譜（pdf）` を再生・閲覧できる
+- 歌の録音がある曲の一部には、録音から機械が起こした旋律 `耳コピ（transcribed midi）` も付く。まちがいを含むので、画面に必ずその旨と確かさを出す。端末には保存しない（判断は `docs/decision-log.md` の 2026-12-23）
 - 曲一覧（`manifest.v2.json`。ryoka-content の `rebuild-manifest.js` で作る）の更新で、アプリ更新なしに曲データを反映できる
 - iOS/Android は曲単位のオフライン保存 + 一括保存に対応する
 
