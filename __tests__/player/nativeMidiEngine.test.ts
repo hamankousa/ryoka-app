@@ -125,6 +125,28 @@ describe("native MIDI engine", () => {
     expect(snapshot.midiNotes).toEqual([{ noteNumber: 60, startSec: 0, endSec: 2 }]);
   });
 
+  it("lets go of the previous song's notes as soon as another song is asked for", async () => {
+    const { engine, readBytes } = setup();
+    await engine.play("https://example.com/a.midi");
+    expect(engine.getSnapshot().midiNotes).toHaveLength(1);
+
+    let arrive: () => void = () => {};
+    readBytes.mockImplementationOnce(
+      () =>
+        new Promise<ReturnType<typeof songBytes>>((resolve) => {
+          arrive = () => resolve(songBytes());
+        }),
+    );
+    const playing = engine.play("https://example.com/b.midi");
+    await Promise.resolve();
+
+    // while the next song downloads (and if it never arrives), the screen must not show the old one
+    expect(engine.getSnapshot().midiNotes).toBeUndefined();
+    arrive();
+    await playing;
+    expect(engine.getSnapshot().midiNotes).toHaveLength(1);
+  });
+
   it("advances the position with the clock, faster at a higher tempo", async () => {
     const { engine, advance } = setup();
     await engine.play("https://example.com/a.midi");

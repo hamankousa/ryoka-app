@@ -342,7 +342,11 @@ export function MiniPlayer({
     [hasGuide, hasScore],
   );
   const readingSegmentWidth = readingKinds.length > 2 ? READING_SEGMENT_WIDTH_OF_THREE : READING_SEGMENT_WIDTH;
-  /** The reading panel to come back to from the queue: the last one chosen, if this song has it. */
+  /**
+   * Where the switch's thumb rests while the queue is open: the last panel chosen, if this song
+   * has it. (Coming back from the queue sets the last one chosen itself, so that a choice this
+   * song lacks for now, 音程 while the singing plays, is there again once it can be shown.)
+   */
   const readingPanel: ReadingPanel = readingKinds.includes(lastReadingPanel) ? lastReadingPanel : "lyrics";
   /** What the big area shows now: a choice this song does not have falls back to the lyrics. */
   const shownPanel: ReadingPanel | "queue" =
@@ -710,7 +714,7 @@ export function MiniPlayer({
                   accessibilityLabel={panel === "queue" ? "歌詞の表示に戻る" : `${title ?? ""}`}
                   disabled={panel !== "queue"}
                   style={styles.nowTexts}
-                  onPress={() => setPanel(readingPanel)}
+                  onPress={() => setPanel(lastReadingPanel)}
                 >
                   <Text numberOfLines={1} style={[styles.nowTitle, { color: NP.text }]}>
                     {title ?? ""}
@@ -729,7 +733,7 @@ export function MiniPlayer({
                     accessibilityRole="tablist"
                   >
                     <SlidingThumb
-                      x={readingKinds.indexOf(readingPanel) * readingSegmentWidth}
+                      x={readingKinds.indexOf(shownPanel === "queue" ? readingPanel : shownPanel) * readingSegmentWidth}
                       shown={panel !== "queue"}
                       width={readingSegmentWidth}
                       color={NP.text}
@@ -1019,7 +1023,7 @@ export function MiniPlayer({
                   icon="playlist"
                   label="次に再生"
                   active={panel === "queue"}
-                  onPress={() => setPanel(panel === "queue" ? readingPanel : "queue")}
+                  onPress={() => setPanel(panel === "queue" ? lastReadingPanel : "queue")}
                 />
               </View>
               {hasExtras ? (

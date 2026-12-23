@@ -360,6 +360,11 @@ export function createNativeMidiEngine({
         // shown in the notification that keeps the piano playing in the background
         void enqueue(() => bridge.setNowPlaying!(info.title, info.artist ?? "")).catch(() => undefined);
       }
+      if (snapshot.midiNotes && snapshot.uri !== uri) {
+        // the notes on screen belong to the song before: gone at once, like its sound
+        snapshot = { ...snapshot, midiNotes: undefined };
+        emit();
+      }
       if (source && snapshot.isPlaying) {
         // the song that is playing stops right away; the new one starts once it has been read
         stopTicker();

@@ -1,7 +1,10 @@
 import fs from "fs";
 import path from "path";
 
+import { parseMidi } from "midi-file";
+
 import { MAX_PHRASE_CHARS, buildLyricPhrases, joinSyllables } from "../../src/domain/lyricPhrases";
+import { cleanLyricSyllable, decodeMidiText } from "../../src/domain/midiLyrics";
 import { sungNotesOnly, toPitchGuideNotes } from "../../src/domain/midiPitchGuide";
 import { buildMidiSchedule } from "../../src/features/player/midiParser";
 
@@ -43,10 +46,28 @@ const transcribed = midiFiles("audio/transcribed");
         expect({ name, line, fits: chars <= MAX_PHRASE_CHARS }).toEqual({ name, line, fits: true });
         expect(phrase.endSec).toBeGreaterThan(phrase.startSec);
       }
+      // every syllable written in the file is shown: none is lost between the file and the lines
+      const written = (parseMidi(Buffer.from(fs.readFileSync(file))).tracks as unknown as Array<Array<{ type: string; text?: string }>>)
+        .map((track) => track.filter((event) => event.type === "lyrics").map((event) => cleanLyricSyllable(decodeMidiText(event.text ?? ""))).join(""))
+        .filter((text) => text.length > 0);
+      const shown = phrases.map((phrase) => phrase.syllables.map((syllable) => syllable.text).join("")).join("");
+      // (a second track of the same length is another verse under the same notes, and is not shown)
+      expect({ name, shownLength: shown.length >= written[0].length }).toEqual({ name, shownLength: true });
       for (let index = 1; index < phrases.length; index += 1) {
         expect(phrases[index].startSec).toBeGreaterThanOrEqual(phrases[index - 1].startSec);
       }
     }
+  });
+
+  it("shows the refrain of 永遠の幸, whose words are on a track of their own", () => {
+    const file = scores.find((path_) => path.basename(path_) === "a000.midi");
+    if (!file) {
+      return;
+    }
+    const notes = toPitchGuideNotes(buildMidiSchedule(new Uint8Array(fs.readFileSync(file))).notes);
+    const lines = buildLyricPhrases(sungNotesOnly(notes)).map((phrase) => joinSyllables(phrase.syllables));
+
+    expect(lines.join("")).toContain("いざいざいざ");
   });
 
   it("finds no words in the melodies transcribed from the recordings", () => {

@@ -44,6 +44,11 @@ const NEVER_FIRST = "んンーっッゃゅょャュョぁぃぅぇぉァィゥ�
 const PARTICLES = "のにをはがてでともへ";
 /** How long a finished phrase stays before the next one is shown ahead of its first note. */
 const LINGER_SEC = 0.6;
+/**
+ * How long before its first note a line is shown, and how long a sung line stays when nothing
+ * follows. Through a longer stretch without words (an introduction, an interlude) no line is shown.
+ */
+const LEAD_SEC = 8;
 
 const PUNCTUATION = "、。，．,.!?！？;；:：";
 const PHRASE_END = new RegExp(`[${PUNCTUATION}]$`);
@@ -226,9 +231,17 @@ export function findLyricPosition(phrases: LyricPhrase[], positionSec: number): 
   }
   const position = Number.isFinite(positionSec) ? positionSec : 0;
   let phraseIndex = Math.max(0, firstStartingAfter(phrases, position) - 1);
-  if (phraseIndex + 1 < phrases.length && position >= phrases[phraseIndex].endSec + LINGER_SEC) {
-    // between two phrases: show the one that comes next, so it can be read before it is sung
-    phraseIndex += 1;
+  if (position >= phrases[phraseIndex].endSec + LINGER_SEC) {
+    const next = phrases[phraseIndex + 1];
+    if (next && next.startSec - position <= LEAD_SEC) {
+      // between two phrases: show the one that comes next, so it can be read before it is sung
+      phraseIndex += 1;
+    } else if (position >= phrases[phraseIndex].endSec + LEAD_SEC) {
+      // a long stretch without words: a line that is not being sung would only mislead
+      return null;
+    }
+  } else if (phrases[phraseIndex].startSec - position > LEAD_SEC) {
+    return null;
   }
   const { syllables } = phrases[phraseIndex];
   let sungCount = 0;

@@ -53,5 +53,6 @@ export function decodeMidiText(raw: string): string {
  */
 export function cleanLyricSyllable(text: string): string {
   // eslint-disable-next-line no-control-regex
-  return text.replace(/[~\s\u3000\u0000-\u001f\u007f-\u009f\u200b-\u200f\ufeff]/g, "");
+  // (| and [ ] are marks of the score that got into the words of a few songs)
+  return text.replace(/[~|[\]\s\u3000\u0000-\u001f\u007f-\u009f\u200b-\u200f\ufeff]/g, "");
 }

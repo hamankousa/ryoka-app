@@ -216,6 +216,62 @@ describe("the 音程 panel of the player (words over the pitch bars)", () => {
     await backToLyrics();
   });
 
+  it("comes back after the singing even when the queue was opened in between", async () => {
+    const props = baseProps();
+    props.midiNotes = songWithWords();
+    const frame = (ui: ReactElement) => (
+      <SafeAreaProvider
+        initialMetrics={{
+          frame: { x: 0, y: 0, width: 390, height: 844 },
+          insets: { top: 44, right: 0, bottom: 34, left: 0 },
+        }}
+      >
+        {ui}
+      </SafeAreaProvider>
+    );
+    const view = await render(frame(<MiniPlayer {...props} isExpanded />));
+    await fireEvent.press(screen.getByTestId("mini-player-show-guide"));
+
+    await view.rerender(frame(<MiniPlayer {...props} sourceLabel="Vocal" midiNotes={undefined} isExpanded />));
+    await fireEvent.press(screen.getByTestId("mini-player-queue-toggle"));
+    await fireEvent.press(screen.getByTestId("mini-player-queue-toggle"));
+    expect(screen.getByTestId("mini-player-lyrics-panel")).toBeTruthy();
+
+    await view.rerender(frame(<MiniPlayer {...props} isExpanded />));
+    expect(screen.getByTestId("mini-player-guide-panel")).toBeTruthy();
+    expect(screen.getByTestId("mini-player-show-guide").props.accessibilityState).toEqual({ selected: true });
+    await backToLyrics();
+  });
+
+  it("does not let the device's text size push the line off its one line", async () => {
+    const props = baseProps();
+    props.midiNotes = songWithWords();
+    await renderPlayer(<MiniPlayer {...props} isExpanded />);
+    await fireEvent.press(screen.getByTestId("mini-player-show-guide"));
+
+    // the size is worked out to fit the width; scaled up by the system it would be cut off
+    expect(screen.getByTestId("mini-player-guide-line").props.allowFontScaling).toBe(false);
+    expect(screen.getByTestId("mini-player-guide-next-line").props.allowFontScaling).toBe(false);
+    expect(screen.getByTestId("mini-player-guide-bar-word-0").props.allowFontScaling).toBe(false);
+    await backToLyrics();
+  });
+
+  it("draws two notes of the same pitch that start together without mixing them up", async () => {
+    const props = baseProps();
+    props.midiNotes = [
+      { noteNumber: 60, startSec: 10, endSec: 11 },
+      { noteNumber: 60, startSec: 10, endSec: 12 },
+    ];
+    const errors = jest.spyOn(console, "error").mockImplementation(() => {});
+    await renderPlayer(<MiniPlayer {...props} isExpanded />);
+    await fireEvent.press(screen.getByTestId("mini-player-show-guide"));
+
+    expect(screen.getAllByTestId(/^mini-player-guide-bar-\d+$/)).toHaveLength(2);
+    expect(errors.mock.calls.filter((call) => String(call[0]).includes("same key"))).toEqual([]);
+    errors.mockRestore();
+    await backToLyrics();
+  });
+
   it("keeps all three choices when the song has a score", async () => {
     const props = baseProps();
     props.midiNotes = songWithWords();

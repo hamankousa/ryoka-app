@@ -82,16 +82,34 @@ describe("buildLyricPhrases", () => {
     expect(texts(phrases)).toEqual(["ああ、みつとせのこうえいよ、", "はろかなり。"]);
   });
 
-  it("does not start a line with a sound that cannot start a word, and rather ends on a particle", () => {
-    const steady = (words: string) => Array.from(words).map((char): [string, number] => [char, 0.3]);
-    // nothing in the music says where to cut these 21 characters
-    const phrases = buildLyricPhrases(line(steady("てんよりおつるカムイのばくふちにとどろくや")));
+  // notes of the same length: nothing in the music says where to cut
+  const steady = (words: string) => Array.from(words).map((char): [string, number] => [char, 0.3]);
 
-    expect(texts(phrases)).toEqual(["てんよりおつるカムイの", "ばくふちにとどろくや"]);
-    const other = buildLyricPhrases(line(steady("やきたかまりてぎんかんのほしきらめくや")));
-    for (const phrase of other) {
-      expect("んーっを").not.toContain(phrase.syllables[0].text[0]);
-    }
+  it("cuts even notes into two lines of the same length", () => {
+    expect(texts(buildLyricPhrases(line(steady("あいうえおかきくけこさしすせそたちつてとなぬ"))))).toEqual([
+      "あいうえおかきくけこさ",
+      "しすせそたちつてとなぬ",
+    ]);
+  });
+
+  it("does not start a line with a sound that cannot start a word", () => {
+    // the same 22 notes, but the second half would start with ん
+    expect(texts(buildLyricPhrases(line(steady("あいうえおかきくけこさんすせそたちつてとなぬ"))))).toEqual([
+      "あいうえおかきくけこさん",
+      "すせそたちつてとなぬ",
+    ]);
+    expect(texts(buildLyricPhrases(line(steady("あいうえおかきくけこさーすせそたちつてとなぬ"))))[1]).toBe("すせそたちつてとなぬ");
+  });
+
+  it("rather ends a line with a particle than starts the next one with it", () => {
+    expect(texts(buildLyricPhrases(line(steady("あいうえおかきくけこさのすせそたちつてとなぬ"))))).toEqual([
+      "あいうえおかきくけこさの",
+      "すせそたちつてとなぬ",
+    ]);
+    expect(texts(buildLyricPhrases(line(steady("てんよりおつるカムイのばくふちにとどろくや"))))).toEqual([
+      "てんよりおつるカムイの",
+      "ばくふちにとどろくや",
+    ]);
   });
 
   it("only uses the notes that carry words, in the order they are sung", () => {
@@ -131,15 +149,40 @@ describe("findLyricPosition", () => {
     expect(findLyricPosition(phrases, 3.9)).toEqual({ phraseIndex: 0, sungCount: 6, activeIndex: 5 });
   });
 
+  it("shows no line through a long stretch without words", () => {
+    // an introduction of 30 s, two lines, 20 s of playing, a last line, and 20 s more
+    const far = buildLyricPhrases(
+      line([
+        ["は", 0.5, 30], ["な", 0.5], ["の", 0.5], ["か", 0.5], ["お", 0.5], ["り、", 1.5],
+        ["た", 0.5, 20], ["だ", 0.5], ["よ", 0.5], ["い", 0.5], ["て。", 1.0],
+      ]),
+    );
+
+    expect(findLyricPosition(far, 5)).toBeNull();
+    // the first line comes a few seconds before it is sung
+    expect(findLyricPosition(far, 23)).toEqual({ phraseIndex: 0, sungCount: 0, activeIndex: null });
+    // sung by 34 s: it stays a while, goes, and the next one comes before its first note at 54 s
+    expect(findLyricPosition(far, 37)).toEqual({ phraseIndex: 0, sungCount: 6, activeIndex: null });
+    expect(findLyricPosition(far, 44)).toBeNull();
+    expect(findLyricPosition(far, 50)).toEqual({ phraseIndex: 1, sungCount: 0, activeIndex: null });
+    // the last line, sung by 57 s
+    expect(findLyricPosition(far, 60)?.phraseIndex).toBe(1);
+    expect(findLyricPosition(far, 70)).toBeNull();
+  });
+
   it("moves on to the next phrase shortly after one ends, before its first note", () => {
     // the first phrase ends at 4.0, the next starts at 6.0
     expect(findLyricPosition(phrases, 4.2)).toEqual({ phraseIndex: 0, sungCount: 6, activeIndex: null });
+    expect(findLyricPosition(phrases, 4.5)).toEqual({ phraseIndex: 0, sungCount: 6, activeIndex: null });
+    expect(findLyricPosition(phrases, 4.7)).toEqual({ phraseIndex: 1, sungCount: 0, activeIndex: null });
     expect(findLyricPosition(phrases, 5.2)).toEqual({ phraseIndex: 1, sungCount: 0, activeIndex: null });
     expect(findLyricPosition(phrases, 6.1)).toEqual({ phraseIndex: 1, sungCount: 1, activeIndex: 0 });
   });
 
-  it("stays on the last phrase after the song", () => {
-    expect(findLyricPosition(phrases, 99)).toEqual({ phraseIndex: 1, sungCount: 5, activeIndex: null });
+  it("stays on the last phrase for a while after it is sung, then shows no line", () => {
+    // the last phrase ends at 9.0
+    expect(findLyricPosition(phrases, 12)).toEqual({ phraseIndex: 1, sungCount: 5, activeIndex: null });
+    expect(findLyricPosition(phrases, 99)).toBeNull();
   });
 
   it("has nothing to show for a song without words", () => {

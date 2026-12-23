@@ -57,6 +57,8 @@ const DEFAULT_LOOK_AHEAD_SEC = 5;
 const WORD_FONT = 14;
 /** How far a syllable is lifted for each row it is written above the first (see assignWordRows). */
 const WORD_ROW_STEP = 15;
+/** Room above the highest bar for its syllables, three rows of them. */
+const LANE_WORD_ROOM = 56;
 
 function lyricsFontFamily(font: AppFontKey) {
   if (Platform.OS === "web") {
@@ -118,7 +120,8 @@ const LyricLines = memo(function LyricLines({
   const next = where ? phrases[where.phraseIndex + 1] : undefined;
   const syllables = useMemo(() => (phrase ? spaceSyllables(phrase.syllables) : []), [phrase]);
   if (!where || !phrase) {
-    return null;
+    // an introduction or an interlude: no line, but the bars keep their place
+    return <View style={styles.lines} />;
   }
   const fontSize = fitFontSize(syllables.join(""), widthPx, LINE_FONT_MAX, LINE_FONT_MIN);
   const nextLine = next ? joinSyllables(next.syllables) : "";
@@ -129,6 +132,8 @@ const LyricLines = memo(function LyricLines({
       <PlainText
         testID="mini-player-guide-line"
         accessibilityRole="text"
+        // the size is worked out to fit the width: the system's text size must not enlarge it
+        allowFontScaling={false}
         numberOfLines={1}
         style={[styles.line, { fontFamily, fontSize, lineHeight: Math.round(fontSize * 1.4) }]}
       >
@@ -152,6 +157,7 @@ const LyricLines = memo(function LyricLines({
       {next ? (
         <PlainText
           testID="mini-player-guide-next-line"
+          allowFontScaling={false}
           numberOfLines={1}
           style={[
             styles.nextLine,
@@ -194,6 +200,11 @@ const PitchLane = memo(function PitchLane({
     return subscribePosition(setLive);
   }, [subscribePosition]);
   const shownSec = live ?? positionSec;
+  // On a low screen the lane is low too: the room kept for syllables above the top bar gives way,
+  // so that the bars still spread over some height instead of lying on one line.
+  const [laneHeight, setLaneHeight] = useState(0);
+  const onLayout = (event: LayoutChangeEvent) => setLaneHeight(event.nativeEvent.layout.height);
+  const wordRoom = laneHeight > 0 ? Math.min(LANE_WORD_ROOM, Math.max(22, Math.round(laneHeight * 0.3))) : LANE_WORD_ROOM;
   const frame = useMemo(
     () => buildMidiPitchGuideFrame(notes, shownSec, { durationSec, lookAheadSec, lookBehindSec: LOOK_BEHIND_SEC }),
     [durationSec, lookAheadSec, notes, shownSec],
@@ -204,17 +215,24 @@ const PitchLane = memo(function PitchLane({
     [lookAheadSec, notes, widthPx],
   );
 
+  // a bar keeps its key from frame to frame; two notes of the same pitch starting together get apart
+  const seenKeys = new Set<string>();
   return (
-    <View style={styles.lane}>
-      <View style={styles.laneInner}>
+    <View style={styles.lane} onLayout={onLayout}>
+      <View style={[styles.laneInner, { top: wordRoom }]}>
         {frame.bars.map((bar, index) => {
+          let key = `${bar.noteNumber}:${bar.startSec}`;
+          while (seenKeys.has(key)) {
+            key += "+";
+          }
+          seenKeys.add(key);
           const color = bar.isActive ? BAR_COLORS.active : bar.isPast ? BAR_COLORS.past : BAR_COLORS.ahead;
           const left = `${bar.leftRatio * 100}%` as const;
           const top = `${bar.topRatio * 100}%` as const;
           // a bar already cut off at the left edge would carry its syllable along the edge
           const word = bar.startSec >= frame.windowStartSec ? barWord(bar.lyric) : "";
           return (
-            <Fragment key={`${bar.noteNumber}:${bar.startSec}`}>
+            <Fragment key={key}>
               <View
                 testID={`mini-player-guide-bar-${index}`}
                 style={[
@@ -231,6 +249,8 @@ const PitchLane = memo(function PitchLane({
               {word ? (
                 <PlainText
                   testID={`mini-player-guide-bar-word-${index}`}
+                  // their places are worked out for this size (see assignWordRows)
+                  allowFontScaling={false}
                   numberOfLines={1}
                   style={[
                     styles.word,
@@ -311,6 +331,8 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     gap: 10,
+    // on a low screen the bars get what room is left, and nothing reaches over the controls below
+    overflow: "hidden",
     paddingBottom: 6,
   },
   lines: {
@@ -340,7 +362,6 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(0,0,0,0.22)",
     borderRadius: 18,
     flex: 1,
-    minHeight: 120,
     overflow: "hidden",
   },
   laneInner: {
@@ -348,8 +369,7 @@ const styles = StyleSheet.create({
     left: 0,
     position: "absolute",
     right: 0,
-    // room for the syllables of the highest note, three rows of them
-    top: 56,
+    top: LANE_WORD_ROOM,
   },
   bar: {
     borderRadius: 5,

@@ -55,6 +55,13 @@ describe("cleanLyricSyllable", () => {
     expect(cleanLyricSyllable(" れ、 ")).toBe("れ、");
   });
 
+  it("removes the marks of the score that are not sung", () => {
+    expect(cleanLyricSyllable("く|")).toBe("く");
+    expect(cleanLyricSyllable("ずー]")).toBe("ずー");
+    // brackets around a sound are how the songbook writes it: kept
+    expect(cleanLyricSyllable("(ん)")).toBe("(ん)");
+  });
+
   it("removes characters that cannot be shown", () => {
     expect(cleanLyricSyllable("\u007f")).toBe("");
     expect(cleanLyricSyllable("み\u0000や\u200b")).toBe("みや");
@@ -133,5 +140,28 @@ describe("buildMidiSchedule (the words written in the file)", () => {
 
     const sung = [...schedule.notes].sort((a, b) => a.startSec - b.startSec);
     expect(sung.map((item) => item.lyric)).toEqual(["つね", "に"]);
+  });
+
+  it("takes a second track of words as the rest of the song when it starts after the first has ended", () => {
+    const schedule = build([
+      control,
+      [note(0, 60, true), note(480, 60, false), note(0, 62, true), note(480, 62, false), note(0, 64, true), note(480, 64, false), note(0, 65, true), note(480, 65, false), end],
+      [lyric(0, "と"), lyric(480, "わ"), end],
+      // the refrain, written on a track of its own
+      [lyric(960, "い"), lyric(480, "ざ"), end],
+    ]);
+
+    expect(schedule.notes.map((item) => item.lyric)).toEqual(["と", "わ", "い", "ざ"]);
+  });
+
+  it("keeps the note of the higher voice when two of the sung line start together", () => {
+    const schedule = build([
+      control,
+      [note(0, 60, true), note(0, 67, true), note(480, 60, false), note(0, 67, false), end],
+      [lyric(0, "あ"), end],
+    ]);
+
+    expect(schedule.notes.find((item) => item.noteNumber === 67)?.lyric).toBe("あ");
+    expect(schedule.notes.find((item) => item.noteNumber === 60)?.lyric).toBeUndefined();
   });
 });
