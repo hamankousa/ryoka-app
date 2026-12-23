@@ -4,7 +4,7 @@ import { Platform } from "react-native";
 import RyokaMidi, { RyokaMidiNativeModule, RyokaMidiStatus } from "../../../modules/ryoka-midi";
 import { MIDI_GUIDE_MAX_FPS, PLAYER_POSITION_PUBLISH_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
 import { DEFAULT_DRUM_MODE, DrumMode, hasPercussion } from "../../domain/midiPercussion";
-import { MidiHarmony } from "../../domain/midiHarmony";
+import { AccompanimentNote, MidiHarmony } from "../../domain/midiHarmony";
 import { MidiPitchGuideNote, toPitchGuideNotes } from "../../domain/midiPitchGuide";
 import { buildMidiSchedule } from "./midiParser";
 import { base64ToBytes, bytesToBase64, renderMidiForPlayback } from "./midiRender";
@@ -49,6 +49,8 @@ export type NativeMidiSnapshot = {
   loopEnabled: boolean;
   drumMode: DrumMode;
   hasDrums: boolean;
+  /** The estimated chords sound under the melody. */
+  chordsEnabled: boolean;
 };
 
 function getNativeBridge(): NativeMidiBridge | null {
@@ -112,11 +114,12 @@ export function createNativeMidiEngine({
     loopEnabled: false,
     drumMode: DEFAULT_DRUM_MODE,
     hasDrums: false,
+    chordsEnabled: false,
   };
   const listeners = new Set<(next: NativeMidiSnapshot) => void>();
   const positionListeners = new Set<(positionSec: number) => void>();
   /** The song as downloaded; the player gets a re-rendered copy of it. */
-  let source: { uri: string; bytes: Uint8Array } | null = null;
+  let source: { uri: string; bytes: Uint8Array; accompaniment: AccompanimentNote[] } | null = null;
   let playRequestId = 0;
   /** Commands reach the player one at a time, in the order they were asked for. */
   let commandQueue: Promise<unknown> = Promise.resolve();
@@ -291,6 +294,7 @@ export function createNativeMidiEngine({
       program: NATIVE_MIDI_VOICES[snapshot.timbre].program,
       octaveShift: snapshot.octaveShift,
       drumMode: snapshot.drumMode,
+      accompaniment: snapshot.chordsEnabled ? source.accompaniment : undefined,
     });
     await bridge.load({
       midiBase64: bytesToBase64(rendered),
@@ -381,7 +385,7 @@ export function createNativeMidiEngine({
       }
       const notes = toPitchGuideNotes(schedule.notes);
 
-      source = { uri, bytes };
+      source = { uri, bytes, accompaniment: schedule.harmony.accompaniment };
       reloadWanted = false;
       stopTicker();
       loadsInFlight += 1;
@@ -534,6 +538,16 @@ export function createNativeMidiEngine({
       snapshot = { ...snapshot, drumMode };
       emit();
       await reloadIfLoaded();
+    },
+    async setChordsEnabled(chordsEnabled: boolean) {
+      if (chordsEnabled === snapshot.chordsEnabled) {
+        return;
+      }
+      snapshot = { ...snapshot, chordsEnabled };
+      emit();
+      if (source?.accompaniment.length) {
+        await reloadIfLoaded();
+      }
     },
     async setLoopEnabled(enabled: boolean) {
       if (enabled === snapshot.loopEnabled) {

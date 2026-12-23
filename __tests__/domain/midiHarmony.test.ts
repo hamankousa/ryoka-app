@@ -1,5 +1,6 @@
 import {
   HarmonyNote,
+  accompany,
   chordLabelsIn,
   chordName,
   estimateChords,
@@ -120,5 +121,31 @@ describe("chordLabelsIn", () => {
       { name: "G", startSec: 6, leftRatio: 2 / 3, isActive: false },
     ]);
     expect(chordLabelsIn(chords, 6.5, 12.5, 8).map((label) => label.name)).toEqual(["G"]);
+  });
+});
+
+describe("accompany", () => {
+  it("plays the root below and the whole chord above it, softer than the melody", () => {
+    const notes = accompany([{ root: 7, quality: "7", start: 0, end: 4 }]); // G7
+    expect(notes.map((note) => note.noteNumber)).toEqual([43, 55, 59, 62, 53]);
+    expect(notes.every((note) => note.velocity <= 50 && note.startBeat === 0 && note.endBeat < 4)).toBe(true);
+  });
+
+  it("strikes a chord again at every bar line it lasts over", () => {
+    const melody = tune([[60, 4], [64, 4], [67, 4], [60, 4]]);
+    const chords = estimateChords(melody, [{ at: 0, numerator: 4, denominator: 4 }], findKey(melody, 0));
+    expect(chords).toHaveLength(1);
+    const strikes = [...new Set(accompany(chords).map((note) => note.startBeat))];
+    expect(strikes).toEqual([0, 4, 8, 12]);
+  });
+
+  it("stays between the lowest string of a bass and the middle of the piano, in every key", () => {
+    for (let root = 0; root < 12; root += 1) {
+      const [bass, ...chord] = accompany([{ root, quality: "m", start: 0, end: 2 }]).map((note) => note.noteNumber);
+      expect(bass % 12).toBe(root);
+      expect(bass).toBeGreaterThanOrEqual(41);
+      expect(Math.max(...chord)).toBeLessThanOrEqual(63);
+      expect(Math.min(...chord)).toBeGreaterThanOrEqual(52);
+    }
   });
 });

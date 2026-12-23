@@ -161,4 +161,21 @@ describe("base64 helpers", () => {
       expect(Array.from(base64ToBytes(text))).toEqual(Array.from(bytes));
     }
   });
+
+  it("adds the chords on a channel of their own, at their beats, with the chosen instrument", () => {
+    const accompaniment = [
+      { noteNumber: 43, velocity: 50, startBeat: 0, endBeat: 0.95 },
+      { noteNumber: 43, velocity: 50, startBeat: 1, endBeat: 1.95 },
+    ];
+    const plain = render({ tempoRate: 2, octaveShift: 1, program: 11 });
+    const { events, schedule } = render({ tempoRate: 2, octaveShift: 1, program: 11, accompaniment });
+    const added = schedule.notes.filter((note) => note.channel !== 0 && note.channel !== 9);
+
+    // an octave up, at twice the tempo (0.6 s a beat as written)
+    expect(added.map((note) => [note.noteNumber, note.velocity])).toEqual([[55, 50], [55, 50]]);
+    expect(added[1].startSec).toBeCloseTo(0.3, 3);
+    expect(schedule.notes.length).toBe(plain.schedule.notes.length + 2);
+    expect(schedule.durationSec).toBeCloseTo(plain.schedule.durationSec, 6);
+    expect(events).toContainEqual(expect.objectContaining({ type: "programChange", channel: added[0].channel, programNumber: 11 }));
+  });
 });

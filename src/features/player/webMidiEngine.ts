@@ -42,6 +42,8 @@ export type MidiPlaybackSnapshot = {
   drumMode: DrumMode;
   /** The loaded song has a drum part (so the setting is worth showing). */
   hasDrums: boolean;
+  /** The estimated chords sound under the melody. */
+  chordsEnabled: boolean;
 };
 
 type ActiveOscillator = {
@@ -81,6 +83,7 @@ export class WebMidiEngine {
     loopEnabled: false,
     drumMode: DEFAULT_DRUM_MODE,
     hasDrums: false,
+    chordsEnabled: false,
   };
   private noiseBuffer: AudioBuffer | null = null;
   private listeners = new Set<(snapshot: MidiPlaybackSnapshot) => void>();
@@ -336,6 +339,30 @@ export class WebMidiEngine {
     this.track(noise, noiseGain, [filter]);
   }
 
+  private scheduleNote(
+    context: AudioContext,
+    note: { noteNumber: number; velocity: number; startSec: number; endSec: number },
+    startScoreSec: number,
+    startContextSec: number,
+  ) {
+    const tempoRate = this.snapshot.tempoRate;
+    const noteStart = toContextTime(Math.max(note.startSec, startScoreSec), startScoreSec, startContextSec, tempoRate);
+    const noteEnd = toContextTime(note.endSec, startScoreSec, startContextSec, tempoRate);
+
+    const oscillator = context.createOscillator();
+    oscillator.type = resolveOscillatorType(this.snapshot.timbre);
+    oscillator.frequency.setValueAtTime(midiToFrequency(note.noteNumber + this.snapshot.octaveShift * 12), noteStart);
+
+    const gain = context.createGain();
+    this.applyEnvelope(gain, noteStart, noteEnd, note.velocity);
+
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start(noteStart);
+    oscillator.stop(noteEnd + 0.02);
+    this.track(oscillator, gain);
+  }
+
   private scheduleFromPosition(positionSec: number) {
     if (!this.schedule || !this.context) {
       return;
@@ -344,7 +371,6 @@ export class WebMidiEngine {
     const startScoreSec = clampPosition(positionSec, this.schedule.durationSec);
     const startContextSec = this.context.currentTime + 0.02;
     const tempoRate = this.snapshot.tempoRate;
-    const oscillatorType = resolveOscillatorType(this.snapshot.timbre);
     this.playStartScoreSec = startScoreSec;
     this.playStartContextSec = startContextSec;
 
@@ -362,35 +388,14 @@ export class WebMidiEngine {
         continue;
       }
 
-      const noteStartScore = Math.max(note.startSec, startScoreSec);
-      const noteEndScore = note.endSec;
-      const noteStart = toContextTime(noteStartScore, startScoreSec, startContextSec, tempoRate);
-      const noteEnd = toContextTime(noteEndScore, startScoreSec, startContextSec, tempoRate);
-      const shiftedNote = note.noteNumber + this.snapshot.octaveShift * 12;
-
-      const oscillator = this.context.createOscillator();
-      oscillator.type = oscillatorType;
-      oscillator.frequency.setValueAtTime(midiToFrequency(shiftedNote), noteStart);
-
-      const gain = this.context.createGain();
-      this.applyEnvelope(gain, noteStart, noteEnd, note.velocity);
-
-      oscillator.connect(gain);
-      gain.connect(this.context.destination);
-      oscillator.start(noteStart);
-      oscillator.stop(noteEnd + 0.02);
-
-      const active = { oscillator, gain };
-      this.active.add(active);
-      oscillator.onended = () => {
-        this.active.delete(active);
-        try {
-          oscillator.disconnect();
-          gain.disconnect();
-        } catch {
-          // ignore disconnect race
+      this.scheduleNote(this.context, note, startScoreSec, startContextSec);
+    }
+    if (this.snapshot.chordsEnabled) {
+      for (const note of this.schedule.harmony.accompaniment) {
+        if (note.endSec > startScoreSec) {
+          this.scheduleNote(this.context, note, startScoreSec, startContextSec);
         }
-      };
+      }
     }
 
     const remainingSec = Math.max(0, (this.schedule.durationSec - startScoreSec) / tempoRate);
@@ -639,6 +644,23 @@ export class WebMidiEngine {
       await this.pause();
     }
     this.snapshot = { ...this.snapshot, drumMode };
+    if (wasPlaying) {
+      await this.resume();
+      return;
+    }
+    this.emit();
+  }
+
+  async setChordsEnabled(chordsEnabled: boolean) {
+    if (this.snapshot.chordsEnabled === chordsEnabled) {
+      return;
+    }
+    // a song without estimated chords sounds the same: no need to start its notes again
+    const wasPlaying = this.snapshot.isPlaying && Boolean(this.schedule?.harmony.accompaniment.length);
+    if (this.context && wasPlaying) {
+      await this.pause();
+    }
+    this.snapshot = { ...this.snapshot, chordsEnabled };
     if (wasPlaying) {
       await this.resume();
       return;

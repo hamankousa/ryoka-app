@@ -44,6 +44,8 @@ export type PlaybackSnapshot = {
   /** Drum part handling (the MIDI backends only). */
   drumMode: DrumMode;
   hasDrums: boolean;
+  /** Play the estimated chords under the melody, on songs that have them. */
+  chordsEnabled: boolean;
   canControlDrums: boolean;
 };
 
@@ -72,6 +74,7 @@ export class AudioEngine {
     canControlOctave: false,
     drumMode: DEFAULT_DRUM_MODE,
     hasDrums: false,
+    chordsEnabled: false,
     canControlDrums: false,
   };
   private listeners = new Set<(snapshot: PlaybackSnapshot) => void>();
@@ -118,6 +121,7 @@ export class AudioEngine {
         backend: "web-midi",
         drumMode: snapshot.drumMode,
         hasDrums: snapshot.hasDrums,
+        chordsEnabled: snapshot.chordsEnabled,
         canControlDrums: true,
         isPlaying: snapshot.isPlaying,
         uri: snapshot.uri,
@@ -148,6 +152,7 @@ export class AudioEngine {
         backend: "native-midi",
         drumMode: snapshot.drumMode,
         hasDrums: snapshot.hasDrums,
+        chordsEnabled: snapshot.chordsEnabled,
         canControlDrums: true,
         isPlaying: snapshot.isPlaying,
         uri: snapshot.uri,
@@ -422,6 +427,7 @@ export class AudioEngine {
     await this.webMidi.setTempo(this.snapshot.tempoRate);
     await this.webMidi.setTimbre(this.snapshot.timbre);
     await this.webMidi.setOctaveShift(this.snapshot.octaveShift);
+    await this.webMidi.setChordsEnabled(this.snapshot.chordsEnabled);
     if (!this.isCurrentRequest(requestId)) {
       return true;
     }
@@ -452,6 +458,7 @@ export class AudioEngine {
     await this.nativeMidi.setTempo(this.snapshot.tempoRate);
     await this.nativeMidi.setTimbre(this.snapshot.timbre);
     await this.nativeMidi.setOctaveShift(this.snapshot.octaveShift);
+    await this.nativeMidi.setChordsEnabled(this.snapshot.chordsEnabled);
     await this.nativeMidi.setDrumMode(this.snapshot.drumMode);
     if (!this.isCurrentRequest(requestId)) {
       return true;
@@ -677,6 +684,17 @@ export class AudioEngine {
     }
     if (this.activeBackend === "native-midi") {
       await this.nativeMidi.setDrumMode(drumMode);
+    }
+  }
+
+  async setChordsEnabled(enabled: boolean) {
+    this.snapshot = { ...this.snapshot, chordsEnabled: enabled };
+    if (this.activeBackend === "web-midi") {
+      await this.webMidi.setChordsEnabled(enabled);
+      return;
+    }
+    if (this.activeBackend === "native-midi") {
+      await this.nativeMidi.setChordsEnabled(enabled);
     }
   }
 

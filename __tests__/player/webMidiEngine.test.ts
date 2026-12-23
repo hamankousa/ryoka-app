@@ -58,8 +58,12 @@ class FakeAudioContext {
 }
 
 /** A song of `notes` notes, one per second at 120 bpm (480 ticks per beat). */
-function songBytes(notes: number, noteNumber = 60) {
+function songBytes(notes: number, noteNumber = 60, withMeter = false) {
   const track: unknown[] = [{ deltaTime: 0, meta: true, type: "setTempo", microsecondsPerBeat: 500_000 }];
+  if (withMeter) {
+    // with its bars written, chords can be worked out for it
+    track.push({ deltaTime: 0, meta: true, type: "timeSignature", numerator: 4, denominator: 4, metronome: 24, thirtyseconds: 8 });
+  }
   for (let index = 0; index < notes; index += 1) {
     track.push({ deltaTime: 0, type: "noteOn", channel: 0, noteNumber, velocity: 90 });
     track.push({ deltaTime: 960, type: "noteOff", channel: 0, noteNumber, velocity: 0 });
@@ -355,5 +359,43 @@ describe("WebMidiEngine", () => {
     // playing again: no rest while it plays
     jest.advanceTimersByTime(WEB_MIDI_IDLE_SUSPEND_MS * 2);
     expect(context.suspend).toHaveBeenCalledTimes(1);
+  });
+
+  it("plays the estimated chords under the melody when asked, from the place the song has reached", async () => {
+    const pending = installFetch();
+    const engine = new WebMidiEngine();
+    const playing = engine.play("https://example.com/a.midi");
+    await flush();
+    pending[0].resolve(okResponse(songBytes(4, 60, true)));
+    await playing;
+    const context = FakeAudioContext.created[0];
+    // the chords are on screen but silent until asked for
+    expect(engine.getSnapshot().midiHarmony?.chords.length).toBeGreaterThan(0);
+    expect(context.voices).toHaveLength(4);
+
+    context.currentTime = 1.5;
+    await engine.setChordsEnabled(true);
+    const added = context.voices.slice(4);
+    // three notes of the melody are left, and the chord sounds with them
+    expect(added.length).toBeGreaterThan(3 + 3);
+    expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, chordsEnabled: true });
+    expect(engine.getSnapshot().positionSec).toBeCloseTo(1.48, 1);
+    expect(engine.getSnapshot().midiNotes).toHaveLength(4);
+
+    const before = context.voices.length;
+    await engine.setChordsEnabled(false);
+    expect(context.voices.length - before).toBe(3);
+  });
+
+  it("leaves a song without estimated chords alone", async () => {
+    const pending = installFetch();
+    const engine = new WebMidiEngine();
+    const playing = engine.play("https://example.com/a.midi");
+    await flush();
+    pending[0].resolve(okResponse(songBytes(2)));
+    await playing;
+    await engine.setChordsEnabled(true);
+    expect(FakeAudioContext.created[0].voices).toHaveLength(2);
+    expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, chordsEnabled: true });
   });
 });

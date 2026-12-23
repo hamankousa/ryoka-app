@@ -123,6 +123,9 @@ type Props = {
   hasDrums?: boolean;
   canControlDrums?: boolean;
   onDrumModeChange?: (mode: DrumMode) => void;
+  /** The estimated chords sound under the melody. */
+  chordsEnabled?: boolean;
+  onChordsEnabledChange?: (enabled: boolean) => void;
 };
 
 const TEMPO_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -320,6 +323,8 @@ export function MiniPlayer({
   hasDrums = false,
   canControlDrums = false,
   onDrumModeChange,
+  chordsEnabled = false,
+  onChordsEnabledChange,
 }: Props) {
   const insets = useSafeInsets();
   const { lyricsFont, textScale } = useAppFonts();
@@ -784,6 +789,8 @@ export function MiniPlayer({
                     <LyricGuidePanel
                       notes={midiNotes ?? NO_NOTES}
                       harmony={midiHarmony}
+                      chordsEnabled={chordsEnabled}
+                      onChordsEnabledChange={onChordsEnabledChange}
                       positionSec={positionSec}
                       subscribePosition={subscribeMidiPosition}
                       durationSec={durationSec}
@@ -1170,6 +1177,25 @@ export function MiniPlayer({
                           label={DRUM_MODE_LABELS[mode]}
                           selected={drumMode === mode}
                           onPress={() => onDrumModeChange?.(mode)}
+                        />
+                      ))}
+                    </View>
+                  </View>
+                ) : null}
+                {midiHarmony?.accompaniment.length ? (
+                  <View style={styles.settingBlock} testID="mini-player-chords-setting">
+                    <Text style={[styles.settingLabel, { color: NP.text }]}>コードの伴奏</Text>
+                    <Text style={[styles.settingHint, { color: NP.sub }]}>
+                      旋律から推定したコードを、いっしょに鳴らします
+                    </Text>
+                    <View style={styles.optionRow}>
+                      {[false, true].map((enabled) => (
+                        <OptionPill
+                          key={String(enabled)}
+                          testID={`chords-option-${enabled ? "on" : "off"}`}
+                          label={enabled ? "鳴らす" : "鳴らさない"}
+                          selected={chordsEnabled === enabled}
+                          onPress={() => onChordsEnabledChange?.(enabled)}
                         />
                       ))}
                     </View>

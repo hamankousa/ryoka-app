@@ -2,6 +2,7 @@ import {
   HarmonyMeter,
   HarmonyNote,
   MidiHarmony,
+  accompany,
   chordName,
   estimateChords,
   findKey,
@@ -290,7 +291,7 @@ function buildHarmony(
   beatToSeconds: (beat: number) => number,
 ): MidiHarmony {
   if (notes.length > MAX_NOTES_FOR_CHORDS) {
-    return { fifths: signature ?? 0, chords: [], estimated: false };
+    return { fifths: signature ?? 0, chords: [], estimated: false, accompaniment: [] };
   }
   const pitched = notes.map((note, index) => ({ note, beat: inBeats[index] })).filter(({ note }) => !isPercussionNote(note));
   const hasWords = pitched.some(({ note }) => note.sung);
@@ -304,6 +305,11 @@ function buildHarmony(
   return {
     fifths: key.fifths,
     estimated,
+    accompaniment: (estimated ? accompany(chords) : []).map((note) => ({
+      ...note,
+      startSec: beatToSeconds(note.startBeat),
+      endSec: beatToSeconds(note.endBeat),
+    })),
     chords: chords.map((chord) => ({
       name: chordName(chord, key.fifths),
       startSec: beatToSeconds(chord.start),

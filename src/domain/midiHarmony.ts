@@ -6,19 +6,38 @@ import { letterName } from "./noteNames";
 
 export type MidiChord = { name: string; startSec: number; endSec: number };
 
+/** A note that plays the chords under the melody. In quarter notes for a file, in seconds for a clock. */
+export type AccompanimentNote = {
+  noteNumber: number;
+  velocity: number;
+  startBeat: number;
+  endBeat: number;
+  startSec: number;
+  endSec: number;
+};
+
 export type MidiHarmony = {
   /** Sharps (positive) or flats (negative) of the key signature: how notes are spelled. */
   fifths: number;
   chords: MidiChord[];
   /** The chords were worked out from the melody, not read from the score. */
   estimated: boolean;
+  /** The estimated chords as notes. Empty when the score has its own: those sound already. */
+  accompaniment: AccompanimentNote[];
 };
 
 /** Times in quarter notes from the start of the file. */
 export type HarmonyNote = { noteNumber: number; start: number; end: number };
 export type HarmonyMeter = { at: number; numerator: number; denominator: number };
 export type HarmonyKey = { fifths: number; minor: boolean; tonic: number };
-export type HarmonyChord = { root: number; quality: string; start: number; end: number };
+export type HarmonyChord = {
+  root: number;
+  quality: string;
+  start: number;
+  end: number;
+  /** Where the chord is struck: where it comes in, and at every bar line it lasts over. */
+  strikes?: number[];
+};
 
 const pc = (noteNumber: number) => ((Math.round(noteNumber) % 12) + 12) % 12;
 
@@ -84,8 +103,10 @@ function mergeChords(chords: HarmonyChord[]) {
     const last = merged[merged.length - 1];
     if (last && last.root === chord.root && last.quality === chord.quality && chord.start - last.end < 0.01) {
       last.end = chord.end;
+      last.strikes?.push(...(chord.strikes ?? []));
     } else {
-      merged.push({ ...chord });
+      // the first slot of a chord is struck wherever it comes in, also in the middle of a bar
+      merged.push(chord.strikes ? { ...chord, strikes: [chord.start] } : { ...chord });
     }
   }
   return merged;
@@ -326,8 +347,41 @@ function harmonize(melody: HarmonyNote[], slots: Slot[], candidates: Candidate[]
     quality: candidates[chosen[index]].quality,
     start: slot.start,
     end: slot.end,
+    strikes: slot.atBar ? [slot.start] : [],
   }));
   return { score, chords };
+}
+
+/** The lowest note the bass may take (F2: lower ones are lost on the speaker of a phone). */
+const BASS_FROM = 41;
+/** The chord itself lies in this octave (E3 up), under most of the melody. */
+const CHORD_FROM = 52;
+/** Well under the melody (written at about 90), so that the tune stays in front. */
+const BASS_VELOCITY = 50;
+const CHORD_VELOCITY = 36;
+/** A breath before the next strike, so that a repeated note is heard again. */
+const STRIKE_GAP_BEATS = 0.05;
+
+const atOrAbove = (from: number, tone: number) => from + pc(tone - from);
+
+/** The chords as notes: the root below and the whole chord above it, held until the next strike. */
+export function accompany(chords: HarmonyChord[]): Array<Pick<AccompanimentNote, "noteNumber" | "velocity" | "startBeat" | "endBeat">> {
+  return chords.flatMap((chord) => {
+    const intervals = QUALITIES.find(([name]) => name === chord.quality)?.[1] ?? [];
+    const strikes = chord.strikes ?? [chord.start];
+    return strikes.flatMap((startBeat, index) => {
+      const endBeat = Math.max(startBeat + STRIKE_GAP_BEATS, (strikes[index + 1] ?? chord.end) - STRIKE_GAP_BEATS);
+      return [
+        { noteNumber: atOrAbove(BASS_FROM, chord.root), velocity: BASS_VELOCITY, startBeat, endBeat },
+        ...intervals.map((interval) => ({
+          noteNumber: atOrAbove(CHORD_FROM, chord.root + interval),
+          velocity: CHORD_VELOCITY,
+          startBeat,
+          endBeat,
+        })),
+      ];
+    });
+  });
 }
 
 export function chordName(chord: { root: number; quality: string }, fifths: number) {

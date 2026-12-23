@@ -39,6 +39,23 @@ function songBytes() {
   );
 }
 
+/** The same tune with its bars written, so that chords can be worked out. */
+function songWithMeter() {
+  return new Uint8Array(
+    writeMidi({
+      header: { format: 1, numTracks: 1, ticksPerBeat: 480 },
+      tracks: [
+        [
+          { deltaTime: 0, meta: true, type: "timeSignature", numerator: 4, denominator: 4, metronome: 24, thirtyseconds: 8 },
+          { deltaTime: 0, type: "noteOn", channel: 0, noteNumber: 60, velocity: 90 },
+          { deltaTime: 1920, type: "noteOff", channel: 0, noteNumber: 60, velocity: 0 },
+          { deltaTime: 0, meta: true, type: "endOfTrack" },
+        ],
+      ],
+    } as Parameters<typeof writeMidi>[0]),
+  );
+}
+
 function createBridge() {
   let statusListener: ((status: RyokaMidiStatus) => void) | undefined;
   const status: RyokaMidiStatus = { isLoaded: true, isPlaying: true, positionMs: 0, durationMs: 2000, ended: false };
@@ -494,5 +511,31 @@ describe("native MIDI engine", () => {
 
     await expect(engine.play("file:///data/songs/a.midi")).rejects.toThrow(MIDI_TOO_LARGE_MESSAGE);
     expect(fileSystem.readAsStringAsync).not.toHaveBeenCalled();
+  });
+
+  it("adds the estimated chords to the song when asked, at the same place, and takes them out again", async () => {
+    const { engine, readBytes, bridge, loadedMidi, advance } = setup();
+    readBytes.mockResolvedValue(songWithMeter());
+    const channels = () => new Set(loadedMidi().events.filter((event) => event.type === "noteOn").map((event) => event.channel));
+    await engine.play("https://example.com/a.midi");
+    expect(channels().size).toBe(1);
+
+    advance(1000);
+    await engine.setChordsEnabled(true);
+    expect(bridge.load).toHaveBeenCalledTimes(2);
+    expect(loadedMidi().options.positionMs).toBeCloseTo(1000, -1);
+    expect(channels().size).toBe(2);
+    // the bars on screen stay those of the melody
+    expect(engine.getSnapshot()).toMatchObject({ chordsEnabled: true, midiNotes: [expect.anything()] });
+
+    await engine.setChordsEnabled(false);
+    expect(channels().size).toBe(1);
+  });
+
+  it("does not load a song without estimated chords again", async () => {
+    const { engine, bridge } = setup();
+    await engine.play("https://example.com/a.midi");
+    await engine.setChordsEnabled(true);
+    expect(bridge.load).toHaveBeenCalledTimes(1);
   });
 });

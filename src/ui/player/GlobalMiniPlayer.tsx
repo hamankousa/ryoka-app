@@ -189,6 +189,10 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
         drumMode={playbackSnapshot.drumMode}
         hasDrums={playbackSnapshot.hasDrums}
         canControlDrums={playbackSnapshot.canControlDrums}
+        chordsEnabled={playbackSnapshot.chordsEnabled}
+        onChordsEnabledChange={(enabled) => {
+          void audioEngine.setChordsEnabled(enabled);
+        }}
         onDrumModeChange={(mode) => {
           void audioEngine.setDrumMode(mode);
         }}

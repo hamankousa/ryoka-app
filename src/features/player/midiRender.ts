@@ -1,5 +1,6 @@
 import { writeMidi } from "midi-file";
 
+import { AccompanimentNote } from "../../domain/midiHarmony";
 import { DrumMode, PERCUSSION_CHANNEL, isPercussionNote } from "../../domain/midiPercussion";
 import { MAX_MIDI_VARIABLE_LENGTH, parseMidiSafely } from "./midiSafety";
 
@@ -16,6 +17,8 @@ export type MidiRenderOptions = {
   /** Whole octaves to move the melody by. */
   octaveShift: number;
   drumMode: DrumMode;
+  /** Notes to add under the melody (the estimated chords). */
+  accompaniment?: Array<Pick<AccompanimentNote, "noteNumber" | "velocity" | "startBeat" | "endBeat">>;
 };
 
 /** General MIDI key for "Bass Drum 1", the only drum the song files use. */
@@ -76,6 +79,30 @@ function findMelodyChannels(tracks: MidiEvent[][]) {
     }
   }
   return [...channels].sort((a, b) => a - b);
+}
+
+function accompanimentTrack(
+  notes: NonNullable<MidiRenderOptions["accompaniment"]>,
+  channel: number,
+  ticksPerBeat: number,
+  semitones: number,
+) {
+  const events = notes
+    .map((note) => ({ ...note, noteNumber: note.noteNumber + semitones }))
+    .filter((note) => note.noteNumber >= 0 && note.noteNumber <= 127)
+    .flatMap(({ noteNumber, velocity, startBeat, endBeat }) => [
+      { tick: Math.round(startBeat * ticksPerBeat), type: "noteOn", noteNumber, velocity },
+      { tick: Math.round(endBeat * ticksPerBeat), type: "noteOff", noteNumber, velocity: 0 },
+    ])
+    .sort((a, b) => a.tick - b.tick || (a.type === b.type ? 0 : a.type === "noteOff" ? -1 : 1));
+  const track: MidiEvent[] = [];
+  let last = 0;
+  for (const { tick, ...event } of events) {
+    pushAfter(track, tick - last, { deltaTime: 0, channel, ...event });
+    last = tick;
+  }
+  track.push({ deltaTime: 0, meta: true, type: "endOfTrack" });
+  return track;
 }
 
 export function renderMidiForPlayback(midiBytes: Uint8Array, options: MidiRenderOptions): Uint8Array {
@@ -165,6 +192,17 @@ export function renderMidiForPlayback(midiBytes: Uint8Array, options: MidiRender
     }
   }
 
+  if (options.accompaniment?.length) {
+    // on a channel of its own, so that it cannot cut off a note of the melody
+    const channel = Array.from({ length: 16 }, (_, index) => index).find(
+      (index) => index !== PERCUSSION_CHANNEL && !programChannels.has(index),
+    );
+    if (channel !== undefined) {
+      programChannels.add(channel);
+      tracks.push(accompanimentTrack(options.accompaniment, channel, midi.header.ticksPerBeat || 480, semitones));
+    }
+  }
+
   // Start of the first track: the tempo (when the file has none) and the chosen instrument.
   const setup: MidiEvent[] = [];
   if (!hasTempo) {
@@ -181,7 +219,11 @@ export function renderMidiForPlayback(midiBytes: Uint8Array, options: MidiRender
   tracks[0] = [...setup, ...tracks[0]];
 
   const bytes = writeMidi(
-    { header: { ...midi.header, numTracks: tracks.length }, tracks } as unknown as Parameters<typeof writeMidi>[0],
+    {
+      // a file of format 0 has one track only
+      header: { ...midi.header, format: tracks.length > 1 ? midi.header.format || 1 : midi.header.format, numTracks: tracks.length },
+      tracks,
+    } as unknown as Parameters<typeof writeMidi>[0],
     { running: false },
   );
   return new Uint8Array(bytes);

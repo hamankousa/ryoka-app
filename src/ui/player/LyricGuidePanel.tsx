@@ -24,6 +24,8 @@ import {
 } from "../../domain/midiPitchGuide";
 import { solfaName } from "../../domain/noteNames";
 import { Text } from "../fonts/Text";
+import { IconifyIcon } from "../icons/IconifyIcon";
+import { Tappable } from "../ios/Tappable";
 
 type SubscribePosition = (listener: (positionSec: number) => void) => () => void;
 
@@ -32,6 +34,9 @@ type Props = {
   notes: MidiPitchGuideNote[];
   /** The key (how notes are spelled) and the chords; the chords may be a guess (estimated). */
   harmony?: MidiHarmony;
+  /** The estimated chords sound under the melody, and the way to turn that on and off. */
+  chordsEnabled?: boolean;
+  onChordsEnabledChange?: (enabled: boolean) => void;
   positionSec: number;
   /** The position at every frame (positionSec comes only a few times a second). */
   subscribePosition?: SubscribePosition;
@@ -201,6 +206,8 @@ const LyricLines = memo(function LyricLines({
 const PitchLane = memo(function PitchLane({
   notes,
   harmony,
+  chordsEnabled = false,
+  onChordsEnabledChange,
   positionSec,
   subscribePosition,
   durationSec,
@@ -210,6 +217,8 @@ const PitchLane = memo(function PitchLane({
 }: {
   notes: MidiPitchGuideNote[];
   harmony?: MidiHarmony;
+  chordsEnabled?: boolean;
+  onChordsEnabledChange?: (enabled: boolean) => void;
   positionSec: number;
   subscribePosition?: SubscribePosition;
   durationSec?: number;
@@ -302,11 +311,6 @@ const PitchLane = memo(function PitchLane({
           ))}
         </View>
       ) : null}
-      {showsChords ? (
-        <PlainText testID="mini-player-guide-chord-source" allowFontScaling={false} style={styles.chordSource}>
-          {harmony?.estimated ? "コードは推定" : "コードは楽譜どおり"}
-        </PlainText>
-      ) : null}
       <View style={[styles.laneInner, { top: wordRoom + strip, bottom: bottomRoom }]}>
         {frame.bars.map((bar, index) => {
           let key = noteKey(bar);
@@ -367,6 +371,35 @@ const PitchLane = memo(function PitchLane({
         testID="mini-player-guide-playhead"
         style={[styles.playhead, { left: `${frame.playheadRatio * 100}%` }]}
       />
+      {showsChords && harmony?.accompaniment.length && onChordsEnabledChange ? (
+        <Tappable
+          testID="mini-player-guide-play-chords"
+          accessibilityRole="switch"
+          aria-checked={chordsEnabled}
+          accessibilityLabel="推定したコードを伴奏として鳴らす"
+          feedback="scale"
+          hitSlop={{ top: 6, bottom: 12, left: 12, right: 8 }}
+          style={[styles.chordSwitch, chordsEnabled ? styles.chordSwitchOn : null]}
+          onPress={() => onChordsEnabledChange(!chordsEnabled)}
+        >
+          <IconifyIcon
+            name="speaker"
+            size={11}
+            color={chordsEnabled ? LYRIC_GUIDE_COLORS.active : "rgba(255,255,255,0.7)"}
+          />
+          <PlainText
+            testID="mini-player-guide-chord-source"
+            allowFontScaling={false}
+            style={[styles.chordSwitchText, chordsEnabled ? { color: LYRIC_GUIDE_COLORS.active } : null]}
+          >
+            {chordsEnabled ? "コード再生中（推定）" : "コードを鳴らす（推定）"}
+          </PlainText>
+        </Tappable>
+      ) : showsChords ? (
+        <PlainText testID="mini-player-guide-chord-source" allowFontScaling={false} style={styles.chordSource}>
+          {harmony?.estimated ? "コードは推定" : "コードは楽譜どおり"}
+        </PlainText>
+      ) : null}
     </View>
   );
 });
@@ -380,6 +413,8 @@ const PitchLane = memo(function PitchLane({
 export const LyricGuidePanel = memo(function LyricGuidePanel({
   notes,
   harmony,
+  chordsEnabled,
+  onChordsEnabledChange,
   positionSec,
   subscribePosition,
   durationSec,
@@ -417,6 +452,8 @@ export const LyricGuidePanel = memo(function LyricGuidePanel({
       <PitchLane
         notes={melody}
         harmony={harmony}
+        chordsEnabled={chordsEnabled}
+        onChordsEnabledChange={onChordsEnabledChange}
         positionSec={positionSec}
         subscribePosition={subscribePosition}
         durationSec={durationSec}
@@ -497,6 +534,26 @@ const styles = StyleSheet.create({
     lineHeight: CHORD_STRIP,
     paddingLeft: 4,
     position: "absolute",
+  },
+  chordSwitch: {
+    alignItems: "center",
+    backgroundColor: "rgba(0,0,0,0.28)",
+    borderRadius: 11,
+    flexDirection: "row",
+    gap: 4,
+    height: 22,
+    paddingHorizontal: 8,
+    position: "absolute",
+    right: 6,
+    top: CHORD_STRIP + 4,
+  },
+  chordSwitchOn: {
+    backgroundColor: "rgba(0,0,0,0.5)",
+  },
+  chordSwitchText: {
+    color: "rgba(255,255,255,0.7)",
+    fontSize: 10,
+    lineHeight: 14,
   },
   chordSource: {
     color: "rgba(255,255,255,0.55)",

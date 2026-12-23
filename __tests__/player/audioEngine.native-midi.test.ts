@@ -52,6 +52,7 @@ function createWebMidiStub() {
     loopEnabled: false,
     drumMode: "taiko",
     hasDrums: false,
+    chordsEnabled: false,
   };
   return {
     play: jest.fn(async () => {}),
@@ -62,6 +63,7 @@ function createWebMidiStub() {
     setTempo: jest.fn(async () => {}),
     setTimbre: jest.fn(async () => {}),
     setOctaveShift: jest.fn(async () => {}),
+    setChordsEnabled: jest.fn(async () => {}),
     setLoopEnabled: jest.fn(async () => {}),
     subscribe: jest.fn((listener: (next: MidiPlaybackSnapshot) => void) => {
       listener(snapshot);
@@ -130,6 +132,7 @@ function createNativeMidiStub({ supported }: { supported: boolean }) {
     setTimbre: jest.fn(async (timbre: string) => {
       emit({ timbre });
     }),
+    setChordsEnabled: jest.fn(async () => {}),
     setOctaveShift: jest.fn(async (octaveShift: number) => {
       emit({ octaveShift });
     }),
