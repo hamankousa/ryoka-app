@@ -6,7 +6,7 @@ import {
   toContextTime,
 } from "./midiTransport";
 import { MIDI_GUIDE_MAX_FPS, PLAYER_POSITION_PUBLISH_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
-import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
+import { MidiPitchGuideNote, toPitchGuideNotes } from "../../domain/midiPitchGuide";
 import { assertMidiResponseSize } from "./midiSafety";
 import { prepareWebPlaybackSession } from "./webPlaybackSession";
 import {
@@ -14,7 +14,6 @@ import {
   DrumMode,
   hasPercussion,
   isPercussionNote,
-  melodyNotesOnly,
   taikoVoice,
 } from "../../domain/midiPercussion";
 
@@ -472,11 +471,7 @@ export class WebMidiEngine {
         positionSec: 0,
         durationSec: schedule.durationSec,
         hasDrums: hasPercussion(schedule.notes),
-        midiNotes: melodyNotesOnly(schedule.notes).map((note) => ({
-          noteNumber: note.noteNumber,
-          startSec: note.startSec,
-          endSec: note.endSec,
-        })),
+        midiNotes: toPitchGuideNotes(schedule.notes),
       };
       this.scheduleFromPosition(0);
       this.startTicker();

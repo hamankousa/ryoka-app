@@ -1,7 +1,13 @@
+import { melodyNotesOnly } from "./midiPercussion";
+
 export type MidiPitchGuideNote = {
   noteNumber: number;
   startSec: number;
   endSec: number;
+  /** The syllable sung on this note, when the file has the words (see midiLyrics.ts). */
+  lyric?: string;
+  /** The note belongs to the line that is sung. */
+  sung?: true;
 };
 
 export type MidiPitchGuideBar = {
@@ -13,6 +19,9 @@ export type MidiPitchGuideBar = {
   topRatio: number;
   heightRatio: number;
   isActive: boolean;
+  /** The note has ended. */
+  isPast: boolean;
+  lyric?: string;
 };
 
 export type MidiPitchGuideFrame = {
@@ -37,6 +46,65 @@ const MIN_VISIBLE_WIDTH_RATIO = 0.006;
 const LANE_HEIGHT_FILL_RATIO = 0.84;
 /** More bars than this in the few seconds on screen cannot be told apart; drawing them only costs. */
 export const MAX_PITCH_GUIDE_BARS = 240;
+
+type PlayedNote = MidiPitchGuideNote & { channel?: number };
+
+/** What the guide draws of a song: its notes without the drums, each with its syllable if it has one. */
+export function toPitchGuideNotes(notes: PlayedNote[]): MidiPitchGuideNote[] {
+  return melodyNotesOnly(notes).map((note) => ({
+    noteNumber: note.noteNumber,
+    startSec: note.startSec,
+    endSec: note.endSec,
+    ...(note.lyric ? { lyric: note.lyric } : null),
+    ...(note.sung ? { sung: true as const } : null),
+  }));
+}
+
+const sungCache = new WeakMap<MidiPitchGuideNote[], MidiPitchGuideNote[]>();
+
+/**
+ * The line that is sung, without the accompaniment, when the file says which one it is (it
+ * does when it carries the words). Otherwise every note.
+ */
+export function sungNotesOnly(notes: MidiPitchGuideNote[]): MidiPitchGuideNote[] {
+  const cached = sungCache.get(notes);
+  if (cached) {
+    return cached;
+  }
+  const sung = notes.filter((note) => note.sung);
+  const result = sung.length > 0 ? sung : notes;
+  sungCache.set(notes, result);
+  return result;
+}
+
+const WORD_ROWS = 3;
+const WORD_PUNCTUATION = /[、。，．,.!?！？;；:：]/g;
+
+/** A syllable as it is written above its bar: without the punctuation of the line. */
+export function barWord(lyric: string | undefined): string {
+  return lyric ? lyric.replace(WORD_PUNCTUATION, "") : "";
+}
+
+/**
+ * The row each syllable is written in above its bar (by the start of its note), so that the
+ * syllables of quick notes do not cover each other: 0 right above the bar, 1 and 2 further up.
+ * `secPerChar` is how long the guide takes to move by the width of one character.
+ */
+export function assignWordRows(notes: MidiPitchGuideNote[], secPerChar: number): Map<number, number> {
+  const rows = new Map<number, number>();
+  const freeFromSec = new Array<number>(WORD_ROWS).fill(Number.NEGATIVE_INFINITY);
+  const withWords = notes.filter((note) => barWord(note.lyric)).sort((a, b) => a.startSec - b.startSec);
+  for (const note of withWords) {
+    let row = freeFromSec.findIndex((freeFrom) => note.startSec >= freeFrom - 1e-9);
+    if (row < 0) {
+      // every row is taken: the one that is free first
+      row = freeFromSec.indexOf(Math.min(...freeFromSec));
+    }
+    rows.set(note.startSec, row);
+    freeFromSec[row] = note.startSec + Array.from(barWord(note.lyric)).length * secPerChar;
+  }
+  return rows;
+}
 
 /** The notes sorted by start, with what every frame needs, worked out once per song. */
 type PitchGuideIndex = {
@@ -179,6 +247,8 @@ export function buildMidiPitchGuideFrame(
       topRatio,
       heightRatio: laneHeightRatio,
       isActive,
+      isPast: note.endSec <= safePositionSec,
+      ...(note.lyric ? { lyric: note.lyric } : null),
     });
   }
 

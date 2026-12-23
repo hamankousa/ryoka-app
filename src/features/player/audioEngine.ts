@@ -1,7 +1,7 @@
 import { AudioPlayer, AudioStatus, createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { Platform } from "react-native";
 
-import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
+import { MidiPitchGuideNote, toPitchGuideNotes } from "../../domain/midiPitchGuide";
 import { isMidiUrl } from "./audioSource";
 import { createNativeMidiEngine, NativeMidiEngine, NATIVE_MIDI_UNSUPPORTED_MESSAGE } from "./nativeMidiEngine";
 import { buildMidiSchedule } from "./midiParser";
@@ -10,7 +10,7 @@ import { DEFAULT_NATIVE_MIDI_TIMBRE } from "./nativeMidiVoices";
 import { NowPlayingInfo } from "./nowPlayingInfo";
 import { MidiTimbre, WebMidiEngine } from "./webMidiEngine";
 import { prepareWebPlaybackSession } from "./webPlaybackSession";
-import { DEFAULT_DRUM_MODE, DrumMode, melodyNotesOnly } from "../../domain/midiPercussion";
+import { DEFAULT_DRUM_MODE, DrumMode } from "../../domain/midiPercussion";
 
 /** How many downloaded songs the web player keeps in memory for seeking. */
 const MAX_WEB_COPIES = 3;
@@ -360,11 +360,7 @@ export class AudioEngine {
     assertMidiResponseSize(response);
     const bytes = new Uint8Array(await response.arrayBuffer());
     const schedule = buildMidiSchedule(bytes);
-    return melodyNotesOnly(schedule.notes).map((note) => ({
-      noteNumber: note.noteNumber,
-      startSec: note.startSec,
-      endSec: note.endSec,
-    }));
+    return toPitchGuideNotes(schedule.notes);
   }
 
   private async loadMidiNotesForPlayback(uri: string, requestId: number, backend: BackendType) {

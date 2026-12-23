@@ -33,7 +33,8 @@ const files = ["audio/piano", "audio/transcribed"].flatMap((folder) => {
       );
 
       expect({ name, notes: after.notes.length }).toEqual({ name, notes: before.notes.length });
-      expect(after.notes).toEqual(before.notes);
+      // the words are for the screen, not for the player: the file that is played has none
+      expect(after.notes).toEqual(before.notes.map(({ lyric: _lyric, sung: _sung, ...sound }) => sound));
       expect(Math.abs(after.durationSec - before.durationSec)).toBeLessThan(1e-6);
     }
   });

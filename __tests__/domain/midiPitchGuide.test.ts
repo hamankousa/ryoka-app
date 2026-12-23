@@ -1,4 +1,11 @@
-import { MAX_PITCH_GUIDE_BARS, buildMidiPitchGuideFrame } from "../../src/domain/midiPitchGuide";
+import {
+  MAX_PITCH_GUIDE_BARS,
+  assignWordRows,
+  barWord,
+  buildMidiPitchGuideFrame,
+  sungNotesOnly,
+  toPitchGuideNotes,
+} from "../../src/domain/midiPitchGuide";
 
 describe("buildMidiPitchGuideFrame", () => {
   it("builds visible bars from notes around playhead", () => {
@@ -86,5 +93,105 @@ describe("buildMidiPitchGuideFrame", () => {
       buildMidiPitchGuideFrame(notes, 3 + step * 0.01);
     }
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
+describe("toPitchGuideNotes", () => {
+  it("keeps the syllable and the mark of the sung line, and leaves the drums out", () => {
+    const notes = toPitchGuideNotes([
+      { channel: 0, noteNumber: 60, startSec: 0, endSec: 1, lyric: "み", sung: true },
+      { channel: 0, noteNumber: 62, startSec: 1, endSec: 2, sung: true },
+      { channel: 1, noteNumber: 48, startSec: 0, endSec: 2 },
+      { channel: 9, noteNumber: 36, startSec: 0, endSec: 0.1 },
+    ]);
+
+    expect(notes).toEqual([
+      { noteNumber: 60, startSec: 0, endSec: 1, lyric: "み", sung: true },
+      { noteNumber: 62, startSec: 1, endSec: 2, sung: true },
+      { noteNumber: 48, startSec: 0, endSec: 2 },
+    ]);
+  });
+});
+
+describe("sungNotesOnly", () => {
+  it("keeps only the line that is sung when the file says which one it is", () => {
+    const notes = [
+      { noteNumber: 60, startSec: 0, endSec: 1, lyric: "み", sung: true as const },
+      { noteNumber: 48, startSec: 0, endSec: 2 },
+    ];
+
+    expect(sungNotesOnly(notes)).toEqual([notes[0]]);
+    // the same list every time, so what is built from it is not built again
+    expect(sungNotesOnly(notes)).toBe(sungNotesOnly(notes));
+  });
+
+  it("keeps every note of a file without words", () => {
+    const notes = [
+      { noteNumber: 60, startSec: 0, endSec: 1 },
+      { noteNumber: 48, startSec: 0, endSec: 2 },
+    ];
+
+    expect(sungNotesOnly(notes)).toBe(notes);
+  });
+});
+
+describe("buildMidiPitchGuideFrame with words", () => {
+  it("hands each bar its syllable and says which bars are behind the playhead", () => {
+    const frame = buildMidiPitchGuideFrame(
+      [
+        { noteNumber: 60, startSec: 0, endSec: 1, lyric: "み" },
+        { noteNumber: 62, startSec: 1, endSec: 2, lyric: "や" },
+        { noteNumber: 64, startSec: 2, endSec: 3 },
+      ],
+      1.5,
+      { lookBehindSec: 2, lookAheadSec: 3 },
+    );
+
+    expect(frame.bars.map((bar) => [bar.lyric, bar.isPast, bar.isActive])).toEqual([
+      ["み", true, false],
+      ["や", false, true],
+      [undefined, false, false],
+    ]);
+  });
+});
+
+describe("assignWordRows", () => {
+  it("writes the syllables of quick notes in rows above each other, and the rest right above their bars", () => {
+    const rows = assignWordRows(
+      [
+        { noteNumber: 60, startSec: 0, endSec: 0.1, lyric: "か" },
+        { noteNumber: 60, startSec: 0.1, endSec: 0.2, lyric: "な" },
+        { noteNumber: 60, startSec: 0.2, endSec: 0.3, lyric: "に" },
+        { noteNumber: 60, startSec: 1, endSec: 2, lyric: "ー" },
+        { noteNumber: 62, startSec: 2, endSec: 3 },
+        { noteNumber: 62, startSec: 3, endSec: 4, lyric: "な" },
+      ],
+      0.25,
+    );
+
+    expect([0, 0.1, 0.2, 1, 3].map((startSec) => rows.get(startSec))).toEqual([0, 1, 2, 0, 0]);
+    expect(rows.has(2)).toBe(false);
+  });
+
+  it("gives a syllable of two characters twice the room", () => {
+    const rows = assignWordRows(
+      [
+        { noteNumber: 60, startSec: 0, endSec: 0.3, lyric: "きょ" },
+        { noteNumber: 60, startSec: 0.3, endSec: 0.6, lyric: "う、" },
+        { noteNumber: 60, startSec: 0.6, endSec: 0.9, lyric: "も" },
+      ],
+      0.25,
+    );
+
+    // う would start inside きょ; も comes after both (the comma is not written)
+    expect([0, 0.3, 0.6].map((startSec) => rows.get(startSec))).toEqual([0, 1, 0]);
+  });
+});
+
+describe("barWord", () => {
+  it("leaves the punctuation of the line out of what is written above a bar", () => {
+    expect(barWord("の、")).toBe("の");
+    expect(barWord("der,")).toBe("der");
+    expect(barWord(undefined)).toBe("");
   });
 });

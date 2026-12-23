@@ -44,6 +44,7 @@ import { useReduceMotion } from "../ios/useReduceMotion";
 import { getSongColors, SongArtwork } from "../songs/SongArtwork";
 import { mixHex } from "../../domain/color";
 import { DRUM_MODE_LABELS, DRUM_MODES, DrumMode } from "../../domain/midiPercussion";
+import { LyricGuidePanel } from "./LyricGuidePanel";
 import { MidiPitchGuide } from "./MidiPitchGuide";
 import { useSafeInsets } from "../ios/useSafeInsets";
 import { cssFontStack } from "../../domain/appFonts";
@@ -81,7 +82,10 @@ type Props = {
   /** Something to know about what plays (not an error), shown instead of the source line. */
   noticeMessage?: string;
   lyricsHtml?: string;
-  /** Score of the current song as page images; shows the 歌詞｜楽譜 switch when there is one. */
+  /**
+   * Score of the current song as page images; 楽譜 joins the switch above the lyrics when there
+   * is one. (音程, the words over the pitch bars, joins it while a melody plays.)
+   */
   scorePages?: string[];
   /** Downloaded score PDF (phone app), shown instead of the images so it works offline. */
   scoreOfflinePdf?: string;
@@ -149,6 +153,11 @@ const NP_CLEAR = "rgba(255,255,255,0)";
 /** The two-way switches are fixed in width (see styles.sourceTrack): 3px padding on each side. */
 const SOURCE_SEGMENT_WIDTH = (156 - 6) / 2;
 const READING_SEGMENT_WIDTH = (136 - 6) / 2;
+/** With all three of 歌詞・楽譜・音程 the title needs the room: narrower, and without the icons. */
+const READING_SEGMENT_WIDTH_OF_THREE = 52;
+type ReadingPanel = "lyrics" | "score" | "guide";
+const READING_LABELS: Record<ReadingPanel, string> = { lyrics: "歌詞", score: "楽譜", guide: "音程" };
+const READING_ICONS = { lyrics: "lyrics", score: "score", guide: "musicNote" } as const;
 const TOP_BAR_HEIGHT = 22 + 52;
 const LYRICS_SIZES = [
   { label: "小", px: 18 },
@@ -157,8 +166,9 @@ const LYRICS_SIZES = [
 ];
 // Remembered while the app is open.
 let lastLyricsSizeIndex = 1;
-/** Lyrics or score: whichever was shown last opens again next time. */
-let lastReadingPanel: "lyrics" | "score" = "lyrics";
+const NO_NOTES: MidiPitchGuideNote[] = [];
+/** Lyrics, score or 音程: whichever was shown last opens again next time. */
+let lastReadingPanel: ReadingPanel = "lyrics";
 
 export type QueueEntry = { song: { id: string; title: string; yearLabel?: string }; index: number };
 
@@ -317,13 +327,26 @@ export function MiniPlayer({
   const [scrubRatio, setScrubRatio] = useState<number | null>(null);
   const [tempoWidth, setTempoWidth] = useState(0);
   // Lyrics are what people open the player for: show them straight away (no cover art).
-  const [panel, setPanel] = useState<"lyrics" | "score" | "queue">(lastReadingPanel);
-  const showReading = (next: "lyrics" | "score") => {
+  const [panel, setPanel] = useState<ReadingPanel | "queue">(lastReadingPanel);
+  const showReading = (next: ReadingPanel) => {
     lastReadingPanel = next;
     setPanel(next);
   };
   const hasScore = (scorePages?.length ?? 0) > 0 || Boolean(scoreOfflinePdf);
-  const readingPanel = lastReadingPanel === "score" && hasScore ? "score" : "lyrics";
+  const hasMidiNotes = Boolean(midiNotes && midiNotes.length > 0);
+  // 音程 is for a melody (piano or 耳コピ). It is offered from the moment one is chosen, before
+  // its notes have arrived, so the panel does not flick to the lyrics between two songs.
+  const hasGuide = hasMidiNotes || sourceDisplay(sourceLabel) === "ピアノ" || sourceDisplay(sourceLabel) === "耳コピ";
+  const readingKinds = useMemo<ReadingPanel[]>(
+    () => ["lyrics", ...(hasScore ? (["score"] as const) : []), ...(hasGuide ? (["guide"] as const) : [])],
+    [hasGuide, hasScore],
+  );
+  const readingSegmentWidth = readingKinds.length > 2 ? READING_SEGMENT_WIDTH_OF_THREE : READING_SEGMENT_WIDTH;
+  /** The reading panel to come back to from the queue: the last one chosen, if this song has it. */
+  const readingPanel: ReadingPanel = readingKinds.includes(lastReadingPanel) ? lastReadingPanel : "lyrics";
+  /** What the big area shows now: a choice this song does not have falls back to the lyrics. */
+  const shownPanel: ReadingPanel | "queue" =
+    panel === "queue" ? "queue" : readingKinds.includes(panel) ? panel : "lyrics";
   const [lyricsSizeIndex, setLyricsSizeIndex] = useState(lastLyricsSizeIndex);
   const lyricsSize = LYRICS_SIZES[lyricsSizeIndex];
   const tempoRatioRef = useRef(0);
@@ -515,8 +538,10 @@ export function MiniPlayer({
 
   const backdrop = useMemo(() => buildNowPlayingBackdrop(songId), [songId]);
   const sheetPalette = useMemo(() => getThemePalette("dark"), []);
+  // the small guide below the fold would only show what 音程 already shows, larger
+  const showSmallGuide = hasMidiNotes && shownPanel !== "guide";
   const hasExtras = Boolean(
-    (midiNotes && midiNotes.length > 0) || canControlTempo || canControlTimbre || canControlOctave || showMelodySwitch,
+    showSmallGuide || canControlTempo || canControlTimbre || canControlOctave || showMelodySwitch,
   );
   // Fill the screen below the top bar; extra piano controls live below the fold.
   const mainHeight = Math.max(
@@ -694,34 +719,45 @@ export function MiniPlayer({
                     {creditsText && creditsText !== "-" ? creditsText : (yearLabel ?? "")}
                   </Text>
                 </Tappable>
-                {hasScore ? (
+                {readingKinds.length > 1 ? (
                   <View
                     testID="mini-player-reading-switch"
-                    style={[styles.sourceTrack, styles.readingTrack, { backgroundColor: NP.chip }]}
+                    style={[
+                      styles.sourceTrack,
+                      { backgroundColor: NP.chip, width: readingSegmentWidth * readingKinds.length + 6 },
+                    ]}
                     accessibilityRole="tablist"
                   >
                     <SlidingThumb
-                      x={readingPanel === "score" ? READING_SEGMENT_WIDTH : 0}
+                      x={readingKinds.indexOf(readingPanel) * readingSegmentWidth}
                       shown={panel !== "queue"}
-                      width={READING_SEGMENT_WIDTH}
+                      width={readingSegmentWidth}
                       color={NP.text}
                       reduceMotion={reduceMotion}
                     />
-                    {(["lyrics", "score"] as const).map((kind) => {
-                      const selected = panel === kind;
+                    {readingKinds.map((kind) => {
+                      const selected = shownPanel === kind;
                       return (
                         <Tappable
                           key={kind}
                           testID={`mini-player-show-${kind}`}
                           accessibilityRole="tab"
-                          accessibilityLabel={kind === "lyrics" ? "歌詞を表示" : "楽譜を表示"}
+                          accessibilityLabel={
+                            kind === "guide" ? "歌詞と音の高さを表示" : `${READING_LABELS[kind]}を表示`
+                          }
                           accessibilityState={{ selected }}
                           style={styles.sourceSegment}
                           onPress={() => showReading(kind)}
                         >
-                          <IconifyIcon name={kind} size={15} color={selected ? backdrop.bottom : NP.text} />
+                          {readingKinds.length > 2 ? null : (
+                            <IconifyIcon
+                              name={READING_ICONS[kind]}
+                              size={15}
+                              color={selected ? backdrop.bottom : NP.text}
+                            />
+                          )}
                           <Text style={[styles.sourceLabel, { color: selected ? backdrop.bottom : NP.text }]}>
-                            {kind === "lyrics" ? "歌詞" : "楽譜"}
+                            {READING_LABELS[kind]}
                           </Text>
                         </Tappable>
                       );
@@ -732,18 +768,27 @@ export function MiniPlayer({
               <View style={styles.panel}>
                 {/* lyrics, score and the queue fade in as they replace each other */}
                 <Appear
-                  key={panel === "queue" ? "queue" : panel === "score" && hasScore ? "score" : "lyrics"}
+                  key={shownPanel}
                   style={styles.flex}
                   durationMs={220}
                 >
-                  {panel === "score" && hasScore ? (
+                  {shownPanel === "guide" ? (
+                    <LyricGuidePanel
+                      notes={midiNotes ?? NO_NOTES}
+                      positionSec={positionSec}
+                      subscribePosition={subscribeMidiPosition}
+                      durationSec={durationSec}
+                      lookAheadSec={midiGuideLookAheadSec}
+                      lyricsFont={lyricsFont}
+                    />
+                  ) : shownPanel === "score" ? (
                     <ScoreView
                       key={songId}
                       pages={scorePages ?? []}
                       offlinePdfUri={scoreOfflinePdf}
                       testID="mini-player-score-panel"
                     />
-                  ) : panel !== "queue" ? (
+                  ) : shownPanel !== "queue" ? (
                     <View testID="mini-player-lyrics-panel" style={styles.flex}>
                       {Platform.OS === "web" ? (
                         <ScrollView
@@ -981,7 +1026,7 @@ export function MiniPlayer({
                 <View style={styles.moreHint} pointerEvents="none">
                   <IconifyIcon name="chevronDown" size={14} color={NP.faint} />
                   <Text style={[styles.moreHintText, { color: NP.faint }]}>
-                    下にスクロールで{midiNotes && midiNotes.length > 0 ? "音の高さガイド・" : ""}ピアノの設定
+                    下にスクロールで{showSmallGuide ? "音の高さガイド・" : ""}ピアノの設定
                   </Text>
                 </View>
               ) : null}
@@ -1039,7 +1084,7 @@ export function MiniPlayer({
               </View>
             ) : null}
 
-            {midiNotes && midiNotes.length > 0 ? (
+            {showSmallGuide && midiNotes ? (
               <View style={styles.block}>
                 <MidiPitchGuide
                   notes={midiNotes}
@@ -1559,9 +1604,6 @@ const styles = StyleSheet.create({
     height: 80,
     justifyContent: "center",
     width: 80,
-  },
-  readingTrack: {
-    width: 136,
   },
   sourceTrack: {
     borderRadius: 22,

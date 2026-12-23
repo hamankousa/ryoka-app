@@ -1,3 +1,4 @@
+import { cleanLyricSyllable, decodeMidiText } from "../../domain/midiLyrics";
 import {
   MAX_MIDI_DURATION_SEC,
   MIDI_TOO_LONG_MESSAGE,
@@ -13,6 +14,7 @@ type MidiEventLike = {
   velocity?: number;
   channel?: number;
   microsecondsPerBeat?: number;
+  text?: string;
 };
 
 export type MidiNote = {
@@ -21,6 +23,10 @@ export type MidiNote = {
   velocity: number;
   startSec: number;
   endSec: number;
+  /** The syllable sung on this note, when the file carries the words. */
+  lyric?: string;
+  /** Set on the notes of the sung line (the tune the words belong to), when the file has words. */
+  sung?: true;
 };
 
 export type MidiSchedule = {
@@ -73,6 +79,63 @@ function createTickToSeconds(points: TempoPoint[], ticksPerBeat: number) {
   };
 }
 
+type TimedLyric = { tick: number; text: string };
+
+/**
+ * Puts the words on the notes they are sung on. The score program writes the words on a track
+ * of their own, at the ticks of the notes of the tune; the tune is the track most of whose
+ * notes start with a syllable (an accompaniment shares only some of those ticks).
+ */
+function attachLyrics(notes: MidiNote[], noteTracks: number[], noteStartTicks: number[], lyrics: TimedLyric[]) {
+  if (lyrics.length === 0 || notes.length === 0) {
+    return;
+  }
+  const lyricTicks = new Set(lyrics.map((item) => item.tick));
+  const startsWithWord = new Map<number, Set<number>>();
+  noteTracks.forEach((track, index) => {
+    if (lyricTicks.has(noteStartTicks[index])) {
+      const ticks = startsWithWord.get(track) ?? new Set<number>();
+      ticks.add(noteStartTicks[index]);
+      startsWithWord.set(track, ticks);
+    }
+  });
+  let sungTrack = -1;
+  let most = 0;
+  for (const [track, ticks] of startsWithWord) {
+    if (ticks.size > most || (ticks.size === most && track < sungTrack)) {
+      sungTrack = track;
+      most = ticks.size;
+    }
+  }
+  if (sungTrack < 0) {
+    return;
+  }
+
+  // the note of the tune that starts at each tick (the top one, should two start together)
+  const noteAtTick = new Map<number, MidiNote>();
+  notes.forEach((note, index) => {
+    if (noteTracks[index] !== sungTrack) {
+      return;
+    }
+    note.sung = true;
+    const other = noteAtTick.get(noteStartTicks[index]);
+    if (!other || note.noteNumber > other.noteNumber) {
+      noteAtTick.set(noteStartTicks[index], note);
+    }
+  });
+
+  let previous: MidiNote | undefined;
+  for (const item of [...lyrics].sort((a, b) => a.tick - b.tick)) {
+    // a syllable with no note of its own (a held sound) goes with the note before it
+    const target = noteAtTick.get(item.tick) ?? previous;
+    if (!target) {
+      continue;
+    }
+    target.lyric = (target.lyric ?? "") + item.text;
+    previous = target;
+  }
+}
+
 export function buildMidiSchedule(midiBytes: Uint8Array): MidiSchedule {
   const midi = parseMidiSafely(midiBytes);
   const ticksPerBeat = midi.header.ticksPerBeat;
@@ -83,15 +146,33 @@ export function buildMidiSchedule(midiBytes: Uint8Array): MidiSchedule {
   const tickToSeconds = createTickToSeconds(collectTempoPoints(midi.tracks as MidiEventLike[][]), ticksPerBeat);
 
   const notes: MidiNote[] = [];
+  // for each note, in step with `notes`: the track it is on and the tick it starts at
+  const noteTracks: number[] = [];
+  const noteStartTicks: number[] = [];
   const noteOnTicks = new Map<string, { ticks: number; velocity: number }>();
+  // The first track with words. A second one is another verse written under the same notes.
+  let lyricTrack = -1;
+  const lyrics: TimedLyric[] = [];
   let maxTick = 0;
 
-  for (const track of midi.tracks) {
+  for (let trackIndex = 0; trackIndex < midi.tracks.length; trackIndex += 1) {
+    const track = midi.tracks[trackIndex];
     let tick = 0;
     for (const rawEvent of track) {
       const event = rawEvent as MidiEventLike;
       tick += event.deltaTime ?? 0;
       maxTick = Math.max(maxTick, tick);
+
+      if (event.type === "lyrics" && typeof event.text === "string") {
+        if (lyricTrack < 0) {
+          lyricTrack = trackIndex;
+        }
+        const text = cleanLyricSyllable(decodeMidiText(event.text));
+        if (lyricTrack === trackIndex && text) {
+          lyrics.push({ tick, text });
+        }
+        continue;
+      }
 
       if (event.type === "noteOn" && (event.velocity ?? 0) > 0) {
         const channel = event.channel ?? 0;
@@ -126,8 +207,12 @@ export function buildMidiSchedule(midiBytes: Uint8Array): MidiSchedule {
         startSec: tickToSeconds(start.ticks),
         endSec: tickToSeconds(endTick),
       });
+      noteTracks.push(trackIndex);
+      noteStartTicks.push(start.ticks);
     }
   }
+
+  attachLyrics(notes, noteTracks, noteStartTicks, lyrics);
 
   // a loop, not Math.max(...notes): spreading a long list overflows the call stack
   let durationSec = Math.max(tickToSeconds(maxTick), 0);

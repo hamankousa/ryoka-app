@@ -3,8 +3,8 @@ import { Platform } from "react-native";
 
 import RyokaMidi, { RyokaMidiNativeModule, RyokaMidiStatus } from "../../../modules/ryoka-midi";
 import { MIDI_GUIDE_MAX_FPS, PLAYER_POSITION_PUBLISH_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
-import { DEFAULT_DRUM_MODE, DrumMode, hasPercussion, melodyNotesOnly } from "../../domain/midiPercussion";
-import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
+import { DEFAULT_DRUM_MODE, DrumMode, hasPercussion } from "../../domain/midiPercussion";
+import { MidiPitchGuideNote, toPitchGuideNotes } from "../../domain/midiPitchGuide";
 import { buildMidiSchedule } from "./midiParser";
 import { base64ToBytes, bytesToBase64, renderMidiForPlayback } from "./midiRender";
 import { MAX_MIDI_FILE_BYTES, MIDI_TOO_LARGE_MESSAGE, MidiFileError, assertMidiResponseSize } from "./midiSafety";
@@ -371,11 +371,7 @@ export function createNativeMidiEngine({
         // another song was asked for while this one was downloading
         return;
       }
-      const notes = melodyNotesOnly(schedule.notes).map((note) => ({
-        noteNumber: note.noteNumber,
-        startSec: note.startSec,
-        endSec: note.endSec,
-      }));
+      const notes = toPitchGuideNotes(schedule.notes);
 
       source = { uri, bytes };
       reloadWanted = false;

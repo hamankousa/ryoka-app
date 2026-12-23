@@ -59,7 +59,8 @@ describe("renderMidiForPlayback", () => {
     const before = buildMidiSchedule(songBytes());
     const { schedule, midi } = render();
 
-    expect(schedule.notes).toEqual(before.notes);
+    // what sounds is kept; the words (and which line is sung) are not written for the player
+    expect(schedule.notes).toEqual(before.notes.map(({ lyric: _lyric, sung: _sung, ...sound }) => sound));
     expect(schedule.durationSec).toBeCloseTo(before.durationSec, 6);
     expect(midi.header.ticksPerBeat).toBe(384);
   });
