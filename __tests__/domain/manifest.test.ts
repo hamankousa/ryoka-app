@@ -355,4 +355,41 @@ describe("parseManifest (the melody transcribed from the vocal recording)", () =
     expect(song.audio.transcribedMidiUrl).toBe(`${BASE}audio/transcribed/m45.midi`);
     expect(song.audio.transcribedConfidence).toBeUndefined();
   });
+
+  it("keeps the song, without the melody, when one of the melody's own fields is broken", () => {
+    for (const broken of [
+      { transcribedMidiUrl: null },
+      { transcribedMidiUrl: "" },
+      { transcribedMidiUrl: 5 },
+    ]) {
+      const manifest = parseManifest({ version: "2026-12-23", songs: [withTranscribed(broken)] }, BASE);
+      const song = manifest.songs[0];
+      expect([broken, song?.id]).toEqual([broken, "m45"]);
+      expect(song.audio.vocalMp3Url).toBe(`${BASE}audio/vocal/m45.mp3`);
+      expect(hasAudioSource(song, "transcribed")).toBe(false);
+      expect(song.audio.transcribedSizeBytes).toBeUndefined();
+      expect(song.audio.transcribedConfidence).toBeUndefined();
+    }
+    // a broken size or hash only loses that number: the melody is played, never saved
+    for (const broken of [{ transcribedSizeBytes: 0 }, { transcribedSizeBytes: "15" }, { transcribedSha256: "abc" }]) {
+      const manifest = parseManifest({ version: "2026-12-23", songs: [withTranscribed(broken)] }, BASE);
+      const song = manifest.songs[0];
+      expect([broken, song?.id]).toEqual([broken, "m45"]);
+      expect(song.audio.vocalMp3Url).toBe(`${BASE}audio/vocal/m45.mp3`);
+      expect(song.audio.transcribedMidiUrl).toBe(`${BASE}audio/transcribed/m45.midi`);
+    }
+  });
+
+  it("takes the melody only as a MIDI file (the player picks its engine by the file's ending)", () => {
+    for (const url of ["audio/transcribed/m45.mp3", "audio/transcribed/m45", "audio/transcribed/m45.midi.txt"]) {
+      const manifest = parseManifest({ version: "2026-12-23", songs: [withTranscribed({ transcribedMidiUrl: url })] }, BASE);
+      expect([url, manifest.songs[0]?.id]).toEqual([url, "m45"]);
+      expect([url, hasAudioSource(manifest.songs[0], "transcribed")]).toEqual([url, false]);
+    }
+    const mid = parseManifest(
+      { version: "2026-12-23", songs: [withTranscribed({ transcribedMidiUrl: "audio/transcribed/m45.MID" })] },
+      BASE,
+    );
+    expect(hasAudioSource(mid.songs[0], "transcribed")).toBe(true);
+  });
 });

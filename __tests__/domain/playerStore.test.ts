@@ -198,6 +198,15 @@ describe("the melody transcribed from the vocal recording", () => {
     expect(resolveAudioSource(noPiano, "piano")).toBe("vocal");
   });
 
+  it("is the last stand-in on a song that has neither the vocal nor the piano part", () => {
+    const only: SongManifestItem = {
+      ...song("x01"),
+      audio: { transcribedMidiUrl: "https://example.com/transcribed/x01.midi", defaultSource: "vocal" },
+    };
+    expect(resolveAudioSource(only, "vocal")).toBe("transcribed");
+    expect(resolveAudioSource(only, "piano")).toBe("transcribed");
+  });
+
   it("is always played from the content host (it is not among the saved files)", () => {
     const current = withTranscribed("m45");
     const offline = {

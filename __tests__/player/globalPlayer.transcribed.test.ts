@@ -29,16 +29,19 @@ jest.mock("../../src/features/download/downloadService", () => ({
 
 import { audioEngine } from "../../src/features/player/audioEngine";
 import {
+  canPlayOnThisDevice,
   getGlobalPlayerState,
   nextGlobal,
   playSongWithQueue,
   selectSourceGlobal,
   TRANSCRIBED_FAILED_NOTICE,
+  TRANSCRIBED_ONLY_UNPLAYABLE_MESSAGE,
   TRANSCRIBED_UNAVAILABLE_NOTICE,
 } from "../../src/features/player/globalPlayer";
 import { NATIVE_MIDI_UNSUPPORTED_MESSAGE } from "../../src/features/player/nativeMidiEngine";
 
 const play = audioEngine.play as jest.Mock;
+const canPlayMidi = audioEngine.canPlayMidi as jest.Mock;
 
 function song(id: string, transcribed = true) {
   return {
@@ -62,6 +65,7 @@ describe("the melody transcribed from the vocal recording (耳コピ)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     play.mockImplementation(async () => {});
+    canPlayMidi.mockImplementation(() => true);
   });
 
   it("plays from the content host when chosen, and the player says so", async () => {
@@ -126,5 +130,33 @@ describe("the melody transcribed from the vocal recording (耳コピ)", () => {
 
     expect(getGlobalPlayerState().source).toBe("vocal");
     expect(getGlobalPlayerState().notice).toBe(TRANSCRIBED_FAILED_NOTICE);
+  });
+
+  // The content side only adds the melody to songs with a vocal recording. Should that ever
+  // change, a song with nothing else still plays where MIDI plays.
+  describe("on a song that has nothing else", () => {
+    const only = {
+      ...song("x01"),
+      audio: { transcribedMidiUrl: "https://example.com/transcribed/x01.midi", defaultSource: "vocal" as const },
+    };
+
+    it("plays, as the last stand-in, where MIDI plays", async () => {
+      expect(canPlayOnThisDevice(only)).toBe(true);
+
+      await playSongWithQueue([songs[0], only], only, "vocal", false);
+
+      expect(play).toHaveBeenCalledWith("https://example.com/transcribed/x01.midi", expect.anything());
+      expect(getGlobalPlayerState().source).toBe("transcribed");
+    });
+
+    it("is refused with its own reason where MIDI does not play", async () => {
+      canPlayMidi.mockImplementation(() => false);
+
+      expect(canPlayOnThisDevice(only)).toBe(false);
+      await expect(playSongWithQueue([only], only, "transcribed", false)).rejects.toThrow(
+        TRANSCRIBED_ONLY_UNPLAYABLE_MESSAGE,
+      );
+      expect(play).not.toHaveBeenCalled();
+    });
   });
 });

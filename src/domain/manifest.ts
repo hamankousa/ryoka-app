@@ -38,9 +38,11 @@ const AudioSchema = z.object({
   pianoSha256: Sha256Field.optional(),
   vocalAlternates: z.array(AlternateSchema).optional(),
   /** The melody a program wrote down from the vocal recording (a MIDI file; uncertain). */
-  transcribedMidiUrl: UrlField.optional(),
-  transcribedSizeBytes: SizeField.optional(),
-  transcribedSha256: Sha256Field.optional(),
+  // A broken value in one of the melody's own fields only loses the melody (or that number),
+  // never the song: it is an extra, and the vocal and the piano part must stay readable.
+  transcribedMidiUrl: UrlField.optional().catch(undefined),
+  transcribedSizeBytes: SizeField.optional().catch(undefined),
+  transcribedSha256: Sha256Field.optional().catch(undefined),
   /** A word this app does not know is read as "not said" (the song is kept). */
   transcribedConfidence: z.enum(["high", "medium", "low"]).optional().catch(undefined),
   /** A source this app does not know is read as "not said" (the song is kept). */
@@ -242,6 +244,12 @@ function compact<T extends object>(record: T): T {
   return result as T;
 }
 
+/** ".mid" or ".midi", before any query or fragment (the same test the player uses). */
+function endsLikeMidi(url: string) {
+  const clean = url.split("?")[0].split("#")[0].toLowerCase();
+  return clean.endsWith(".mid") || clean.endsWith(".midi");
+}
+
 function normalizeAudio(audio: z.infer<typeof AudioSchema> | undefined, baseUrl: string): AudioAsset {
   const source = audio ?? {};
   const resolve = (url: string | undefined) => (url === undefined ? null : resolveContentUrl(baseUrl, url));
@@ -266,7 +274,10 @@ function normalizeAudio(audio: z.infer<typeof AudioSchema> | undefined, baseUrl:
     return mp3Url ? [compact({ ...alternate, mp3Url })] : [];
   });
 
-  const transcribedUrl = resolve(source.transcribedMidiUrl);
+  // Only as a MIDI file: the player picks its engine by the file's ending, so anything else
+  // would be handed to the recording player and fail there.
+  const transcribedResolved = resolve(source.transcribedMidiUrl);
+  const transcribedUrl = transcribedResolved && endsLikeMidi(transcribedResolved) ? transcribedResolved : null;
 
   const available = { vocal: Boolean(vocalUrl), piano: Boolean(pianoUrl) };
   const wanted = source.defaultSource ?? "vocal";

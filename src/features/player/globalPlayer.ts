@@ -39,19 +39,29 @@ const SOURCE_NAMES: Record<AudioSource, string> = { vocal: "歌", piano: "ピア
 /** A song with only the piano part, chosen on a phone that cannot play the piano. */
 export const PIANO_ONLY_UNPLAYABLE_MESSAGE = "この曲はピアノの音源しかなく、この端末ではピアノを再生できないため再生できません。";
 
+/** A song with only the transcribed melody, chosen on a phone that cannot play MIDI. */
+export const TRANSCRIBED_ONLY_UNPLAYABLE_MESSAGE =
+  "この曲は耳コピの音源しかなく、この端末では耳コピを再生できないため再生できません。";
+
 /**
- * Whether this device can play something of the song: its sung track, or its piano part where
- * the piano plays (a piano-only song does not play on iPhone and in Expo Go).
+ * Whether this device can play something of the song: its sung track, or one of its MIDI
+ * sources (the piano part, the transcribed melody) where MIDI plays. A song with only MIDI
+ * sources does not play on iPhone and in Expo Go.
  */
 export function canPlayOnThisDevice(song: SongManifestItem) {
   if (hasAudioSource(song, "vocal")) {
     return true;
   }
   const piano = song.audio.pianoMp3Url;
-  if (!piano) {
-    return false;
+  if (piano && !isMidiUrl(piano)) {
+    return true;
   }
-  return !isMidiUrl(piano) || audioEngine.canPlayMidi();
+  return (Boolean(piano) || hasAudioSource(song, "transcribed")) && audioEngine.canPlayMidi();
+}
+
+/** Why a song with sources cannot be played here (see canPlayOnThisDevice). */
+function unplayableMessage(song: SongManifestItem) {
+  return song.audio.pianoMp3Url ? PIANO_ONLY_UNPLAYABLE_MESSAGE : TRANSCRIBED_ONLY_UNPLAYABLE_MESSAGE;
 }
 
 const playerStore = createPlayerStore();
@@ -290,7 +300,7 @@ export async function playSongWithQueue(
     throw new Error(NO_AUDIO_MESSAGE);
   }
   if (!canPlayOnThisDevice(song)) {
-    throw new Error(PIANO_ONLY_UNPLAYABLE_MESSAGE);
+    throw new Error(unplayableMessage(song));
   }
   // Songs this device cannot play (no recording, or only a piano part where the piano does not
   // play) are left out of the queue, so "next" and the end of a song never stop on one.
