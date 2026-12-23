@@ -106,6 +106,42 @@ export function assignWordRows(notes: MidiPitchGuideNote[], secPerChar: number):
   return rows;
 }
 
+/** Tells a note from the others of the song, in the list and among the bars alike. */
+export function noteKey(note: { noteNumber: number; startSec: number }) {
+  return `${note.noteNumber}:${note.startSec}`;
+}
+
+/**
+ * Which notes get their name written under their bar. A name is centred on its bar and often wider
+ * than a quick note, so one that would run into a name already written is left out: most often the
+ * same note again, or, when the bars lie close together, a neighbouring one.
+ */
+export function assignNoteNames(
+  notes: MidiPitchGuideNote[],
+  nameWidthSec: (noteNumber: number) => number,
+  /** Notes nearer than this in pitch have their names on the same height. */
+  sameHeightSemitones: number,
+): Set<string> {
+  const named = new Set<string>();
+  const written: Array<{ noteNumber: number; endSec: number }> = [];
+  for (const note of [...notes].sort((a, b) => a.startSec - b.startSec)) {
+    const width = nameWidthSec(note.noteNumber);
+    const from = (note.startSec + note.endSec) / 2 - width / 2;
+    const covered = written.some(
+      (other) => from < other.endSec - 1e-9 && Math.abs(other.noteNumber - note.noteNumber) < sameHeightSemitones,
+    );
+    if (covered) {
+      continue;
+    }
+    named.add(noteKey(note));
+    written.push({ noteNumber: note.noteNumber, endSec: from + width });
+    if (written.length > 12) {
+      written.shift();
+    }
+  }
+  return named;
+}
+
 /** The notes sorted by start, with what every frame needs, worked out once per song. */
 type PitchGuideIndex = {
   sorted: MidiPitchGuideNote[];

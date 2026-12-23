@@ -126,6 +126,7 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
         positionSec={playbackSnapshot.positionSec}
         durationSec={playbackSnapshot.durationSec}
         midiNotes={playbackSnapshot.midiNotes}
+        midiHarmony={playbackSnapshot.midiHarmony}
         subscribeMidiPosition={audioEngine.subscribePosition}
         tempoRate={playbackSnapshot.tempoRate}
         timbre={playbackSnapshot.timbre}

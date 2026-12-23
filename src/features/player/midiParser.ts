@@ -1,4 +1,14 @@
+import {
+  HarmonyMeter,
+  HarmonyNote,
+  MidiHarmony,
+  chordName,
+  estimateChords,
+  findKey,
+  readChords,
+} from "../../domain/midiHarmony";
 import { cleanLyricSyllable, decodeMidiText } from "../../domain/midiLyrics";
+import { isPercussionNote } from "../../domain/midiPercussion";
 import {
   MAX_MIDI_DURATION_SEC,
   MIDI_TOO_LONG_MESSAGE,
@@ -15,6 +25,10 @@ type MidiEventLike = {
   channel?: number;
   microsecondsPerBeat?: number;
   text?: string;
+  /** Of a keySignature event: sharps (positive) or flats (negative). */
+  key?: number;
+  numerator?: number;
+  denominator?: number;
 };
 
 export type MidiNote = {
@@ -32,6 +46,8 @@ export type MidiNote = {
 export type MidiSchedule = {
   notes: MidiNote[];
   durationSec: number;
+  /** The key and the chords, for the screen. */
+  harmony: MidiHarmony;
 };
 
 const DEFAULT_MICROSECONDS_PER_BEAT = 500_000;
@@ -166,6 +182,9 @@ export function buildMidiSchedule(midiBytes: Uint8Array): MidiSchedule {
   // for each note, in step with `notes`: the track it is on and the tick it starts at
   const noteTracks: number[] = [];
   const noteStartTicks: number[] = [];
+  const noteEndTicks: number[] = [];
+  const meters: HarmonyMeter[] = [];
+  let keySignature: number | undefined;
   const noteOnTicks = new Map<string, { ticks: number; velocity: number }>();
   const lyricsByTrack = new Map<number, TimedLyric[]>();
   let maxTick = 0;
@@ -184,6 +203,18 @@ export function buildMidiSchedule(midiBytes: Uint8Array): MidiSchedule {
           const ofTrack = lyricsByTrack.get(trackIndex) ?? [];
           ofTrack.push({ tick, text });
           lyricsByTrack.set(trackIndex, ofTrack);
+        }
+        continue;
+      }
+
+      if (event.type === "keySignature" && keySignature === undefined && Math.abs(event.key ?? 99) <= 7) {
+        keySignature = event.key;
+        continue;
+      }
+      if (event.type === "timeSignature" && event.numerator && event.denominator) {
+        const at = tick / ticksPerBeat;
+        if (meters.length < 500 && !meters.some((meter) => meter.at === at)) {
+          meters.push({ at, numerator: event.numerator, denominator: event.denominator });
         }
         continue;
       }
@@ -223,6 +254,7 @@ export function buildMidiSchedule(midiBytes: Uint8Array): MidiSchedule {
       });
       noteTracks.push(trackIndex);
       noteStartTicks.push(start.ticks);
+      noteEndTicks.push(endTick);
     }
   }
 
@@ -238,6 +270,45 @@ export function buildMidiSchedule(midiBytes: Uint8Array): MidiSchedule {
   if (!Number.isFinite(durationSec) || durationSec > MAX_MIDI_DURATION_SEC) {
     throw new MidiFileError(MIDI_TOO_LONG_MESSAGE);
   }
-  return { notes, durationSec };
+  const inBeats = notes.map((note, index) => ({
+    noteNumber: note.noteNumber,
+    start: noteStartTicks[index] / ticksPerBeat,
+    end: noteEndTicks[index] / ticksPerBeat,
+  }));
+  const harmony = buildHarmony(notes, inBeats, meters, keySignature, (beat) => tickToSeconds(beat * ticksPerBeat));
+  return { notes, durationSec, harmony };
+}
+
+/** A song longer than this many notes is no song of ours: its chords are not worked out. */
+const MAX_NOTES_FOR_CHORDS = 5000;
+
+function buildHarmony(
+  notes: MidiNote[],
+  inBeats: HarmonyNote[],
+  meters: HarmonyMeter[],
+  signature: number | undefined,
+  beatToSeconds: (beat: number) => number,
+): MidiHarmony {
+  if (notes.length > MAX_NOTES_FOR_CHORDS) {
+    return { fifths: signature ?? 0, chords: [], estimated: false };
+  }
+  const pitched = notes.map((note, index) => ({ note, beat: inBeats[index] })).filter(({ note }) => !isPercussionNote(note));
+  const hasWords = pitched.some(({ note }) => note.sung);
+  const inOrder = (list: typeof pitched) => list.map(({ beat }) => beat).sort((a, b) => a.start - b.start);
+  const melody = inOrder(pitched.filter(({ note }) => !hasWords || note.sung));
+  const key = findKey(melody, signature);
+  const written = hasWords ? readChords(inOrder(pitched.filter(({ note }) => !note.sung))) : [];
+  // without a time signature (the melodies made from recordings) there are no bars to put chords in
+  const estimated = written.length === 0 && meters.length > 0;
+  const chords = estimated ? estimateChords(melody, [...meters].sort((a, b) => a.at - b.at), key) : written;
+  return {
+    fifths: key.fifths,
+    estimated,
+    chords: chords.map((chord) => ({
+      name: chordName(chord, key.fifths),
+      startSec: beatToSeconds(chord.start),
+      endSec: beatToSeconds(chord.end),
+    })),
+  };
 }
 

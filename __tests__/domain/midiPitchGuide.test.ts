@@ -1,4 +1,5 @@
 import {
+  assignNoteNames,
   MAX_PITCH_GUIDE_BARS,
   assignWordRows,
   barWord,
@@ -193,5 +194,21 @@ describe("barWord", () => {
     expect(barWord("の、")).toBe("の");
     expect(barWord("der,")).toBe("der");
     expect(barWord(undefined)).toBe("");
+  });
+});
+
+describe("assignNoteNames", () => {
+  const note = (noteNumber: number, startSec: number, length = 0.2) => ({ noteNumber, startSec, endSec: startSec + length });
+  const names = (notes: Array<ReturnType<typeof note>>, sameHeight = 1) => [
+    ...assignNoteNames(notes, () => 0.3, sameHeight),
+  ];
+
+  it("names a note again only when there is room after the last time", () => {
+    expect(names([note(68, 0), note(68, 0.2), note(68, 0.4)])).toEqual(["68:0", "68:0.4"]);
+  });
+
+  it("names quick notes of different heights, unless the bars lie too close together", () => {
+    expect(names([note(68, 0), note(66, 0.2)])).toEqual(["68:0", "66:0.2"]);
+    expect(names([note(68, 0), note(66, 0.2)], 3)).toEqual(["68:0"]);
   });
 });

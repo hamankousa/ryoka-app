@@ -1,6 +1,7 @@
 import { AudioPlayer, AudioStatus, createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { Platform } from "react-native";
 
+import { MidiHarmony } from "../../domain/midiHarmony";
 import { MidiPitchGuideNote, toPitchGuideNotes } from "../../domain/midiPitchGuide";
 import { isMidiUrl } from "./audioSource";
 import { createNativeMidiEngine, NativeMidiEngine, NATIVE_MIDI_UNSUPPORTED_MESSAGE } from "./nativeMidiEngine";
@@ -29,6 +30,8 @@ export type PlaybackSnapshot = {
   positionSec: number;
   durationSec: number;
   midiNotes?: MidiPitchGuideNote[];
+  /** The key and the chords of the melody in midiNotes. */
+  midiHarmony?: MidiHarmony;
   tempoRate: number;
   timbre: MidiTimbre;
   octaveShift: number;
@@ -44,6 +47,9 @@ export type PlaybackSnapshot = {
   canControlDrums: boolean;
 };
 
+/** What the 音程 panel draws of a song. */
+type MidiGuide = { midiNotes: MidiPitchGuideNote[]; midiHarmony: MidiHarmony };
+
 export class AudioEngine {
   private sound: AudioPlayer | null = null;
   private soundIsSeekableCopy = false;
@@ -54,6 +60,7 @@ export class AudioEngine {
     positionSec: 0,
     durationSec: 0,
     midiNotes: undefined,
+    midiHarmony: undefined,
     tempoRate: 1,
     timbre: Platform.OS === "web" ? "triangle" : DEFAULT_NATIVE_MIDI_TIMBRE,
     octaveShift: 0,
@@ -72,7 +79,7 @@ export class AudioEngine {
   private webMidi: WebMidiEngine;
   private nativeMidi: NativeMidiEngine;
   private activeBackend: BackendType = "expo";
-  private midiNotesCache = new Map<string, MidiPitchGuideNote[]>();
+  private midiNotesCache = new Map<string, MidiGuide>();
   private playRequestId = 0;
   private nowPlaying: NowPlayingInfo | undefined;
   /** The player whose song is shown on the lock screen and in the notification. */
@@ -118,6 +125,7 @@ export class AudioEngine {
         positionSec: snapshot.positionSec,
         durationSec: snapshot.durationSec,
         midiNotes: snapshot.midiNotes,
+        midiHarmony: snapshot.midiHarmony,
         tempoRate: snapshot.tempoRate,
         timbre: snapshot.timbre,
         octaveShift: snapshot.octaveShift,
@@ -147,6 +155,7 @@ export class AudioEngine {
         positionSec: snapshot.positionSec,
         durationSec: snapshot.durationSec,
         midiNotes: snapshot.midiNotes,
+        midiHarmony: snapshot.midiHarmony,
         tempoRate: snapshot.tempoRate,
         timbre: snapshot.timbre,
         octaveShift: snapshot.octaveShift,
@@ -178,7 +187,7 @@ export class AudioEngine {
     return requestId === this.playRequestId;
   }
 
-  private rememberMidiNotes(uri: string, notes: MidiPitchGuideNote[]) {
+  private rememberMidiNotes(uri: string, notes: MidiGuide) {
     this.midiNotesCache.delete(uri);
     this.midiNotesCache.set(uri, notes);
     while (this.midiNotesCache.size > MAX_CACHED_MIDI_NOTES) {
@@ -218,6 +227,7 @@ export class AudioEngine {
       positionSec: status.currentTime,
       durationSec: status.duration || 0,
       midiNotes: isMidiUrl(this.snapshot.uri ?? "") ? this.snapshot.midiNotes : undefined,
+      midiHarmony: isMidiUrl(this.snapshot.uri ?? "") ? this.snapshot.midiHarmony : undefined,
       canSeek: true,
       canLoop: true,
       canControlTempo: false,
@@ -352,7 +362,7 @@ export class AudioEngine {
     sound.remove();
   }
 
-  private async readMidiNotes(uri: string) {
+  private async readMidiNotes(uri: string): Promise<MidiGuide> {
     const response = await fetch(uri);
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
@@ -360,7 +370,7 @@ export class AudioEngine {
     assertMidiResponseSize(response);
     const bytes = new Uint8Array(await response.arrayBuffer());
     const schedule = buildMidiSchedule(bytes);
-    return toPitchGuideNotes(schedule.notes);
+    return { midiNotes: toPitchGuideNotes(schedule.notes), midiHarmony: schedule.harmony };
   }
 
   private async loadMidiNotesForPlayback(uri: string, requestId: number, backend: BackendType) {
@@ -377,17 +387,17 @@ export class AudioEngine {
         this.snapshot.uri === uri &&
         !this.snapshot.midiNotes
       ) {
-        this.snapshot = { ...this.snapshot, midiNotes: cached };
+        this.snapshot = { ...this.snapshot, ...cached };
         this.emit();
       }
       return;
     }
 
     try {
-      const midiNotes = await this.readMidiNotes(uri);
-      this.rememberMidiNotes(uri, midiNotes);
+      const guide = await this.readMidiNotes(uri);
+      this.rememberMidiNotes(uri, guide);
       if (this.activeBackend === backend && this.playRequestId === requestId && this.snapshot.uri === uri) {
-        this.snapshot = { ...this.snapshot, midiNotes };
+        this.snapshot = { ...this.snapshot, ...guide };
         this.emit();
       }
     } catch {
@@ -536,7 +546,9 @@ export class AudioEngine {
         error: undefined,
         positionSec: 0,
         durationSec: 0,
-        midiNotes: isMidiUrl(uri) ? this.midiNotesCache.get(uri) : undefined,
+        midiNotes: undefined,
+        midiHarmony: undefined,
+        ...(isMidiUrl(uri) ? this.midiNotesCache.get(uri) : undefined),
         canSeek: true,
         canLoop: true,
         canControlTempo: false,
@@ -551,6 +563,7 @@ export class AudioEngine {
         backend: "expo",
         isPlaying: false,
         midiNotes: undefined,
+        midiHarmony: undefined,
         error: error instanceof Error ? error.message : "playback failed",
       };
       this.emit();

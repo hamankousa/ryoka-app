@@ -6,6 +6,7 @@ import {
   toContextTime,
 } from "./midiTransport";
 import { MIDI_GUIDE_MAX_FPS, PLAYER_POSITION_PUBLISH_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
+import { MidiHarmony } from "../../domain/midiHarmony";
 import { MidiPitchGuideNote, toPitchGuideNotes } from "../../domain/midiPitchGuide";
 import { assertMidiResponseSize } from "./midiSafety";
 import { prepareWebPlaybackSession } from "./webPlaybackSession";
@@ -32,6 +33,7 @@ export type MidiPlaybackSnapshot = {
   positionSec: number;
   durationSec: number;
   midiNotes?: MidiPitchGuideNote[];
+  midiHarmony?: MidiHarmony;
   tempoRate: number;
   timbre: MidiTimbre;
   octaveShift: number;
@@ -72,6 +74,7 @@ export class WebMidiEngine {
     positionSec: 0,
     durationSec: 0,
     midiNotes: undefined,
+    midiHarmony: undefined,
     tempoRate: 1,
     timbre: "triangle",
     octaveShift: 0,
@@ -439,6 +442,7 @@ export class WebMidiEngine {
       positionSec: 0,
       durationSec: 0,
       midiNotes: undefined,
+      midiHarmony: undefined,
     };
     this.emit();
 
@@ -472,6 +476,7 @@ export class WebMidiEngine {
         durationSec: schedule.durationSec,
         hasDrums: hasPercussion(schedule.notes),
         midiNotes: toPitchGuideNotes(schedule.notes),
+        midiHarmony: schedule.harmony,
       };
       this.scheduleFromPosition(0);
       this.startTicker();
@@ -487,6 +492,7 @@ export class WebMidiEngine {
         isPlaying: false,
         uri,
         midiNotes: undefined,
+        midiHarmony: undefined,
         error: error instanceof Error ? error.message : "midi playback failed",
       };
       this.emit();

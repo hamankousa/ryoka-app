@@ -4,6 +4,7 @@ import { Platform } from "react-native";
 import RyokaMidi, { RyokaMidiNativeModule, RyokaMidiStatus } from "../../../modules/ryoka-midi";
 import { MIDI_GUIDE_MAX_FPS, PLAYER_POSITION_PUBLISH_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
 import { DEFAULT_DRUM_MODE, DrumMode, hasPercussion } from "../../domain/midiPercussion";
+import { MidiHarmony } from "../../domain/midiHarmony";
 import { MidiPitchGuideNote, toPitchGuideNotes } from "../../domain/midiPitchGuide";
 import { buildMidiSchedule } from "./midiParser";
 import { base64ToBytes, bytesToBase64, renderMidiForPlayback } from "./midiRender";
@@ -41,6 +42,7 @@ export type NativeMidiSnapshot = {
   positionSec: number;
   durationSec: number;
   midiNotes?: MidiPitchGuideNote[];
+  midiHarmony?: MidiHarmony;
   tempoRate: number;
   timbre: MidiTimbre;
   octaveShift: number;
@@ -103,6 +105,7 @@ export function createNativeMidiEngine({
     positionSec: 0,
     durationSec: 0,
     midiNotes: undefined,
+    midiHarmony: undefined,
     tempoRate: 1,
     timbre: DEFAULT_NATIVE_MIDI_TIMBRE,
     octaveShift: 0,
@@ -362,7 +365,7 @@ export function createNativeMidiEngine({
       }
       if (snapshot.midiNotes && snapshot.uri !== uri) {
         // the notes on screen belong to the song before: gone at once, like its sound
-        snapshot = { ...snapshot, midiNotes: undefined };
+        snapshot = { ...snapshot, midiNotes: undefined, midiHarmony: undefined };
         emit();
       }
       if (source && snapshot.isPlaying) {
@@ -400,6 +403,7 @@ export function createNativeMidiEngine({
         positionSec: 0,
         durationSec: schedule.durationSec,
         midiNotes: notes,
+        midiHarmony: schedule.harmony,
         hasDrums: hasPercussion(schedule.notes),
       };
       emit();

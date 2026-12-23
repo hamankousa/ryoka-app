@@ -23,6 +23,7 @@ import { PlayRipple } from "../motion/PlayRipple";
 import { SPRING_DEFAULT, SPRING_SHEET, rubberband, shouldDismissByProjection } from "../../domain/appleMotion";
 import { ResolvedThemeMode } from "../../domain/appSettings";
 import { AudioSourceKind, TranscribedConfidence } from "../../domain/manifest";
+import { MidiHarmony } from "../../domain/midiHarmony";
 import { MidiPitchGuideNote } from "../../domain/midiPitchGuide";
 import { getThemePalette, ThemePalette } from "../../domain/themePalette";
 import { lyricsWebViewNavigationProps } from "../../features/lyrics/lyricsWebView";
@@ -69,6 +70,8 @@ type Props = {
   canControlTimbre: boolean;
   canControlOctave: boolean;
   midiNotes?: MidiPitchGuideNote[];
+  /** The key and chords of the melody in midiNotes, for the 音程 panel. */
+  midiHarmony?: MidiHarmony;
   /** The position at every frame, for the pitch guide only (positionSec comes a few times a second). */
   subscribeMidiPosition?: (listener: (positionSec: number) => void) => () => void;
   liquidGlassEnabled?: boolean;
@@ -282,6 +285,7 @@ export function MiniPlayer({
   canControlTimbre,
   canControlOctave,
   midiNotes,
+  midiHarmony,
   subscribeMidiPosition,
   midiGuideLookAheadSec = 5,
   palette = getThemePalette("light"),
@@ -779,6 +783,7 @@ export function MiniPlayer({
                   {shownPanel === "guide" ? (
                     <LyricGuidePanel
                       notes={midiNotes ?? NO_NOTES}
+                      harmony={midiHarmony}
                       positionSec={positionSec}
                       subscribePosition={subscribeMidiPosition}
                       durationSec={durationSec}

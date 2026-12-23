@@ -11,13 +11,18 @@ import {
   lineWidthInChars,
   spaceSyllables,
 } from "../../domain/lyricPhrases";
+import { MidiChord, MidiHarmony, chordLabelsIn } from "../../domain/midiHarmony";
 import {
+  MidiPitchGuideBar,
   MidiPitchGuideNote,
+  assignNoteNames,
   assignWordRows,
   barWord,
   buildMidiPitchGuideFrame,
+  noteKey,
   sungNotesOnly,
 } from "../../domain/midiPitchGuide";
+import { solfaName } from "../../domain/noteNames";
 import { Text } from "../fonts/Text";
 
 type SubscribePosition = (listener: (positionSec: number) => void) => () => void;
@@ -25,6 +30,8 @@ type SubscribePosition = (listener: (positionSec: number) => void) => () => void
 type Props = {
   /** The notes of the melody that plays; with their syllables when the file has the words. */
   notes: MidiPitchGuideNote[];
+  /** The key (how notes are spelled) and the chords; the chords may be a guess (estimated). */
+  harmony?: MidiHarmony;
   positionSec: number;
   /** The position at every frame (positionSec comes only a few times a second). */
   subscribePosition?: SubscribePosition;
@@ -59,6 +66,18 @@ const WORD_FONT = 14;
 const WORD_ROW_STEP = 15;
 /** Room above the highest bar for its syllables, three rows of them. */
 const LANE_WORD_ROOM = 56;
+/** The strip along the top of the lane that the chords move through. */
+const CHORD_STRIP = 26;
+/** A lane lower than this has no room for the chords next to the words and the bars. */
+const MIN_LANE_FOR_CHORDS = 120;
+/** And lower than this, none for the names of the notes. */
+const MIN_LANE_FOR_NAMES = 80;
+const MAX_BAR_HEIGHT = 14;
+const MIN_BAR_HEIGHT = 5;
+const NAME_FONT = 11;
+const NAME_LINE = 13;
+const CHORD_FONT = 14;
+const NO_CHORDS: MidiChord[] = [];
 
 function lyricsFontFamily(font: AppFontKey) {
   if (Platform.OS === "web") {
@@ -66,6 +85,11 @@ function lyricsFontFamily(font: AppFontKey) {
   }
   // the lyrics are set in a mincho face everywhere else in the app
   return resolveFontFamily(font, "normal") ?? (Platform.OS === "ios" ? "Hiragino Mincho ProN" : "serif");
+}
+
+/** About how wide the name of a note is drawn: the accidental and the small ァ take less. */
+function nameWidthPx(name: string) {
+  return Array.from(name).reduce((width, char) => width + (/[♯♭ァ]/.test(char) ? 0.75 : 1) * NAME_FONT, 2);
 }
 
 function samePosition(a: LyricPosition | null, b: LyricPosition | null) {
@@ -176,6 +200,7 @@ const LyricLines = memo(function LyricLines({
 /** The melody as bars moving under a playhead, each with its syllable above it. */
 const PitchLane = memo(function PitchLane({
   notes,
+  harmony,
   positionSec,
   subscribePosition,
   durationSec,
@@ -184,6 +209,7 @@ const PitchLane = memo(function PitchLane({
   fontFamily,
 }: {
   notes: MidiPitchGuideNote[];
+  harmony?: MidiHarmony;
   positionSec: number;
   subscribePosition?: SubscribePosition;
   durationSec?: number;
@@ -204,6 +230,12 @@ const PitchLane = memo(function PitchLane({
   // so that the bars still spread over some height instead of lying on one line.
   const [laneHeight, setLaneHeight] = useState(0);
   const onLayout = (event: LayoutChangeEvent) => setLaneHeight(event.nativeEvent.layout.height);
+  const allChords = harmony?.chords ?? NO_CHORDS;
+  const showsChords = allChords.length > 0 && laneHeight >= MIN_LANE_FOR_CHORDS;
+  const showsNames = laneHeight >= MIN_LANE_FOR_NAMES;
+  const strip = showsChords ? CHORD_STRIP : 0;
+  // under the lowest bar: its name, or a little air
+  const bottomRoom = showsNames ? 22 : 12;
   const wordRoom = laneHeight > 0 ? Math.min(LANE_WORD_ROOM, Math.max(22, Math.round(laneHeight * 0.3))) : LANE_WORD_ROOM;
   const frame = useMemo(
     () => buildMidiPitchGuideFrame(notes, shownSec, { durationSec, lookAheadSec, lookBehindSec: LOOK_BEHIND_SEC }),
@@ -215,13 +247,70 @@ const PitchLane = memo(function PitchLane({
     [lookAheadSec, notes, widthPx],
   );
 
+  const fifths = harmony?.fifths ?? 0;
+  const lanePx = widthPx + 8;
+  const barsHeight = Math.max(1, laneHeight - wordRoom - strip - bottomRoom);
+  const semitonePx = barsHeight / Math.max(1, frame.maxNote - frame.minNote + 1);
+  const named = useMemo(() => {
+    const secPerPx = (LOOK_BEHIND_SEC + lookAheadSec) / Math.max(1, lanePx);
+    return assignNoteNames(notes, (note) => nameWidthPx(solfaName(note, fifths)) * secPerPx, NAME_LINE / semitonePx);
+  }, [fifths, lanePx, lookAheadSec, notes, semitonePx]);
+  const pxPerSec = lanePx / Math.max(0.001, frame.windowEndSec - frame.windowStartSec);
+  /** Where the name of a bar is written: under its middle, held at the edge while the bar passes it. */
+  const placeName = (bar: MidiPitchGuideBar) => {
+    if (!showsNames || !named.has(noteKey(bar))) {
+      return null;
+    }
+    const name = solfaName(bar.noteNumber, fifths);
+    const width = nameWidthPx(name);
+    const middle = ((bar.startSec + bar.endSec) / 2 - frame.windowStartSec) * pxPerSec - width / 2;
+    const left = Math.max(1, middle);
+    const isGone = left > middle && (bar.endSec - frame.windowStartSec) * pxPerSec < width;
+    return isGone ? null : { name, left };
+  };
+  const nameTop = Math.min(MAX_BAR_HEIGHT, Math.max(MIN_BAR_HEIGHT, semitonePx * 0.84)) + 1;
+  const chords = showsChords ? chordLabelsIn(allChords, frame.windowStartSec, frame.windowEndSec, shownSec) : [];
+
   // a bar keeps its key from frame to frame; two notes of the same pitch starting together get apart
   const seenKeys = new Set<string>();
   return (
-    <View style={styles.lane} onLayout={onLayout}>
-      <View style={[styles.laneInner, { top: wordRoom }]}>
+    <View testID="mini-player-guide-lane" style={styles.lane} onLayout={onLayout}>
+      {showsChords ? (
+        <View testID="mini-player-guide-chords" style={styles.chordStrip}>
+          {chords.map((chord, index) => (
+            <PlainText
+              key={chord.startSec}
+              testID={`mini-player-guide-chord-${index}`}
+              allowFontScaling={false}
+              numberOfLines={1}
+              style={[
+                styles.chord,
+                {
+                  left: `${chord.leftRatio * 100}%`,
+                  color: chord.isActive ? LYRIC_GUIDE_COLORS.active : "rgba(255,255,255,0.72)",
+                  // the chord waiting at the edge gives way to the one that is about to replace it
+                  opacity:
+                    chords[index + 1] &&
+                    (chords[index + 1].leftRatio - chord.leftRatio) * lanePx < chord.name.length * CHORD_FONT * 0.62 + 4
+                      ? 0
+                      : 1,
+                },
+              ]}
+            >
+              {chord.name}
+            </PlainText>
+          ))}
+        </View>
+      ) : null}
+      {showsChords ? (
+        <PlainText testID="mini-player-guide-chord-source" allowFontScaling={false} style={styles.chordSource}>
+          {harmony?.estimated ? "コードは推定" : "コードは楽譜どおり"}
+        </PlainText>
+      ) : null}
+      <View style={[styles.laneInner, { top: wordRoom + strip, bottom: bottomRoom }]}>
         {frame.bars.map((bar, index) => {
-          let key = `${bar.noteNumber}:${bar.startSec}`;
+          let key = noteKey(bar);
+          const name = placeName(bar);
           while (seenKeys.has(key)) {
             key += "+";
           }
@@ -246,6 +335,16 @@ const PitchLane = memo(function PitchLane({
                   },
                 ]}
               />
+              {name ? (
+                <PlainText
+                  testID={`mini-player-guide-bar-name-${index}`}
+                  allowFontScaling={false}
+                  numberOfLines={1}
+                  style={[styles.noteName, { left: name.left, top, marginTop: nameTop, color }]}
+                >
+                  {name.name}
+                </PlainText>
+              ) : null}
               {word ? (
                 <PlainText
                   testID={`mini-player-guide-bar-word-${index}`}
@@ -280,6 +379,7 @@ const PitchLane = memo(function PitchLane({
  */
 export const LyricGuidePanel = memo(function LyricGuidePanel({
   notes,
+  harmony,
   positionSec,
   subscribePosition,
   durationSec,
@@ -316,6 +416,7 @@ export const LyricGuidePanel = memo(function LyricGuidePanel({
       )}
       <PitchLane
         notes={melody}
+        harmony={harmony}
         positionSec={positionSec}
         subscribePosition={subscribePosition}
         durationSec={durationSec}
@@ -365,17 +466,45 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   laneInner: {
-    bottom: 12,
     left: 0,
     position: "absolute",
     right: 0,
-    top: LANE_WORD_ROOM,
   },
   bar: {
     borderRadius: 5,
-    maxHeight: 14,
-    minHeight: 5,
+    maxHeight: MAX_BAR_HEIGHT,
+    minHeight: MIN_BAR_HEIGHT,
     position: "absolute",
+  },
+  noteName: {
+    fontSize: NAME_FONT,
+    fontWeight: "600",
+    lineHeight: NAME_LINE,
+    position: "absolute",
+  },
+  chordStrip: {
+    borderBottomColor: "rgba(255,255,255,0.14)",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    height: CHORD_STRIP,
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0,
+  },
+  chord: {
+    fontSize: CHORD_FONT,
+    fontWeight: "700",
+    lineHeight: CHORD_STRIP,
+    paddingLeft: 4,
+    position: "absolute",
+  },
+  chordSource: {
+    color: "rgba(255,255,255,0.55)",
+    fontSize: 10,
+    lineHeight: 14,
+    position: "absolute",
+    right: 8,
+    top: CHORD_STRIP + 2,
   },
   word: {
     fontSize: WORD_FONT,

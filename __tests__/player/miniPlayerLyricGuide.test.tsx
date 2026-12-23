@@ -286,4 +286,62 @@ describe("the 音程 panel of the player (words over the pitch bars)", () => {
     expect(screen.getByTestId("mini-player-show-guide").props.accessibilityState).toEqual({ selected: true });
     await backToLyrics();
   });
+
+  /** The lane is measured before names and chords are written in it. */
+  async function layLane(height: number) {
+    await fireEvent(screen.getByTestId("mini-player-guide-lane"), "layout", {
+      nativeEvent: { layout: { x: 0, y: 0, width: 342, height } },
+    });
+  }
+
+  it("writes the names of the notes and the chords, and says that the chords are a guess", async () => {
+    const props = {
+      ...baseProps(),
+      midiNotes: songWithWords(),
+      positionSec: 11.2,
+      midiHarmony: {
+        fifths: 2,
+        estimated: true,
+        chords: [
+          { name: "D", startSec: 10, endSec: 12 },
+          { name: "F♯m", startSec: 12, endSec: 19 },
+        ],
+      },
+    };
+    const view = await renderPlayer(<MiniPlayer {...props} isExpanded />);
+    await fireEvent.press(screen.getByTestId("mini-player-show-guide"));
+    await layLane(360);
+
+    // み こ ぞ are C4, C♯4 …: the second note is a C sharp in D major
+    expect(screen.getByTestId("mini-player-guide-bar-name-1")).toHaveTextContent("ド♯");
+    expect(screen.getByTestId("mini-player-guide-chord-0")).toHaveTextContent("D");
+    expect(colorOf("mini-player-guide-chord-0")).toBe(LYRIC_GUIDE_COLORS.active);
+    expect(screen.getByTestId("mini-player-guide-chord-1")).toHaveTextContent("F♯m");
+    expect(colorOf("mini-player-guide-chord-1")).not.toBe(LYRIC_GUIDE_COLORS.active);
+    expect(screen.getByTestId("mini-player-guide-chord-source")).toHaveTextContent("コードは推定");
+
+    // a low screen keeps the bars and the words only
+    await layLane(70);
+    expect(screen.queryByTestId("mini-player-guide-chords")).toBeNull();
+    expect(screen.queryByTestId("mini-player-guide-chord-source")).toBeNull();
+    expect(screen.queryByTestId("mini-player-guide-bar-name-1")).toBeNull();
+    expect(screen.getByTestId("mini-player-guide-bar-1")).toBeTruthy();
+    await backToLyrics();
+    await view.unmount();
+  });
+
+  it("names the notes of a melody made from a recording, without chords", async () => {
+    const props = {
+      ...baseProps(),
+      midiNotes: [{ noteNumber: 69, startSec: 10, endSec: 11 }],
+      midiHarmony: { fifths: 0, estimated: false, chords: [] },
+    };
+    await renderPlayer(<MiniPlayer {...props} isExpanded />);
+    await fireEvent.press(screen.getByTestId("mini-player-show-guide"));
+    await layLane(360);
+
+    expect(screen.getByTestId("mini-player-guide-bar-name-0")).toHaveTextContent("ラ");
+    expect(screen.queryByTestId("mini-player-guide-chords")).toBeNull();
+    await backToLyrics();
+  });
 });

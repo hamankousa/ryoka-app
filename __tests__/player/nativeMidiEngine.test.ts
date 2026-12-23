@@ -123,6 +123,7 @@ describe("native MIDI engine", () => {
     expect(snapshot.durationSec).toBeCloseTo(2, 5);
     expect(snapshot.hasDrums).toBe(true);
     expect(snapshot.midiNotes).toEqual([{ noteNumber: 60, startSec: 0, endSec: 2 }]);
+    expect(snapshot.midiHarmony).toMatchObject({ fifths: expect.any(Number), chords: expect.any(Array) });
   });
 
   it("lets go of the previous song's notes as soon as another song is asked for", async () => {
@@ -142,6 +143,7 @@ describe("native MIDI engine", () => {
 
     // while the next song downloads (and if it never arrives), the screen must not show the old one
     expect(engine.getSnapshot().midiNotes).toBeUndefined();
+    expect(engine.getSnapshot().midiHarmony).toBeUndefined();
     arrive();
     await playing;
     expect(engine.getSnapshot().midiNotes).toHaveLength(1);
