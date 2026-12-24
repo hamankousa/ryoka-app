@@ -7,6 +7,7 @@ const setThemeMode = jest.fn();
 const setLiquidGlassEnabled = jest.fn();
 const setFilterAutoCollapseEnabled = jest.fn();
 const setMidiGuideLookAheadSec = jest.fn();
+const setNoteNaming = jest.fn();
 const setAppFont = jest.fn();
 const setLyricsFont = jest.fn();
 const setTextSize = jest.fn();
@@ -30,6 +31,7 @@ function baseContext(loaded = true) {
       liquidGlassEnabled: false,
       filterAutoCollapseEnabled: false,
       midiGuideLookAheadSec: 5 as const,
+      noteNaming: "solfa" as const,
       appFont: "biz-gothic" as const,
       lyricsFont: "biz-mincho" as const,
       textSize: "auto" as const,
@@ -54,6 +56,7 @@ function baseContext(loaded = true) {
     setLiquidGlassEnabled,
     setFilterAutoCollapseEnabled,
     setMidiGuideLookAheadSec,
+    setNoteNaming,
     setAppFont,
     setLyricsFont,
     setTextSize,
@@ -90,6 +93,9 @@ describe("SettingsScreen", () => {
 
     await fireEvent.press(screen.getByTestId("settings-lookahead-8"));
     expect(setMidiGuideLookAheadSec).toHaveBeenCalledWith(8);
+
+    await fireEvent.press(screen.getByTestId("settings-note-naming-iroha"));
+    expect(setNoteNaming).toHaveBeenCalledWith("iroha");
     await screen.findByText("2026.02.17");
   });
 

@@ -22,7 +22,7 @@ import {
   noteKey,
   sungNotesOnly,
 } from "../../domain/midiPitchGuide";
-import { solfaName } from "../../domain/noteNames";
+import { NoteNaming, noteName } from "../../domain/noteNames";
 import { Text } from "../fonts/Text";
 import { IconifyIcon } from "../icons/IconifyIcon";
 import { Tappable } from "../ios/Tappable";
@@ -34,6 +34,8 @@ type Props = {
   notes: MidiPitchGuideNote[];
   /** The key (how notes are spelled) and the chords; the chords may be a guess (estimated). */
   harmony?: MidiHarmony;
+  /** How the notes are written: ドレミ, CDE or ハニホ. */
+  noteNaming?: NoteNaming;
   /** The estimated chords sound under the melody, and the way to turn that on and off. */
   chordsEnabled?: boolean;
   onChordsEnabledChange?: (enabled: boolean) => void;
@@ -92,9 +94,9 @@ function lyricsFontFamily(font: AppFontKey) {
   return resolveFontFamily(font, "normal") ?? (Platform.OS === "ios" ? "Hiragino Mincho ProN" : "serif");
 }
 
-/** About how wide the name of a note is drawn: the accidental and the small ァ take less. */
+/** About how wide the name of a note is drawn: letters, the accidental and the small ァ take less. */
 function nameWidthPx(name: string) {
-  return Array.from(name).reduce((width, char) => width + (/[♯♭ァ]/.test(char) ? 0.75 : 1) * NAME_FONT, 2);
+  return Array.from(name).reduce((width, char) => width + (/[♯♭ァA-G]/.test(char) ? 0.75 : 1) * NAME_FONT, 2);
 }
 
 function samePosition(a: LyricPosition | null, b: LyricPosition | null) {
@@ -206,6 +208,7 @@ const LyricLines = memo(function LyricLines({
 const PitchLane = memo(function PitchLane({
   notes,
   harmony,
+  noteNaming = "solfa",
   chordsEnabled = false,
   onChordsEnabledChange,
   positionSec,
@@ -217,6 +220,7 @@ const PitchLane = memo(function PitchLane({
 }: {
   notes: MidiPitchGuideNote[];
   harmony?: MidiHarmony;
+  noteNaming?: NoteNaming;
   chordsEnabled?: boolean;
   onChordsEnabledChange?: (enabled: boolean) => void;
   positionSec: number;
@@ -262,15 +266,15 @@ const PitchLane = memo(function PitchLane({
   const semitonePx = barsHeight / Math.max(1, frame.maxNote - frame.minNote + 1);
   const named = useMemo(() => {
     const secPerPx = (LOOK_BEHIND_SEC + lookAheadSec) / Math.max(1, lanePx);
-    return assignNoteNames(notes, (note) => nameWidthPx(solfaName(note, fifths)) * secPerPx, NAME_LINE / semitonePx);
-  }, [fifths, lanePx, lookAheadSec, notes, semitonePx]);
+    return assignNoteNames(notes, (note) => nameWidthPx(noteName(note, fifths, noteNaming)) * secPerPx, NAME_LINE / semitonePx);
+  }, [fifths, lanePx, lookAheadSec, noteNaming, notes, semitonePx]);
   const pxPerSec = lanePx / Math.max(0.001, frame.windowEndSec - frame.windowStartSec);
   /** Where the name of a bar is written: under its middle, held at the edge while the bar passes it. */
   const placeName = (bar: MidiPitchGuideBar) => {
     if (!showsNames || !named.has(noteKey(bar))) {
       return null;
     }
-    const name = solfaName(bar.noteNumber, fifths);
+    const name = noteName(bar.noteNumber, fifths, noteNaming);
     const width = nameWidthPx(name);
     const middle = ((bar.startSec + bar.endSec) / 2 - frame.windowStartSec) * pxPerSec - width / 2;
     const left = Math.max(1, middle);
@@ -413,6 +417,7 @@ const PitchLane = memo(function PitchLane({
 export const LyricGuidePanel = memo(function LyricGuidePanel({
   notes,
   harmony,
+  noteNaming,
   chordsEnabled,
   onChordsEnabledChange,
   positionSec,
@@ -452,6 +457,7 @@ export const LyricGuidePanel = memo(function LyricGuidePanel({
       <PitchLane
         notes={melody}
         harmony={harmony}
+        noteNaming={noteNaming}
         chordsEnabled={chordsEnabled}
         onChordsEnabledChange={onChordsEnabledChange}
         positionSec={positionSec}

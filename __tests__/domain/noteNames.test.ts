@@ -1,4 +1,4 @@
-import { letterName, solfaName } from "../../src/domain/noteNames";
+import { NOTE_NAMINGS, letterName, noteName, solfaName } from "../../src/domain/noteNames";
 
 describe("note names", () => {
   it("names the plain notes, whatever the octave", () => {
@@ -15,6 +15,12 @@ describe("note names", () => {
     expect(solfaName(66, -2)).toBe("ファ♯"); // the raised seventh of G minor
     expect(letterName(63, -3)).toBe("E♭");
     expect(letterName(68, 4)).toBe("G♯");
+  });
+
+  it("writes them the way the reader has chosen: ドレミ, CDE or ハニホ", () => {
+    expect([60, 62, 64, 65, 67, 69, 71].map((note) => noteName(note, 0, "iroha")).join("")).toBe("ハニホヘトイロ");
+    expect(NOTE_NAMINGS.map((naming) => noteName(66, 2, naming))).toEqual(["ファ♯", "F♯", "嬰ヘ"]);
+    expect(NOTE_NAMINGS.map((naming) => noteName(70, -1, naming))).toEqual(["シ♭", "B♭", "変ロ"]);
   });
 
   it("has a name for every note in every key, never with two accidentals in the usual ones", () => {

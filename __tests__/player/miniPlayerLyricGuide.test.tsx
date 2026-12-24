@@ -375,6 +375,27 @@ describe("the 音程 panel of the player (words over the pitch bars)", () => {
     await backToLyrics();
   });
 
+  it("writes the names of the notes the way that was chosen, and offers the choice", async () => {
+    const onNoteNamingChange = jest.fn();
+    const props = {
+      ...baseProps(),
+      midiNotes: songWithWords(),
+      positionSec: 11.2,
+      noteNaming: "iroha" as const,
+      onNoteNamingChange,
+      midiHarmony: { fifths: 2, estimated: true, chords: [{ name: "D", startSec: 10, endSec: 19 }], accompaniment: [], strummed: [] },
+    };
+    await renderPlayer(<MiniPlayer {...props} isExpanded />);
+    await fireEvent.press(screen.getByTestId("mini-player-show-guide"));
+    await layLane(360);
+    expect(screen.getByTestId("mini-player-guide-bar-name-1")).toHaveTextContent("嬰ハ");
+    // the chords keep their usual names
+    expect(screen.getByTestId("mini-player-guide-chord-0")).toHaveTextContent("D");
+    await fireEvent.press(screen.getByTestId("note-naming-letter"));
+    expect(onNoteNamingChange).toHaveBeenLastCalledWith("letter");
+    await backToLyrics();
+  });
+
   it("names the notes of a melody made from a recording, without chords", async () => {
     const props = {
       ...baseProps(),

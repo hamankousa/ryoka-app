@@ -12,6 +12,7 @@ describe("appSettings", () => {
     expect(defaultAppSettings.liquidGlassEnabled).toBe(false);
     expect(defaultAppSettings.filterAutoCollapseEnabled).toBe(false);
     expect(defaultAppSettings.midiGuideLookAheadSec).toBe(5);
+    expect(defaultAppSettings.noteNaming).toBe("solfa");
   });
 
   it("normalizes partial valid values", () => {
@@ -20,12 +21,15 @@ describe("appSettings", () => {
       liquidGlassEnabled: true,
       filterAutoCollapseEnabled: false,
       midiGuideLookAheadSec: 8,
+      noteNaming: "iroha",
     });
 
     expect(result.themeMode).toBe("dark");
     expect(result.liquidGlassEnabled).toBe(true);
     expect(result.filterAutoCollapseEnabled).toBe(false);
     expect(result.midiGuideLookAheadSec).toBe(8);
+    expect(result.noteNaming).toBe("iroha");
+    expect(normalizeAppSettings({ noteNaming: "numbers" }).noteNaming).toBe("solfa");
   });
 
   it("falls back to defaults for invalid values", () => {

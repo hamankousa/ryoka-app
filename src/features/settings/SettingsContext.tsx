@@ -10,6 +10,7 @@ import {
   resolveThemeMode,
   TextSize,
 } from "../../domain/appSettings";
+import { NoteNaming } from "../../domain/noteNames";
 import { getThemePalette } from "../../domain/themePalette";
 import { loadAppSettings, saveAppSettings } from "./settingsRepository";
 
@@ -22,6 +23,7 @@ type SettingsContextValue = {
   setLiquidGlassEnabled: (enabled: boolean) => void;
   setFilterAutoCollapseEnabled: (enabled: boolean) => void;
   setMidiGuideLookAheadSec: (seconds: MidiGuideLookAheadSec) => void;
+  setNoteNaming: (naming: NoteNaming) => void;
   setAppFont: (font: AppFontKey) => void;
   setLyricsFont: (font: AppFontKey) => void;
   setTextSize: (size: TextSize) => void;
@@ -39,6 +41,7 @@ const defaultContextValue: SettingsContextValue = {
   setLiquidGlassEnabled: noop,
   setFilterAutoCollapseEnabled: noop,
   setMidiGuideLookAheadSec: noop,
+  setNoteNaming: noop,
   setAppFont: noop,
   setLyricsFont: noop,
   setTextSize: noop,
@@ -123,6 +126,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       setLiquidGlassEnabled: (enabled) => updateSettings({ liquidGlassEnabled: enabled }),
       setFilterAutoCollapseEnabled: (enabled) => updateSettings({ filterAutoCollapseEnabled: enabled }),
       setMidiGuideLookAheadSec: (seconds) => updateSettings({ midiGuideLookAheadSec: seconds }),
+      setNoteNaming: (naming) => updateSettings({ noteNaming: naming }),
       setAppFont: (font) => updateSettings({ appFont: font }),
       setLyricsFont: (font) => updateSettings({ lyricsFont: font }),
       setTextSize: (size) => updateSettings({ textSize: size }),

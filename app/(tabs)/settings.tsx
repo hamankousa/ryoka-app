@@ -14,6 +14,7 @@ import { useAppSettings } from "../../src/features/settings/SettingsContext";
 import { loadSongs } from "../../src/features/songs/loadSongs";
 import { createManifestRepository } from "../../src/infra/manifestRepository";
 import { APP_FONT_DESCRIPTIONS, APP_FONT_KEYS, APP_FONT_LABELS } from "../../src/domain/appFonts";
+import { NOTE_NAMINGS, NOTE_NAMING_LABELS, NoteNaming } from "../../src/domain/noteNames";
 import { TEXT_SIZES, TEXT_SIZE_LABELS, TextSize } from "../../src/domain/textScale";
 import { ActionSheet } from "../../src/ui/ios/ActionSheet";
 import { GroupedSection } from "../../src/ui/ios/GroupedSection";
@@ -98,6 +99,7 @@ export default function SettingsScreen() {
     loaded,
     setLiquidGlassEnabled,
     setMidiGuideLookAheadSec,
+    setNoteNaming,
     setThemeMode,
     setAppFont,
     setLyricsFont,
@@ -238,7 +240,7 @@ export default function SettingsScreen() {
 
       <GroupedSection
         header="再生"
-        footer="ピアノで再生したときに出る音の高さの目安（MIDIガイド）を、何秒先まで表示するかを選びます。長いほど先まで見えます。"
+        footer="ピアノで再生したときに出る音の高さの目安（MIDIガイド）を、何秒先まで表示するかを選びます。長いほど先まで見えます。「音の名前」は、プレイヤーの「音程」に出る音の名前の書き方です。"
       >
         <View style={styles.controlRow}>
           <Text style={[styles.controlLabel, { color: palette.textPrimary }]}>MIDIガイドの先読み</Text>
@@ -250,6 +252,19 @@ export default function SettingsScreen() {
               value: seconds,
               label: `${seconds}秒`,
               testID: `settings-lookahead-${seconds}`,
+            }))}
+          />
+        </View>
+        <View style={styles.controlRow}>
+          <Text style={[styles.controlLabel, { color: palette.textPrimary }]}>音の名前</Text>
+          <SegmentedControl<NoteNaming>
+            accessibilityLabel="音の名前"
+            value={settings.noteNaming}
+            onChange={setNoteNaming}
+            options={NOTE_NAMINGS.map((naming) => ({
+              value: naming,
+              label: NOTE_NAMING_LABELS[naming],
+              testID: `settings-note-naming-${naming}`,
             }))}
           />
         </View>

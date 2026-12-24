@@ -1,4 +1,5 @@
 import { APP_FONT_KEYS, AppFontKey, isAppFontKey } from "./appFonts";
+import { NOTE_NAMINGS, NoteNaming } from "./noteNames";
 import { DEFAULT_TEXT_SIZE, TextSize, isTextSize } from "./textScale";
 
 export { APP_FONT_KEYS };
@@ -16,6 +17,8 @@ export type AppSettings = {
   liquidGlassEnabled: boolean;
   filterAutoCollapseEnabled: boolean;
   midiGuideLookAheadSec: MidiGuideLookAheadSec;
+  /** How the notes of the melody are named in the 音程 panel. */
+  noteNaming: NoteNaming;
   /** Font for the whole app. */
   appFont: AppFontKey;
   /** Font for lyrics. */
@@ -29,6 +32,7 @@ export const defaultAppSettings: AppSettings = {
   liquidGlassEnabled: false,
   filterAutoCollapseEnabled: false,
   midiGuideLookAheadSec: 5,
+  noteNaming: "solfa",
   appFont: "biz-gothic",
   lyricsFont: "biz-mincho",
   textSize: DEFAULT_TEXT_SIZE,
@@ -40,6 +44,10 @@ function isThemeMode(value: unknown): value is AppThemeMode {
 
 function isLookAheadSec(value: unknown): value is MidiGuideLookAheadSec {
   return typeof value === "number" && (MIDI_GUIDE_LOOKAHEAD_OPTIONS as readonly number[]).includes(value);
+}
+
+function isNoteNaming(value: unknown): value is NoteNaming {
+  return typeof value === "string" && (NOTE_NAMINGS as readonly string[]).includes(value);
 }
 
 export function normalizeAppSettings(input: unknown): AppSettings {
@@ -57,6 +65,7 @@ export function normalizeAppSettings(input: unknown): AppSettings {
     midiGuideLookAheadSec: isLookAheadSec(record.midiGuideLookAheadSec)
       ? record.midiGuideLookAheadSec
       : defaultAppSettings.midiGuideLookAheadSec,
+    noteNaming: isNoteNaming(record.noteNaming) ? record.noteNaming : defaultAppSettings.noteNaming,
     appFont: isAppFontKey(record.appFont) ? record.appFont : defaultAppSettings.appFont,
     lyricsFont: isAppFontKey(record.lyricsFont) ? record.lyricsFont : defaultAppSettings.lyricsFont,
     textSize: isTextSize(record.textSize) ? record.textSize : defaultAppSettings.textSize,

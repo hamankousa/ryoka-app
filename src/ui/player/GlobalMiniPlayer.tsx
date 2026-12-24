@@ -33,7 +33,7 @@ type Props = {
 };
 
 export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAheadSec = 5 }: Props) {
-  const { palette, resolvedTheme } = useAppSettings();
+  const { palette, resolvedTheme, settings, setNoteNaming } = useAppSettings();
   const [playbackSnapshot, setPlaybackSnapshot] = useState<PlaybackSnapshot>(audioEngine.getSnapshot());
   const [playerState, setPlayerState] = useState(getGlobalPlayerState());
   const [isExpanded, setIsExpanded] = useState(false);
@@ -197,6 +197,8 @@ export function GlobalMiniPlayer({ liquidGlassEnabled = false, midiGuideLookAhea
         onChordVoiceChange={(voice) => {
           void audioEngine.setChordVoice(voice);
         }}
+        noteNaming={settings.noteNaming}
+        onNoteNamingChange={setNoteNaming}
         onDrumModeChange={(mode) => {
           void audioEngine.setDrumMode(mode);
         }}

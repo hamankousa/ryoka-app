@@ -36,6 +36,7 @@ import {
 } from "../../features/player/midiTransport";
 import { NATIVE_MIDI_VOICES } from "../../features/player/nativeMidiVoices";
 import { CHORD_VOICES, CHORD_VOICE_LABELS, ChordVoice } from "../../domain/chordVoice";
+import { NOTE_NAMINGS, NOTE_NAMING_LABELS, NoteNaming } from "../../domain/noteNames";
 import { MidiTimbre } from "../../features/player/webMidiEngine";
 import { IconifyIcon } from "../icons/IconifyIcon";
 import { Material } from "../ios/Material";
@@ -130,6 +131,9 @@ type Props = {
   /** What they are played with. */
   chordVoice?: ChordVoice;
   onChordVoiceChange?: (voice: ChordVoice) => void;
+  /** How the notes are written in the 音程 panel. */
+  noteNaming?: NoteNaming;
+  onNoteNamingChange?: (naming: NoteNaming) => void;
 };
 
 const TEMPO_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -331,6 +335,8 @@ export function MiniPlayer({
   onChordsEnabledChange,
   chordVoice = "melody",
   onChordVoiceChange,
+  noteNaming = "solfa",
+  onNoteNamingChange,
 }: Props) {
   const insets = useSafeInsets();
   const { lyricsFont, textScale } = useAppFonts();
@@ -795,6 +801,7 @@ export function MiniPlayer({
                     <LyricGuidePanel
                       notes={midiNotes ?? NO_NOTES}
                       harmony={midiHarmony}
+                      noteNaming={noteNaming}
                       chordsEnabled={chordsEnabled}
                       onChordsEnabledChange={onChordsEnabledChange}
                       positionSec={positionSec}
@@ -1211,6 +1218,23 @@ export function MiniPlayer({
                             onChordVoiceChange?.(voice);
                             onChordsEnabledChange?.(true);
                           }}
+                        />
+                      ))}
+                    </View>
+                  </View>
+                ) : null}
+                {onNoteNamingChange && midiNotes?.length ? (
+                  <View style={styles.settingBlock} testID="mini-player-note-naming-setting">
+                    <Text style={[styles.settingLabel, { color: NP.text }]}>音の名前</Text>
+                    <Text style={[styles.settingHint, { color: NP.sub }]}>「音程」の画面で、音の下に出る名前です</Text>
+                    <View style={styles.optionRow}>
+                      {NOTE_NAMINGS.map((naming) => (
+                        <OptionPill
+                          key={naming}
+                          testID={`note-naming-${naming}`}
+                          label={NOTE_NAMING_LABELS[naming]}
+                          selected={noteNaming === naming}
+                          onPress={() => onNoteNamingChange(naming)}
                         />
                       ))}
                     </View>
