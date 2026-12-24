@@ -1,4 +1,4 @@
-name: Build Android APK (EAS)
+name: Build Android APK
 
 on:
   push:
@@ -23,8 +23,8 @@ on:
         description: eas.json profile name
         required: true
         default: ci-apk
-      wait_for_completion:
-        description: Wait for the cloud build and publish the APK as a GitHub release
+      publish_release:
+        description: Publish the APK as a GitHub release
         required: true
         default: true
         type: boolean
@@ -38,15 +38,16 @@ concurrency:
 
 jobs:
   build-apk:
-    runs-on: ubuntu-latest
-    # Waiting for the EAS queue can take a while on the free plan.
-    timeout-minutes: 150
+    # The APK is built on this runner (eas build --local), not in the EAS cloud, whose free plan
+    # runs out of builds. Pinned because the build uses the JDK and Android SDK of the runner image.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     env:
       # Pinned so every build runs the same EAS CLI (it is handed EXPO_TOKEN and the signing key).
       # Bump on purpose: check the release notes, then change this one line.
       EAS_CLI_VERSION: 28.5.0
       EAS_PROFILE: ${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'ci-apk' }}
-      EAS_WAIT_FOR_COMPLETION: ${{ github.event_name == 'workflow_dispatch' && inputs.wait_for_completion || 'true' }}
+      PUBLISH_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release || github.event_name == 'push' }}
     steps:
       - name: Checkout
         # Actions are pinned to a commit, not a movable tag.
@@ -100,26 +101,33 @@ jobs:
               keyPassword: $keyPassword
             }}}' > credentials.json
 
-      - name: Trigger EAS build
+      - name: Build APK
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          # Same heap as the EAS cloud builder gives Gradle.
+          GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.jvmargs="-XX:MaxMetaspaceSize=1g -Xmx4g"
         run: |
-          if [ "$EAS_WAIT_FOR_COMPLETION" = "true" ]; then
-            npx --yes "eas-cli@${EAS_CLI_VERSION}" build --platform android --profile "$EAS_PROFILE" --non-interactive --wait --json > build.json
-          else
-            npx --yes "eas-cli@${EAS_CLI_VERSION}" build --platform android --profile "$EAS_PROFILE" --non-interactive --no-wait --json > build.json
-          fi
-          node -e "const b=JSON.parse(require('fs').readFileSync('build.json','utf8'))[0];console.log('Build ID:',b.id);console.log('Status:',b.status);console.log('Open: https://expo.dev/accounts/hamankousa/projects/ryoka-app/builds/'+b.id);"
-
-      - name: Download APK
-        if: env.EAS_WAIT_FOR_COMPLETION == 'true'
-        run: |
-          url=$(node -e "const b=JSON.parse(require('fs').readFileSync('build.json','utf8'))[0];if(b.status!=='FINISHED'||!b.artifacts||!b.artifacts.buildUrl){console.error('Build did not finish:',b.status);process.exit(1)}console.log(b.artifacts.buildUrl)")
-          curl -fsSL --retry 3 -o ryoka-app.apk "$url"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          npx --yes "eas-cli@${EAS_CLI_VERSION}" build --local --platform android --profile "$EAS_PROFILE" --non-interactive --output "$PWD/ryoka-app.apk"
           test "$(stat -c %s ryoka-app.apk)" -gt 1000000
 
+      # An APK signed with another key, or without a higher versionCode, cannot be installed over the old one.
+      - name: Check that the APK updates the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          gh release download --pattern ryoka-app.apk --output previous.apk
+          signer() { "$tools/apksigner" verify --print-certs "$1" | grep -m1 'certificate SHA-256 digest'; }
+          code() { "$tools/aapt2" dump badging "$1" | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p"; }
+          old_signer=$(signer previous.apk); new_signer=$(signer ryoka-app.apk)
+          old_code=$(code previous.apk); new_code=$(code ryoka-app.apk)
+          echo "versionCode: $old_code -> $new_code"
+          test -n "$new_signer" && test "$old_signer" = "$new_signer" || (echo "Signed with a different key" && exit 1)
+          test "$new_code" -gt "$old_code" || (echo "versionCode did not go up" && exit 1)
+
       - name: Publish GitHub release
-        if: env.EAS_WAIT_FOR_COMPLETION == 'true'
+        if: env.PUBLISH_RELEASE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

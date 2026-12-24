@@ -203,6 +203,19 @@ describe("Android APK workflow (.github/workflows/build-android-apk.yml)", () =>
     }
   });
 
+  it("builds on the runner itself, not in the EAS cloud", () => {
+    const builds = job.steps.flatMap((step) => (step.run ?? "").split("\n")).filter((line) => /eas-cli.* build /.test(line));
+    expect(builds).toHaveLength(1);
+    expect(builds[0]).toContain(" --local ");
+  });
+
+  it("checks the signer and the versionCode against the last release before publishing", () => {
+    const check = job.steps.findIndex((step) => /apksigner/.test(step.run ?? "") && /versionCode/.test(step.run ?? ""));
+    const publish = job.steps.findIndex((step) => (step.run ?? "").includes("gh release create"));
+    expect(check).toBeGreaterThan(-1);
+    expect(publish).toBeGreaterThan(check);
+  });
+
   it("writes credentials.json with a JSON tool, not by pasting secrets into a heredoc", () => {
     const step = job.steps.find((candidate) => (candidate.run ?? "").includes("credentials.json"));
     expect(step?.run).toContain("jq -n");

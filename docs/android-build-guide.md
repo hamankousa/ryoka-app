@@ -47,11 +47,15 @@ npm run submit:android:production
 ワークフロー: `.github/workflows/build-android-apk.yml`
 
 - `master` への push で自動実行（`workflow_dispatch` で手動実行も可能）
-- EAS のビルド完了を待ち、できた APK を **GitHub のリリース**に `ryoka-app.apk` として載せる
+- APK は **GitHub の実行機の中で組み立てる**（`eas build --local`）。EAS のクラウドは使わないので、EAS の無料枠（月ごとのビルド回数）は関係ない
+  - `EXPO_TOKEN` は、プロジェクトの確認と versionCode の番号を取るために使う
+  - `eas.json` の `node`・`ndk`・`image` の指定は効かない。JDK と Android SDK は実行機（`ubuntu-24.04`）に入っているものを使う
+- できた APK を **GitHub のリリース**に `ryoka-app.apk` として載せる
+  - 載せる前に、前のリリースと同じ鍵で署名されていて versionCode が上がっていることを確かめる（違えば止まる）
   - タグ名: `android-<日付>-<コミット>`、いちばん新しいものが「最新」になる
   - いつでも最新版をダウンロードできるリンク:
     https://github.com/hamankousa/ryoka-app/releases/latest/download/ryoka-app.apk
-  - 手動実行で「wait_for_completion」を外すと、ビルドだけしてリリースは作らない
+  - 手動実行で「publish_release」を外すと、組み立てと確認だけしてリリースは作らない
 - `ci-apk` は versionCode を毎回自動で上げる（上から入れ直して更新できるように）
 
 必要シークレット:
