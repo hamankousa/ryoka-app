@@ -90,6 +90,12 @@ const at = (chords: MidiChord[], sec: number) => chords.find((chord) => chord.st
     }
   });
 
+  it("follows 野性に吠えろ (h22) into its second key, a third higher", () => {
+    const h22 = scores.find(({ name }) => name.startsWith("h22."))!;
+    const names = buildMidiSchedule(h22.bytes, songYear("h22") ?? undefined).harmony.chords.map((chord) => chord.name);
+    expect(names).toEqual(["Am", "C", "G", "Am", "C", "Cm", "E♭", "B♭", "Cm", "E♭"]);
+  });
+
   it.each([
     ["without the year", false],
     ["with the year", true],

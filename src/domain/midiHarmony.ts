@@ -30,6 +30,8 @@ export type MidiHarmony = {
 /** Times in quarter notes from the start of the file. */
 export type HarmonyNote = { noteNumber: number; start: number; end: number };
 export type HarmonyMeter = { at: number; numerator: number; denominator: number };
+/** A key signature and where it comes in: sharps (positive) or flats (negative). */
+export type HarmonySignature = { at: number; fifths: number };
 export type HarmonyKey = { fifths: number; minor: boolean; tonic: number };
 export type HarmonyChord = {
   root: number;
@@ -350,6 +352,59 @@ export function estimateChords(
     best.chords = harmonize(melody, best.slots, candidatesOfYear(key, melody, year), weights).chords;
   }
   return best ? mergeChords(best.chords) : [];
+}
+
+/** The parts of a song between its changes of key. A signature written again starts no new part. */
+function partsByKey(melody: HarmonyNote[], signatures: HarmonySignature[]) {
+  const changes = [...signatures]
+    .sort((a, b) => a.at - b.at)
+    .filter((signature, index, all) => index === 0 || signature.fifths !== all[index - 1].fifths);
+  const parts: Array<{ start: number; fifths?: number; melody: HarmonyNote[] }> = [];
+  for (let index = 0; index < Math.max(1, changes.length); index += 1) {
+    const start = index === 0 ? 0 : changes[index].at;
+    const end = changes[index + 1]?.at ?? Number.POSITIVE_INFINITY;
+    const notes = melody.filter((note) => note.start >= start - 1e-6 && note.start < end - 1e-6);
+    if (notes.length > 0) {
+      parts.push({ start: parts.length === 0 ? 0 : start, fifths: changes[index]?.fifths, melody: notes });
+    }
+  }
+  return parts;
+}
+
+/**
+ * Estimated chords for a whole song. Where its key changes, the rest is worked out in the new key,
+ * as a tune of its own: the chords of the first key would not hold its notes.
+ */
+export function estimateSongChords(
+  melody: HarmonyNote[],
+  meters: HarmonyMeter[],
+  signatures: HarmonySignature[],
+  year?: number,
+): Array<HarmonyChord & { fifths: number }> {
+  const parts = partsByKey(melody, signatures);
+  return parts.flatMap(({ start, fifths, melody: notes }, index) => {
+    const stop = (parts[index + 1]?.start ?? Number.POSITIVE_INFINITY) - start;
+    const own = notes.map((note) => ({ ...note, start: note.start - start, end: Math.min(stop, note.end - start) }));
+    const inForce = meters.filter((meter) => meter.at <= start).slice(-1);
+    const ownMeters = [
+      ...inForce.map((meter) => ({ ...meter, at: index === 0 ? meter.at : 0 })),
+      ...meters.filter((meter) => meter.at > start && meter.at < start + stop).map((meter) => ({ ...meter, at: meter.at - start })),
+    ];
+    const key = findKey(own, fifths);
+    const chords = estimateChords(own, ownMeters, key, year);
+    // a rest before the change of key belongs to the last chord of the part it ends
+    const last = chords[chords.length - 1];
+    if (last && Number.isFinite(stop)) {
+      last.end = stop;
+    }
+    return chords.map((chord) => ({
+      ...chord,
+      fifths: key.fifths,
+      start: chord.start + start,
+      end: chord.end + start,
+      strikes: chord.strikes?.map((beat) => beat + start),
+    }));
+  });
 }
 
 function harmonize(melody: HarmonyNote[], slots: Slot[], candidates: Candidate[], weights: typeof HARMONY_WEIGHTS) {

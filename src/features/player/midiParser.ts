@@ -1,10 +1,11 @@
 import {
   HarmonyMeter,
   HarmonyNote,
+  HarmonySignature,
   MidiHarmony,
   accompany,
   chordName,
-  estimateChords,
+  estimateSongChords,
   findKey,
   readChords,
 } from "../../domain/midiHarmony";
@@ -186,7 +187,7 @@ export function buildMidiSchedule(midiBytes: Uint8Array, year?: number): MidiSch
   const noteStartTicks: number[] = [];
   const noteEndTicks: number[] = [];
   const meters: HarmonyMeter[] = [];
-  let keySignature: number | undefined;
+  const signatures: HarmonySignature[] = [];
   const noteOnTicks = new Map<string, { ticks: number; velocity: number }>();
   const lyricsByTrack = new Map<number, TimedLyric[]>();
   let maxTick = 0;
@@ -209,8 +210,11 @@ export function buildMidiSchedule(midiBytes: Uint8Array, year?: number): MidiSch
         continue;
       }
 
-      if (event.type === "keySignature" && keySignature === undefined && Math.abs(event.key ?? 99) <= 7) {
-        keySignature = event.key;
+      if (event.type === "keySignature" && event.key !== undefined && Math.abs(event.key) <= 7) {
+        const at = tick / ticksPerBeat;
+        if (signatures.length < 100 && !signatures.some((signature) => signature.at === at)) {
+          signatures.push({ at, fifths: event.key });
+        }
         continue;
       }
       if (event.type === "timeSignature" && event.numerator && event.denominator) {
@@ -277,7 +281,7 @@ export function buildMidiSchedule(midiBytes: Uint8Array, year?: number): MidiSch
     start: noteStartTicks[index] / ticksPerBeat,
     end: noteEndTicks[index] / ticksPerBeat,
   }));
-  const harmony = buildHarmony(notes, inBeats, meters, keySignature, (beat) => tickToSeconds(beat * ticksPerBeat), year);
+  const harmony = buildHarmony(notes, inBeats, meters, signatures, (beat) => tickToSeconds(beat * ticksPerBeat), year);
   return { notes, durationSec, harmony };
 }
 
@@ -288,22 +292,25 @@ function buildHarmony(
   notes: MidiNote[],
   inBeats: HarmonyNote[],
   meters: HarmonyMeter[],
-  signature: number | undefined,
+  signatures: HarmonySignature[],
   beatToSeconds: (beat: number) => number,
   year?: number,
 ): MidiHarmony {
+  const first = [...signatures].sort((a, b) => a.at - b.at)[0]?.fifths;
   if (notes.length > MAX_NOTES_FOR_CHORDS) {
-    return { fifths: signature ?? 0, chords: [], estimated: false, accompaniment: [] };
+    return { fifths: first ?? 0, chords: [], estimated: false, accompaniment: [] };
   }
   const pitched = notes.map((note, index) => ({ note, beat: inBeats[index] })).filter(({ note }) => !isPercussionNote(note));
   const hasWords = pitched.some(({ note }) => note.sung);
   const inOrder = (list: typeof pitched) => list.map(({ beat }) => beat).sort((a, b) => a.start - b.start);
   const melody = inOrder(pitched.filter(({ note }) => !hasWords || note.sung));
-  const key = findKey(melody, signature);
+  const key = findKey(melody, first);
   const written = hasWords ? readChords(inOrder(pitched.filter(({ note }) => !note.sung))) : [];
   // without a time signature (the melodies made from recordings) there are no bars to put chords in
   const estimated = written.length === 0 && meters.length > 0;
-  const chords = estimated ? estimateChords(melody, [...meters].sort((a, b) => a.at - b.at), key, year) : written;
+  const chords = estimated
+    ? estimateSongChords(melody, [...meters].sort((a, b) => a.at - b.at), signatures, year)
+    : written.map((chord) => ({ ...chord, fifths: key.fifths }));
   return {
     fifths: key.fifths,
     estimated,
@@ -313,7 +320,7 @@ function buildHarmony(
       endSec: beatToSeconds(note.endBeat),
     })),
     chords: chords.map((chord) => ({
-      name: chordName(chord, key.fifths),
+      name: chordName(chord, chord.fifths),
       startSec: beatToSeconds(chord.start),
       endSec: beatToSeconds(chord.end),
     })),

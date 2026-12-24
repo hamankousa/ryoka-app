@@ -4,6 +4,7 @@ import {
   chordLabelsIn,
   chordName,
   estimateChords,
+  estimateSongChords,
   findKey,
   readChords,
   recognizeChord,
@@ -141,6 +142,51 @@ describe("estimateChords for a song of a known year", () => {
     const bars = (year?: number) =>
       estimateChords(melody, four, { fifths: 0, minor: false, tonic: 0 }, year).flatMap((chord) => chord.strikes!).filter((beat) => beat % 4 === 1);
     expect(bars(1910)).toEqual(bars());
+  });
+});
+
+describe("estimateSongChords", () => {
+  const three = [{ at: 0, numerator: 3, denominator: 4 }];
+  // la la la so la si | do — la | so so so mi so la | so —
+  const verse: Array<[number, number]> = [
+    [69, 0.75], [69, 0.25], [69, 0.75], [67, 0.25], [69, 0.75], [71, 0.25], [72, 2], [69, 1],
+    [67, 0.75], [67, 0.25], [67, 0.75], [69, 0.25], [64, 0.75], [62, 0.25], [60, 3],
+  ];
+  const higher = verse.map(([noteNumber, length]): [number, number] => [noteNumber + 3, length]);
+  const name = (chord: { root: number; quality: string; fifths: number }) => chordName(chord, chord.fifths);
+
+  it("follows a song that changes key: the same line a third higher has the same chords a third higher", () => {
+    const melody = tune([...verse, ...higher]);
+    const chords = estimateSongChords(melody, three, [{ at: 0, fifths: 0 }, { at: 12, fifths: -3 }], 2010);
+    const first = chords.filter((chord) => chord.start < 12);
+    const second = chords.filter((chord) => chord.start >= 12);
+
+    expect(second.map(({ root, quality, start, end }) => [root, quality, start - 12, end - 12])).toEqual(
+      first.map(({ root, quality, start, end }) => [(root + 3) % 12, quality, start, end]),
+    );
+    expect(second.flatMap((chord) => chord.strikes)).toEqual(first.flatMap((chord) => chord.strikes!.map((beat) => beat + 12)));
+    // spelled with the flats of the new key
+    expect(name(first[first.length - 1])).toBe("C");
+    expect(name(second[second.length - 1])).toBe("E♭");
+  });
+
+  it("is the same as before for a song in one key, also when its signature is written twice", () => {
+    const melody = tune([...verse, ...verse]);
+    const before = estimateChords(melody, three, findKey(melody, 0), 2010);
+    const plain = (signatures: Array<{ at: number; fifths: number }>) =>
+      estimateSongChords(melody, three, signatures, 2010).map(({ fifths, ...chord }) => chord);
+    expect(plain([{ at: 0, fifths: 0 }])).toEqual(before);
+    expect(plain([{ at: 0, fifths: 0 }, { at: 12, fifths: 0 }])).toEqual(before);
+    // a key written after the last note changes nothing
+    expect(plain([{ at: 0, fifths: 0 }, { at: 24, fifths: 2 }])).toEqual(before);
+  });
+
+  it("keeps the meter that is in force where the key changes", () => {
+    const melody = tune([...verse, ...higher]);
+    const meters = [{ at: 0, numerator: 3, denominator: 4 }, { at: 18, numerator: 3, denominator: 4 }];
+    const chords = estimateSongChords(melody, meters, [{ at: 0, fifths: 0 }, { at: 12, fifths: -3 }]);
+    expect(chords[chords.length - 1].end).toBe(24);
+    chords.slice(1).forEach((chord, index) => expect(chord.start).toBe(chords[index].end));
   });
 });
 
