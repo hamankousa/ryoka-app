@@ -10,6 +10,7 @@ import { assertMidiResponseSize } from "./midiSafety";
 import { DEFAULT_NATIVE_MIDI_TIMBRE } from "./nativeMidiVoices";
 import { NowPlayingInfo } from "./nowPlayingInfo";
 import { MidiTimbre, WebMidiEngine } from "./webMidiEngine";
+import { isWebKit, watchPage } from "./webPage";
 import { prepareWebPlaybackSession } from "./webPlaybackSession";
 import { DEFAULT_DRUM_MODE, DrumMode } from "../../domain/midiPercussion";
 
@@ -55,6 +56,13 @@ type MidiGuide = { midiNotes: MidiPitchGuideNote[]; midiHarmony: MidiHarmony };
 export class AudioEngine {
   private sound: AudioPlayer | null = null;
   private soundIsSeekableCopy = false;
+  /**
+   * On iPhone, a paused song whose page was out of sight may not sound again: iOS can take the
+   * player's file and its way to the speaker. The next "play" then goes on with a new player.
+   */
+  private webSoundSuspect = false;
+  /** Where a new web player is to start: asked for again once its file is read (see startAt). */
+  private webStartSec: number | null = null;
   private webCopies = new Map<string, Promise<string | null>>();
   private snapshot: PlaybackSnapshot = {
     backend: "expo",
@@ -99,6 +107,15 @@ export class AudioEngine {
   } = {}) {
     this.webMidi = webMidi;
     this.nativeMidi = nativeMidi;
+
+    if (Platform.OS === "web") {
+      watchPage(
+        () => undefined,
+        () => {
+          this.webSoundSuspect = this.sound !== null && isWebKit();
+        },
+      );
+    }
 
     // the pitch guide hears every frame of the MIDI players; everything else a few times a second
     this.webMidi.subscribePosition?.((positionSec) => {
@@ -336,16 +353,56 @@ export class AudioEngine {
     if (!copyUrl || this.sound !== current) {
       return false;
     }
-    const wasPlaying = current.playing;
+    await this.replaceWebSound(current, copyUrl, positionSec, current.playing);
+    return true;
+  }
+
+  private async replaceWebSound(current: AudioPlayer, copyUrl: string, positionSec: number, play: boolean) {
     const next = this.createSound(copyUrl);
     this.sound = next;
     this.soundIsSeekableCopy = true;
+    this.webSoundSuspect = false;
     current.remove();
     this.showOnLockScreen(next);
-    await next.seekTo(positionSec);
-    if (wasPlaying) {
+    await this.startAt(next, positionSec);
+    if (play) {
       next.play();
     }
+  }
+
+  /** Safari forgets a place asked for before it has read the file, and would play from the start. */
+  private async startAt(sound: AudioPlayer, positionSec: number) {
+    this.webStartSec = positionSec;
+    const subscription = sound.addListener("playbackStatusUpdate", () => {
+      if (!sound.isLoaded) {
+        return;
+      }
+      subscription.remove();
+      const startSec = this.webStartSec;
+      if (this.sound === sound && startSec !== null) {
+        this.webStartSec = null;
+        if (Math.abs(sound.currentTime - startSec) > 0.5) {
+          void sound.seekTo(startSec);
+        }
+      }
+    });
+    await sound.seekTo(positionSec);
+  }
+
+  /** Plays on with a new player where the old one may be broken (see webSoundSuspect). */
+  private async resumeWithNewWebSound() {
+    const uri = this.snapshot.uri;
+    const current = this.sound;
+    if (!this.webSoundSuspect || !current || !uri || current.playing) {
+      return false;
+    }
+    // Only with the copy at hand: a streamed song could not start in the middle, and a player
+    // may start only right after the tap, not when a download has finished.
+    const copyUrl = await Promise.race([this.webCopies.get(uri), Promise.resolve(null)]);
+    if (!copyUrl || this.sound !== current) {
+      return false;
+    }
+    await this.replaceWebSound(current, copyUrl, this.webStartSec ?? current.currentTime, true);
     return true;
   }
 
@@ -543,6 +600,8 @@ export class AudioEngine {
       sound.play();
       this.sound = sound;
       this.soundIsSeekableCopy = false;
+      this.webSoundSuspect = false;
+      this.webStartSec = null;
       this.showOnLockScreen(sound);
       this.prefetchSeekableWebCopy(uri);
       this.snapshot = {
@@ -609,11 +668,11 @@ export class AudioEngine {
       return;
     }
 
-    if (!this.sound) {
+    if (!this.sound || (await this.resumeWithNewWebSound())) {
       return;
     }
 
-    this.sound.play();
+    this.sound?.play();
   }
 
   async stop() {
@@ -653,6 +712,9 @@ export class AudioEngine {
     const target = Math.max(0, positionSec);
     if (await this.swapToSeekableWebSource(target)) {
       return;
+    }
+    if (this.webStartSec !== null) {
+      this.webStartSec = target;
     }
     await this.sound.seekTo(target);
   }

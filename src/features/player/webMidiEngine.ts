@@ -9,6 +9,7 @@ import { MIDI_GUIDE_MAX_FPS, PLAYER_POSITION_PUBLISH_FPS, shouldAdvanceFrame } f
 import { MidiHarmony } from "../../domain/midiHarmony";
 import { MidiPitchGuideNote, toPitchGuideNotes } from "../../domain/midiPitchGuide";
 import { assertMidiResponseSize } from "./midiSafety";
+import { answersWithin, hasUserGesture, isPageHidden, isWebKit, watchPage } from "./webPage";
 import { prepareWebPlaybackSession } from "./webPlaybackSession";
 import {
   DEFAULT_DRUM_MODE,
@@ -25,6 +26,17 @@ export const MAX_OCTAVE_SHIFT = 2;
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 /** After this long without sound, the audio device is let go (and taken again on play). */
 export const WEB_MIDI_IDLE_SUSPEND_MS = 30_000;
+/** How long the audio device may take to wake up. After this it is given up for a new one. */
+const WAKE_LIMIT_MS = 1500;
+/** On iPhone, waking the device in the very moment the page comes back often fails. */
+const RETURN_DELAY_MS = 250;
+/** The song counts as stopped when the clock of the device stands still this long. */
+const CLOCK_STUCK_MS = 2000;
+/** Frames further apart than this: the page was out of sight in between, the clock was not watched. */
+const FRAME_GAP_MS = 500;
+/** This much of a song may be left when its timer rings (the clocks differ a little). */
+const END_TOLERANCE_SEC = 0.1;
+export const WEB_AUDIO_ASLEEP_MESSAGE = "音を出す準備ができませんでした。もう一度再生を押してください。";
 
 export type MidiPlaybackSnapshot = {
   isPlaying: boolean;
@@ -105,6 +117,89 @@ export class WebMidiEngine {
    * when a newer one of these came (e.g. 歌 chosen meanwhile) must not start the sound.
    */
   private transportRequestId = 0;
+  /**
+   * The audio device may be broken: on iPhone, after another app was in front, it can say
+   * "running" and stay silent, with its clock standing still or even moving. Nothing tells the
+   * silent one from a good one, so the next tap takes a new device.
+   */
+  private contextSuspect = false;
+  /** Plays and resumes on their way to a sound: the device must not be put to rest under them. */
+  private starting = 0;
+  /** The clock of the device as last seen, and when it last moved (time of the frame). */
+  private clockSec = 0;
+  private clockMovedAtMs: number | null = null;
+  private lastFrameMs = 0;
+
+  constructor() {
+    watchPage(this.onPageHidden, this.onPageVisible);
+  }
+
+  private onPageHidden = () => {
+    const context = this.context;
+    if (!context || this.snapshot.isPlaying || this.starting > 0 || context.state !== "running") {
+      return;
+    }
+    // at rest before iOS takes the sound away, the device wakes up again more reliably
+    this.cancelIdleSuspend();
+    this.idleSuspendRequested = true;
+    void context.suspend().catch(() => undefined);
+  };
+
+  private onPageVisible = () => {
+    if (!this.context || !isWebKit()) {
+      return;
+    }
+    this.contextSuspect = true;
+    if (this.snapshot.isPlaying) {
+      void this.revive();
+    }
+  };
+
+  /**
+   * The page came back while a song plays: the device is put to rest and woken, which brings the
+   * sound back where iOS had cut it. If it does not wake, the song is shown as paused.
+   */
+  private async revive() {
+    const context = this.context;
+    const transportId = ++this.transportRequestId;
+    const isCurrent = () =>
+      transportId === this.transportRequestId && this.context === context && this.snapshot.isPlaying;
+    await new Promise((resolve) => setTimeout(resolve, RETURN_DELAY_MS));
+    if (!context || !isCurrent()) {
+      return;
+    }
+    this.idleSuspendRequested = true;
+    await answersWithin(context.suspend(), RETURN_DELAY_MS);
+    if (!isCurrent()) {
+      return;
+    }
+    const awake = await this.wakeContext(context);
+    if (!isCurrent()) {
+      return;
+    }
+    if (!awake) {
+      await this.pause();
+      return;
+    }
+    // the timers ran on while the device rested: start again from where its clock is
+    const positionSec = this.positionNow();
+    this.clearTimers();
+    this.stopAllVoices();
+    this.snapshot = { ...this.snapshot, positionSec };
+    this.scheduleFromPosition(positionSec);
+    this.startTicker();
+    this.emit();
+  }
+
+  private positionNow() {
+    return computePositionFromContext(
+      this.playStartScoreSec,
+      this.playStartContextSec,
+      this.context?.currentTime ?? this.playStartContextSec,
+      this.snapshot.tempoRate,
+      this.snapshot.durationSec,
+    );
+  }
 
   private emit() {
     this.lastPublishedMs = null;
@@ -157,12 +252,56 @@ export class WebMidiEngine {
   /**
    * Makes sure the audio device runs. Also when a rest was asked for and has not happened yet
    * (the state still says "running"): calls are carried out in order, so this resume wins.
+   * False when it does not wake up.
    */
   private async wakeContext(context: AudioContext) {
-    if (this.idleSuspendRequested || (context.state !== "running" && context.state !== "closed")) {
-      this.idleSuspendRequested = false;
-      await context.resume();
+    if (context.state === "closed") {
+      return false;
     }
+    if (this.idleSuspendRequested || context.state !== "running") {
+      this.idleSuspendRequested = false;
+      await answersWithin(context.resume(), WAKE_LIMIT_MS);
+    }
+    return (context.state as string) === "running";
+  }
+
+  /** Lets go of the audio device; the next sound takes a new one. */
+  private discardContext() {
+    const context = this.context;
+    this.stopAllVoices();
+    this.cancelIdleSuspend();
+    this.context = null;
+    this.noiseBuffer = null;
+    this.contextSuspect = false;
+    this.idleSuspendRequested = false;
+    if (context) {
+      context.onstatechange = null;
+      if (context.state !== "closed") {
+        // also frees it: a browser gives a page only a few of them
+        void context.close().catch(() => undefined);
+      }
+    }
+  }
+
+  /**
+   * An audio device that runs, a new one where the old one may be broken or does not answer.
+   * `isCurrent`: a request overtaken by a newer one leaves the device to that one.
+   */
+  private async acquireContext(isCurrent: () => boolean) {
+    // without a tap a new device would not start: then the old one gets its chance
+    if (this.context && (this.context.state === "closed" || (this.contextSuspect && hasUserGesture()))) {
+      this.discardContext();
+    }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const context = this.ensureContext();
+      if ((await this.wakeContext(context)) || !isCurrent()) {
+        return;
+      }
+      if (this.context === context) {
+        this.discardContext();
+      }
+    }
+    throw new Error(WEB_AUDIO_ASLEEP_MESSAGE);
   }
 
   /** setTimeout, also for delays past its limit (about 24.8 days), which it would fire at once. */
@@ -214,7 +353,14 @@ export class WebMidiEngine {
       if (!AudioContextConstructor) {
         throw new Error("Web Audio API is not supported on this browser");
       }
-      this.context = new AudioContextConstructor();
+      const context = new AudioContextConstructor();
+      context.onstatechange = () => {
+        // only on iPhone: a call or another app took the sound
+        if ((context.state as string) === "interrupted" && this.context === context) {
+          this.contextSuspect = true;
+        }
+      };
+      this.context = context;
     }
     return this.context;
   }
@@ -226,14 +372,15 @@ export class WebMidiEngine {
       return;
     }
 
+    if (this.isClockStuck(this.context.currentTime, timestampMs)) {
+      // no sound comes out: show a pause, so that the next tap plays on (with a new device)
+      this.contextSuspect = true;
+      void this.pause();
+      return;
+    }
+
     if (shouldAdvanceFrame(this.tickerLastTimestampMs, timestampMs, MIDI_GUIDE_MAX_FPS)) {
-      const positionSec = computePositionFromContext(
-        this.playStartScoreSec,
-        this.playStartContextSec,
-        this.context.currentTime,
-        this.snapshot.tempoRate,
-        this.snapshot.durationSec
-      );
+      const positionSec = this.positionNow();
       this.snapshot = { ...this.snapshot, positionSec };
       this.tickerLastTimestampMs = timestampMs;
       // the pitch guide follows every frame; the rest of the player only a few times a second
@@ -248,11 +395,23 @@ export class WebMidiEngine {
     this.ticker = window.requestAnimationFrame(this.runTickerFrame);
   };
 
+  private isClockStuck(clockSec: number, timestampMs: number) {
+    const watched = !isPageHidden() && this.clockMovedAtMs !== null && timestampMs - this.lastFrameMs < FRAME_GAP_MS;
+    this.lastFrameMs = timestampMs;
+    if (!watched || clockSec !== this.clockSec) {
+      this.clockSec = clockSec;
+      this.clockMovedAtMs = timestampMs;
+      return false;
+    }
+    return timestampMs - this.clockMovedAtMs! > CLOCK_STUCK_MS;
+  }
+
   private startTicker() {
     if (this.ticker !== null || !this.context) {
       return;
     }
     this.tickerLastTimestampMs = null;
+    this.clockMovedAtMs = null;
     this.ticker = window.requestAnimationFrame(this.runTickerFrame);
   }
 
@@ -398,9 +557,19 @@ export class WebMidiEngine {
       }
     }
 
-    const remainingSec = Math.max(0, (this.schedule.durationSec - startScoreSec) / tempoRate);
-    const finishDelayMs = remainingSec * 1000 + 30;
-    this.setLongTimer(finishDelayMs, () => {
+    this.finishAfter(startScoreSec);
+  }
+
+  /** Ends the song (or starts it over) when the rest of it from this position has sounded. */
+  private finishAfter(positionSec: number) {
+    const remainingSec = Math.max(0, (this.snapshot.durationSec - positionSec) / this.snapshot.tempoRate);
+    this.setLongTimer(remainingSec * 1000 + 30, () => {
+      const reachedSec = this.positionNow();
+      if (this.snapshot.durationSec - reachedSec > END_TOLERANCE_SEC) {
+        // the device stood still meanwhile: the song is not over yet
+        this.finishAfter(reachedSec);
+        return;
+      }
       this.stopAllVoices();
       if (this.snapshot.loopEnabled) {
         this.clearTimers();
@@ -434,6 +603,7 @@ export class WebMidiEngine {
     this.transportRequestId += 1;
     const isCurrent = () => requestId === this.loadRequestId;
 
+    this.starting += 1;
     this.cancelIdleSuspend();
     this.clearTimers();
     this.stopAllVoices();
@@ -456,8 +626,7 @@ export class WebMidiEngine {
       if (!isCurrent()) {
         return;
       }
-      const context = this.ensureContext();
-      await this.wakeContext(context);
+      await this.acquireContext(isCurrent);
       if (!isCurrent()) {
         return;
       }
@@ -503,6 +672,7 @@ export class WebMidiEngine {
       this.emit();
       throw error;
     } finally {
+      this.starting -= 1;
       if (this.loadAbort === abort) {
         this.loadAbort = null;
       }
@@ -515,13 +685,7 @@ export class WebMidiEngine {
     if (!this.context || !this.snapshot.isPlaying) {
       return;
     }
-    const positionSec = computePositionFromContext(
-      this.playStartScoreSec,
-      this.playStartContextSec,
-      this.context.currentTime,
-      this.snapshot.tempoRate,
-      this.snapshot.durationSec
-    );
+    const positionSec = this.positionNow();
     this.clearTimers();
     this.stopAllVoices();
     this.snapshot = { ...this.snapshot, isPlaying: false, positionSec };
@@ -530,19 +694,33 @@ export class WebMidiEngine {
   }
 
   async resume() {
-    if (!this.context || this.snapshot.isPlaying || !this.schedule) {
+    if (this.snapshot.isPlaying || !this.schedule) {
       return;
     }
     this.cancelIdleSuspend();
     const schedule = this.schedule;
     const transportId = ++this.transportRequestId;
-    await prepareWebPlaybackSession("web");
-    await this.wakeContext(this.context);
-    if (transportId !== this.transportRequestId || this.schedule !== schedule || this.snapshot.isPlaying) {
-      // another song, a pause, a stop or another resume came while the audio device woke up
+    // another song, a pause, a stop or another resume may come while the audio device wakes up
+    const isCurrent = () =>
+      transportId === this.transportRequestId && this.schedule === schedule && !this.snapshot.isPlaying;
+    this.starting += 1;
+    try {
+      await prepareWebPlaybackSession("web");
+      await this.acquireContext(isCurrent);
+    } catch (error) {
+      if (isCurrent()) {
+        // shown in the player; the next tap loads the song again
+        this.snapshot = { ...this.snapshot, error: error instanceof Error ? error.message : WEB_AUDIO_ASLEEP_MESSAGE };
+        this.emit();
+      }
+      return;
+    } finally {
+      this.starting -= 1;
+    }
+    if (!isCurrent()) {
       return;
     }
-    this.snapshot = { ...this.snapshot, isPlaying: true };
+    this.snapshot = { ...this.snapshot, isPlaying: true, error: undefined };
     this.scheduleFromPosition(this.snapshot.positionSec);
     this.startTicker();
     this.emit();
@@ -573,6 +751,14 @@ export class WebMidiEngine {
     if (!this.snapshot.isPlaying) {
       this.snapshot = { ...this.snapshot, positionSec: nextPosition };
       this.emit();
+      return;
+    }
+
+    if (this.contextSuspect && hasUserGesture()) {
+      // the song may be playing in silence: go on from there with a new device
+      await this.pause();
+      this.snapshot = { ...this.snapshot, positionSec: nextPosition };
+      await this.resume();
       return;
     }
 

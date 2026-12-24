@@ -4,7 +4,7 @@ jest.mock("../../src/features/player/webPlaybackSession", () => ({
 
 import { writeMidi } from "midi-file";
 
-import { WEB_MIDI_IDLE_SUSPEND_MS, WebMidiEngine } from "../../src/features/player/webMidiEngine";
+import { WEB_AUDIO_ASLEEP_MESSAGE, WEB_MIDI_IDLE_SUSPEND_MS, WebMidiEngine } from "../../src/features/player/webMidiEngine";
 import { MIDI_BROKEN_MESSAGE } from "../../src/features/player/midiSafety";
 
 class FakeParam {
@@ -18,8 +18,14 @@ type FakeVoice = { frequency: FakeParam; start: jest.Mock; stop: jest.Mock; onen
 
 class FakeAudioContext {
   static created: FakeAudioContext[] = [];
-  currentTime = 0;
-  state: "running" | "suspended" | "closed" = "running";
+  /** What the next ones do when they are asked to start. */
+  static startsAsleep = false;
+  onstatechange: (() => void) | null = null;
+  /** The clock stands still although the state says "running" (seen on iPhone). */
+  stuck = false;
+  private heldSec = 0;
+  private heldAtMs = Date.now();
+  private current: "running" | "suspended" | "interrupted" | "closed" = FakeAudioContext.startsAsleep ? "suspended" : "running";
   destination = {};
   sampleRate = 8000;
   voices: FakeVoice[] = [];
@@ -29,6 +35,35 @@ class FakeAudioContext {
   suspend = jest.fn(async () => {
     this.state = "suspended";
   });
+  close = jest.fn(async () => {
+    this.state = "closed";
+  });
+
+  /** Runs with the (faked) time, as the clock of a real one does while it sounds. */
+  get currentTime() {
+    return this.current === "running" && !this.stuck ? this.heldSec + (Date.now() - this.heldAtMs) / 1000 : this.heldSec;
+  }
+
+  set currentTime(sec: number) {
+    this.heldSec = sec;
+    this.heldAtMs = Date.now();
+  }
+
+  get state() {
+    return this.current;
+  }
+
+  set state(state: "running" | "suspended" | "interrupted" | "closed") {
+    this.currentTime = this.currentTime;
+    this.current = state;
+    this.onstatechange?.();
+  }
+
+  /** As iOS does when another app takes the sound. */
+  freeze() {
+    this.currentTime = this.currentTime;
+    this.stuck = true;
+  }
 
   constructor() {
     FakeAudioContext.created.push(this);
@@ -112,6 +147,7 @@ describe("WebMidiEngine", () => {
   beforeEach(() => {
     jest.useFakeTimers();
     FakeAudioContext.created = [];
+    FakeAudioContext.startsAsleep = false;
     browser.AudioContext = FakeAudioContext;
   });
 
@@ -397,5 +433,239 @@ describe("WebMidiEngine", () => {
     await engine.setChordsEnabled(true);
     expect(FakeAudioContext.created[0].voices).toHaveLength(2);
     expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, chordsEnabled: true });
+  });
+
+  describe("on iPhone, after another app was in front", () => {
+    const page = globalThis as unknown as { document?: unknown; navigator?: unknown };
+    const original = { document: Object.getOwnPropertyDescriptor(globalThis, "document"), navigator: Object.getOwnPropertyDescriptor(globalThis, "navigator") };
+    const IPHONE =
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
+    const CHROME = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+    let listeners: Array<() => void> = [];
+    let activation = { isActive: true };
+
+    function open(userAgent: string) {
+      listeners = [];
+      activation = { isActive: true };
+      const fakeDocument = {
+        visibilityState: "visible",
+        addEventListener: (type: string, listener: () => void) => type === "visibilitychange" && listeners.push(listener),
+        removeEventListener: () => undefined,
+      };
+      Object.defineProperty(globalThis, "document", { value: fakeDocument, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "navigator", { value: { userAgent, userActivation: activation }, configurable: true, writable: true });
+    }
+
+    function show(visible: boolean) {
+      (page.document as { visibilityState: string }).visibilityState = visible ? "visible" : "hidden";
+      listeners.forEach((listener) => listener());
+    }
+
+    /** Lets time pass in small steps, so that waits inside waits are answered too. */
+    async function pass(ms: number) {
+      for (let done = 0; done < ms; done += 50) {
+        jest.advanceTimersByTime(50);
+        await flush();
+      }
+    }
+
+    afterEach(() => {
+      for (const name of ["document", "navigator"] as const) {
+        const before = original[name];
+        if (before) {
+          Object.defineProperty(globalThis, name, before);
+        } else {
+          Reflect.deleteProperty(globalThis, name);
+        }
+      }
+    });
+
+    it("takes a new audio device at the next tap: the old one may say it runs and stay silent", async () => {
+      open(IPHONE);
+      const { engine, context } = await playingEngine();
+      await pass(3000);
+      await engine.pause();
+      show(false);
+      await pass(5000);
+      show(true);
+
+      await engine.resume();
+
+      expect(FakeAudioContext.created).toHaveLength(2);
+      expect(context.close).toHaveBeenCalled();
+      expect(FakeAudioContext.created[1].voices.length).toBeGreaterThan(0);
+      expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, error: undefined });
+      expect(engine.getSnapshot().positionSec).toBeCloseTo(3, 0);
+    });
+
+    it("keeps the device when nothing was tapped (the next song by itself): a new one could not start", async () => {
+      open(IPHONE);
+      const { engine } = await playingEngine();
+      await engine.pause();
+      show(false);
+      show(true);
+      activation.isActive = false;
+
+      await engine.resume();
+
+      expect(FakeAudioContext.created).toHaveLength(1);
+      expect(engine.getSnapshot().isPlaying).toBe(true);
+    });
+
+    it("lets the device rest at once when the page goes away while nothing plays, but not a song that plays", async () => {
+      open(CHROME);
+      const { engine, context } = await playingEngine();
+      show(false);
+      expect(context.suspend).not.toHaveBeenCalled();
+      show(true);
+      await engine.pause();
+      show(false);
+      expect(context.suspend).toHaveBeenCalledTimes(1);
+      show(true);
+      // other browsers bring the same device back
+      await engine.resume();
+      expect(FakeAudioContext.created).toHaveLength(1);
+      expect(context.state).toBe("running");
+    });
+
+    it("does not put the device to rest under a song that is still loading", async () => {
+      open(IPHONE);
+      const pending = installFetch();
+      const engine = new WebMidiEngine();
+      const playing = engine.play("https://example.com/a.midi");
+      await flush();
+      show(false);
+      pending[0].resolve(okResponse(songBytes(10)));
+      await playing;
+      expect(FakeAudioContext.created[0].suspend).not.toHaveBeenCalled();
+      expect(engine.getSnapshot().isPlaying).toBe(true);
+    });
+
+    it("rests and wakes the device of a song that plays when the page comes back, and goes on from the same place", async () => {
+      open(IPHONE);
+      const { engine, context } = await playingEngine();
+      await pass(4000);
+      show(false);
+      context.state = "interrupted";
+      await pass(10_000);
+      show(true);
+      await pass(1000);
+
+      expect(context.suspend).toHaveBeenCalled();
+      expect(context.resume).toHaveBeenCalled();
+      expect(engine.getSnapshot().isPlaying).toBe(true);
+      expect(engine.getSnapshot().positionSec).toBeGreaterThan(3.9);
+      expect(engine.getSnapshot().positionSec).toBeLessThan(5.1);
+    });
+
+    it("shows a pause, not a song that plays, when the device does not come back; the next tap plays on", async () => {
+      open(IPHONE);
+      const { engine, context } = await playingEngine();
+      await pass(4000);
+      show(false);
+      context.state = "interrupted";
+      const held = holdContextCalls(context);
+      show(true);
+      await pass(5000);
+      expect(held.resumes.length).toBeGreaterThan(0);
+      expect(engine.getSnapshot().isPlaying).toBe(false);
+
+      await engine.resume();
+      expect(FakeAudioContext.created).toHaveLength(2);
+      expect(engine.getSnapshot().isPlaying).toBe(true);
+      expect(engine.getSnapshot().positionSec).toBeCloseTo(4, 0);
+    });
+
+    it("takes a new device also when the listener moves in a song that may be playing in silence", async () => {
+      open(IPHONE);
+      const { engine } = await playingEngine();
+      await pass(2000);
+      show(false);
+      show(true);
+      await pass(1000);
+      expect(FakeAudioContext.created).toHaveLength(1);
+
+      await engine.seek(30);
+      expect(FakeAudioContext.created).toHaveLength(2);
+      expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, positionSec: 30 });
+    });
+
+    it("stays paused when paused while the device comes back", async () => {
+      open(IPHONE);
+      const { engine, context } = await playingEngine();
+      await pass(2000);
+      show(false);
+      show(true);
+      await engine.pause();
+      const voices = context.voices.length;
+      await pass(3000);
+      expect(engine.getSnapshot().isPlaying).toBe(false);
+      expect(context.voices).toHaveLength(voices);
+    });
+
+    it("pauses when the clock of the device stands still, and does not take it for the end of the song", async () => {
+      open(IPHONE);
+      const { engine, context } = await playingEngine();
+      await pass(4000);
+      context.freeze();
+      await pass(3000);
+      expect(engine.getSnapshot().isPlaying).toBe(false);
+      expect(engine.getSnapshot().positionSec).toBeCloseTo(4, 0);
+
+      await engine.resume();
+      expect(FakeAudioContext.created).toHaveLength(2);
+      await pass(1000);
+      expect(engine.getSnapshot().positionSec).toBeCloseTo(5, 0);
+    });
+
+    it("takes a new device when the old one never answers, instead of waiting for ever", async () => {
+      open(CHROME);
+      const { engine, context } = await playingEngine();
+      await engine.pause();
+      context.state = "suspended";
+      holdContextCalls(context);
+
+      const resuming = engine.resume();
+      await pass(3000);
+      await resuming;
+      expect(FakeAudioContext.created).toHaveLength(2);
+      expect(engine.getSnapshot().isPlaying).toBe(true);
+    });
+
+    it("says so when no device starts, and tries with a new one at the next tap", async () => {
+      open(IPHONE);
+      const { engine, context } = await playingEngine();
+      await engine.pause();
+      context.state = "interrupted";
+      const never = () => new Promise<void>(() => undefined);
+      context.resume = jest.fn(never);
+      FakeAudioContext.startsAsleep = true;
+      const create = browser.AudioContext as typeof FakeAudioContext;
+      browser.AudioContext = class extends create {
+        resume = jest.fn(never);
+      };
+
+      const resuming = engine.resume();
+      await pass(5000);
+      await resuming;
+      expect(engine.getSnapshot()).toMatchObject({ isPlaying: false, error: WEB_AUDIO_ASLEEP_MESSAGE });
+
+      FakeAudioContext.startsAsleep = false;
+      browser.AudioContext = create;
+      await engine.resume();
+      expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, error: undefined });
+    });
+  });
+
+  it("does not end a song before its device has played it (the clock stood still for a while)", async () => {
+    const { engine, context } = await playingEngine();
+    context.currentTime = 0;
+    jest.advanceTimersByTime(60_000);
+    context.currentTime = 50;
+    jest.advanceTimersByTime(45_000);
+    expect(engine.getSnapshot().isPlaying).toBe(true);
+    jest.advanceTimersByTime(10_000);
+    expect(engine.getSnapshot().isPlaying).toBe(false);
+    expect(engine.getSnapshot().positionSec).toBe(engine.getSnapshot().durationSec);
   });
 });

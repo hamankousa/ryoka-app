@@ -1,5 +1,10 @@
 import { Platform } from "react-native";
 
+import { answersWithin } from "./webPage";
+
+/** How long the first opening of the sound may take: the song waits for it. */
+const UNLOCK_LIMIT_MS = 500;
+
 type BrowserAudioSession = {
   type?: string;
 };
@@ -51,7 +56,10 @@ export async function unlockWebAudioOnce() {
   const context = new AudioContextConstructor();
   try {
     if (context.state === "suspended") {
-      await context.resume();
+      if (!(await answersWithin(context.resume(), UNLOCK_LIMIT_MS))) {
+        // no answer (see answersWithin): play without it, and try again with the next song
+        return;
+      }
     }
 
     // Keep gain extremely low to avoid audible clicks while still opening the audio path.
@@ -69,7 +77,7 @@ export async function unlockWebAudioOnce() {
     // Best effort: iOS/Safari policies differ by version/device.
   } finally {
     try {
-      await context.close();
+      await answersWithin(context.close(), UNLOCK_LIMIT_MS);
     } catch {
       // no-op
     }
