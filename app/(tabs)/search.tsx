@@ -133,7 +133,7 @@ export default function SearchTabScreen() {
           testID="search-input"
           value={filters.query}
           onChangeText={setQuery}
-          placeholder="曲名・作歌者・作曲者・年度"
+          placeholder="曲名・人名・年度（かなでOK）"
         />
       </View>
 

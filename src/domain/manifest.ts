@@ -72,6 +72,9 @@ const ScoreSchema = z.object({
 const ManifestSongSchema = z.object({
   id: z.string().regex(SONG_ID_PATTERN),
   title: z.string().min(1),
+  // Only for the search: a broken value loses the readings, never the song.
+  titleRuby: z.string().max(300).optional().catch(undefined),
+  searchKana: z.array(z.string().max(100)).max(50).optional().catch(undefined),
   yearLabel: z.string().optional(),
   credits: z.array(z.string()).optional(),
   updatedAt: z.string().min(1),
@@ -123,6 +126,10 @@ export type TranscribedConfidence = "high" | "medium" | "low";
 export type SongManifestItem = {
   id: string;
   title: string;
+  /** The title with the reading of each word, for the search: "都[みやこ]ぞ弥生[やよい]". */
+  titleRuby?: string;
+  /** Other words the song can be found by, in hiragana (year, family names). Never shown. */
+  searchKana?: string[];
   yearLabel?: string;
   credits?: string[];
   updatedAt: string;
@@ -337,6 +344,8 @@ export function parseManifestSong(input: unknown, baseUrl: string): SongManifest
   return compact<SongManifestItem>({
     id: song.id,
     title: song.title,
+    titleRuby: song.titleRuby,
+    searchKana: song.searchKana,
     yearLabel: song.yearLabel,
     credits: song.credits,
     updatedAt: song.updatedAt,

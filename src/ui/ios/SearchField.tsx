@@ -66,6 +66,8 @@ const styles = StyleSheet.create({
   input: {
     ...type.body,
     flex: 1,
+    // on the web an input has a minimum width, which squeezed the icon next to it
+    minWidth: 0,
     height: MIN_TOUCH,
     // remove the web focus ring; the field itself is the affordance
     outlineStyle: "none",

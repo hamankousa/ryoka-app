@@ -193,7 +193,7 @@ export default function HomeTabScreen() {
       <GroupedSection header="その他" separatorInset={ICON_ROW_SEPARATOR_INSET}>
         <ListRow
           title="曲を検索"
-          subtitle="曲名・作歌者・作曲者・年度で探す"
+          subtitle="曲名・人名・年度で探す（かなでOK）"
           icon="tabSearch"
           iconBackground="#007AFF"
           accessory="chevron"
