@@ -107,6 +107,43 @@ describe("estimateChords", () => {
   });
 });
 
+describe("estimateChords for a song of a known year", () => {
+  const four = [{ at: 0, numerator: 4, denominator: 4 }];
+  const tune = (noteNumbers: number[]) => noteNumbers.map((noteNumber, index) => ({ noteNumber, start: index, end: index + 1 }));
+  const names = (noteNumbers: number[], year?: number) => {
+    const melody = tune(noteNumbers);
+    return estimateChords(melody, four, { fifths: 0, minor: false, tonic: 0 }, year).map((chord) => chordName(chord, 0));
+  };
+
+  it("keeps away from the notes an old song does without", () => {
+    // la over do: F holds fa, which neither this five-note tune nor its time uses; Am does not
+    const five = [60, 64, 67, 64, 69, 72, 69, 72, 67, 64, 62, 67, 60, 60, 60, 60];
+    expect(names(five, 1920).filter((name) => name === "F" || name === "G7")).toEqual([]);
+    expect(names(five, 1920).slice(-1)).toEqual(["C"]);
+    // before 1916 no song was in minor: the minor chords stay away as well
+    expect(names(five, 1910).filter((name) => name.endsWith("m"))).toEqual([]);
+  });
+
+  it("follows a tune that leaves the key, and goes on to where that chord leads", () => {
+    const leaving = [60, 64, 67, 64, 62, 66, 69, 66, 67, 71, 74, 71, 60, 60, 60, 60];
+    expect(names(leaving)).not.toContain("D7");
+    const chords = names(leaving, 2010);
+    expect(chords).toContain("D7");
+    expect(chords[chords.indexOf("D7") + 1]).toMatch(/^G/);
+  });
+
+  it("never ends on a chord that leads on", () => {
+    expect(names([60, 64, 67, 64, 62, 66, 69, 66], 2010).slice(-1)).not.toEqual(["D7"]);
+  });
+
+  it("strikes the chords in the same bars as without the year", () => {
+    const melody = [{ noteNumber: 67, start: 0, end: 1 }, ...tune([72, 72, 72, 72, 74, 74, 71, 67, 72, 72, 72, 72]).map((note) => ({ ...note, start: note.start + 1, end: note.end + 1 }))];
+    const bars = (year?: number) =>
+      estimateChords(melody, four, { fifths: 0, minor: false, tonic: 0 }, year).flatMap((chord) => chord.strikes!).filter((beat) => beat % 4 === 1);
+    expect(bars(1910)).toEqual(bars());
+  });
+});
+
 describe("chordLabelsIn", () => {
   const chords = [
     { name: "C", startSec: 0, endSec: 4 },

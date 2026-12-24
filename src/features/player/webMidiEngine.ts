@@ -424,7 +424,7 @@ export class WebMidiEngine {
     });
   }
 
-  async play(uri: string) {
+  async play(uri: string, year?: number) {
     // A song still downloading for an earlier request is dropped, so two never sound together.
     this.cancelLoad();
     const requestId = this.loadRequestId;
@@ -470,7 +470,7 @@ export class WebMidiEngine {
       if (!isCurrent()) {
         return;
       }
-      const schedule = buildMidiSchedule(bytes);
+      const schedule = buildMidiSchedule(bytes, year);
       this.schedule = schedule;
       this.snapshot = {
         ...this.snapshot,

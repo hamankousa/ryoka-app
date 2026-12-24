@@ -1,4 +1,5 @@
 import { getAvailableAudioSources, hasAudioSource, SongManifestItem } from "../../domain/manifest";
+import { songYear } from "../../domain/songPeriod";
 import { Platform } from "react-native";
 import { downloadService } from "../download/downloadService";
 import { audioEngine } from "./audioEngine";
@@ -181,6 +182,7 @@ async function playCurrentFromStore(toggleIfSame: boolean) {
       await audioEngine.play(uri, {
         title: store.currentSong.title,
         artist: store.currentSong.yearLabel ?? SOURCE_NAMES[playsMidi ? source : "vocal"],
+        year: songYear(store.currentSong.id) ?? undefined,
       });
       if (generation !== playGeneration) {
         return;

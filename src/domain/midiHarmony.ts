@@ -3,6 +3,7 @@
  * written. For the others the chords are worked out from the melody: a guess, marked as one.
  */
 import { letterName } from "./noteNames";
+import { FIRST_MINOR_YEAR, noteLeaning } from "./songPeriod";
 
 export type MidiChord = { name: string; startSec: number; endSec: number };
 
@@ -150,7 +151,15 @@ export function findKey(melody: HarmonyNote[], signature?: number): HarmonyKey {
   return lean >= 0 ? { fifths, minor: false, tonic: major } : { fifths, minor: true, tonic: minor };
 }
 
-type Candidate = { root: number; quality: string; tones: number[]; prior: number; role: "T" | "S" | "D" };
+type Candidate = {
+  root: number;
+  quality: string;
+  tones: number[];
+  prior: number;
+  role: "T" | "S" | "D";
+  /** A chord borrowed from another key: it makes sense only when it moves on to this root. */
+  leadsTo?: number;
+};
 
 /** The chords a tune of this kind is accompanied with, and how readily each is chosen. */
 function candidatesOf(key: HarmonyKey): Candidate[] {
@@ -179,6 +188,62 @@ function candidatesOf(key: HarmonyKey): Candidate[] {
         chord(4, "m", -0.35, "T"),
       ];
 }
+
+/** How much a note that a period leaves out counts against the chords that hold it. */
+const PERIOD_WEIGHT = 0.25;
+
+/** Minor chords in a major song, before there was any song in minor. */
+const BEFORE_MINOR = -0.3;
+
+/** Notes outside the key, by steps above the tonic, and the chord each one asks for: its third. */
+const BORROWED = {
+  major: [
+    { note: 6, step: 2, role: "S" }, // fa♯: D7 to G
+    { note: 8, step: 4, role: "D" }, // so♯: E7 to Am
+    { note: 1, step: 9, role: "D" }, // do♯: A7 to Dm
+  ],
+  minor: [
+    { note: 6, step: 2, role: "S" }, // in A minor, re♯: B7 to E
+    { note: 4, step: 0, role: "D" }, // do♯: A7 to Dm
+  ],
+} as const;
+
+/**
+ * The same chords, weighed for a song of that year: a chord with notes that the period (and the
+ * song) leaves out is chosen less readily, one with notes it uses more readily. The triads on the
+ * tonic and on the fifth are the frame of the songs of every period (a line stops on the fifth, the
+ * next one comes home), so they keep their weight. When the tune
+ * itself leaves the key, the chord that holds such a note joins the choice.
+ */
+function candidatesOfYear(key: HarmonyKey, melody: HarmonyNote[], year: number): Candidate[] {
+  const held = new Array<number>(12).fill(0);
+  let total = 0;
+  for (const note of melody) {
+    held[pc(note.noteNumber - key.tonic)] += note.end - note.start;
+    total += note.end - note.start;
+  }
+  const own = candidatesOf(key).map((candidate) => ({
+    ...candidate,
+    prior: candidate.tones.reduce((prior, tone) => {
+      const step = pc(tone - key.tonic);
+      if (step === 11 && candidate.role === "D") {
+        return prior;
+      }
+      return prior + PERIOD_WEIGHT * noteLeaning(year, key.minor, step, (100 * held[step]) / Math.max(1e-6, total));
+    }, candidate.prior + (year < FIRST_MINOR_YEAR && !key.minor && candidate.quality === "m" ? BEFORE_MINOR : 0)),
+  }));
+  const borrowed = BORROWED[key.minor ? "minor" : "major"]
+    .filter(({ note }) => held[note] > 0)
+    .map(({ step, role }): Candidate => {
+      const root = pc(key.tonic + step);
+      return { root, quality: "7", tones: [0, 4, 7, 10].map((interval) => pc(root + interval)), prior: -0.3, role, leadsTo: pc(root + 5) };
+    });
+  return [...own, ...borrowed];
+}
+
+/** What a borrowed chord gains by moving on to where it leads, and loses by going elsewhere. */
+const LED = 0.35;
+const LED_ASTRAY = -1.5;
 
 /** Moves between chord roles that sound like a tune's accompaniment, against those that do not. */
 const MOVES: Record<string, number> = { DT: 0.25, SD: 0.15, TS: 0.05, TD: 0.05, ST: 0, DS: -0.45 };
@@ -238,11 +303,13 @@ function slotsOf(meters: HarmonyMeter[], pickup: number, end: number): Slot[] {
  * Chords for a melody that has none: the sequence that holds the melody's notes best while
  * moving the way accompaniments of such tunes move. The file does not say where the first full
  * bar starts (many songs begin with a pickup), so every place is tried and the best one kept.
+ * With the year of the song, the chords are then chosen anew, in the same bars, to suit its time.
  */
 export function estimateChords(
   melody: HarmonyNote[],
   meters: HarmonyMeter[],
   key: HarmonyKey,
+  year?: number,
   weights = HARMONY_WEIGHTS,
 ): HarmonyChord[] {
   if (melody.length === 0) {
@@ -259,7 +326,7 @@ export function estimateChords(
   }
   const candidates = candidatesOf(key);
   const bar = barLength(usable[0]);
-  let best: { score: number; chords: HarmonyChord[] } | null = null;
+  let best: { score: number; chords: HarmonyChord[]; slots: Slot[] } | null = null;
   for (let pickup = 0; pickup < bar - 1e-6; pickup += 0.5) {
     const slots = slotsOf(usable, pickup, end);
     const found = harmonize(melody, slots, candidates, weights);
@@ -276,8 +343,11 @@ export function estimateChords(
     }
     score += (weights.accent * accents) / Math.max(1e-6, held);
     if (!best || score > best.score + 1e-9) {
-      best = { score, chords: found.chords };
+      best = { score, chords: found.chords, slots };
     }
+  }
+  if (best && year !== undefined) {
+    best.chords = harmonize(melody, best.slots, candidatesOfYear(key, melody, year), weights).chords;
   }
   return best ? mergeChords(best.chords) : [];
 }
@@ -321,8 +391,11 @@ function harmonize(melody: HarmonyNote[], slots: Slot[], candidates: Candidate[]
       let top = Number.NEGATIVE_INFINITY;
       let source = 0;
       for (let previous = 0; previous < count; previous += 1) {
-        const move =
-          previous === to ? 0 : (MOVES[candidates[previous].role + candidates[to].role] ?? 0) - change;
+        const { role, leadsTo } = candidates[previous];
+        let move = previous === to ? 0 : (MOVES[role + candidates[to].role] ?? 0) - change;
+        if (leadsTo !== undefined && previous !== to) {
+          move += leadsTo === candidates[to].root ? LED : LED_ASTRAY;
+        }
         if (scores[previous] + move > top) {
           top = scores[previous] + move;
           source = previous;
@@ -334,7 +407,8 @@ function harmonize(melody: HarmonyNote[], slots: Slot[], candidates: Candidate[]
     scores = next;
     back.push(origin);
   }
-  scores[tonic] += 0.8; // a tune comes home at its end
+  // a tune comes home at its end, and never stops on a chord that leads on
+  scores = scores.map((score, index) => score + (index === tonic ? 0.8 : candidates[index].leadsTo !== undefined ? -3 : 0));
   let state = scores.indexOf(Math.max(...scores));
   const score = scores[state];
   const chosen = [state];

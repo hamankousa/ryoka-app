@@ -378,7 +378,7 @@ export function createNativeMidiEngine({
         void enqueue(() => bridge.pause()).catch(() => undefined);
       }
       const bytes = source?.uri === uri ? source.bytes : await readBytes(uri);
-      const schedule = buildMidiSchedule(bytes);
+      const schedule = buildMidiSchedule(bytes, info?.year);
       if (requestId !== playRequestId) {
         // another song was asked for while this one was downloading
         return;

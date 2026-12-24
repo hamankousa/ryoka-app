@@ -367,18 +367,18 @@ export class AudioEngine {
     sound.remove();
   }
 
-  private async readMidiNotes(uri: string): Promise<MidiGuide> {
+  private async readMidiNotes(uri: string, year?: number): Promise<MidiGuide> {
     const response = await fetch(uri);
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
     assertMidiResponseSize(response);
     const bytes = new Uint8Array(await response.arrayBuffer());
-    const schedule = buildMidiSchedule(bytes);
+    const schedule = buildMidiSchedule(bytes, year);
     return { midiNotes: toPitchGuideNotes(schedule.notes), midiHarmony: schedule.harmony };
   }
 
-  private async loadMidiNotesForPlayback(uri: string, requestId: number, backend: BackendType) {
+  private async loadMidiNotesForPlayback(uri: string, requestId: number, backend: BackendType, year?: number) {
     if (!isMidiUrl(uri)) {
       return;
     }
@@ -399,7 +399,7 @@ export class AudioEngine {
     }
 
     try {
-      const guide = await this.readMidiNotes(uri);
+      const guide = await this.readMidiNotes(uri, year);
       this.rememberMidiNotes(uri, guide);
       if (this.activeBackend === backend && this.playRequestId === requestId && this.snapshot.uri === uri) {
         this.snapshot = { ...this.snapshot, ...guide };
@@ -410,7 +410,7 @@ export class AudioEngine {
     }
   }
 
-  private async useWebMidiIfNeeded(uri: string, requestId: number) {
+  private async useWebMidiIfNeeded(uri: string, requestId: number, info?: NowPlayingInfo) {
     const shouldUseWebMidi = Platform.OS === "web" && isMidiUrl(uri);
     if (!shouldUseWebMidi) {
       return false;
@@ -431,9 +431,9 @@ export class AudioEngine {
     if (!this.isCurrentRequest(requestId)) {
       return true;
     }
-    await this.webMidi.play(uri);
+    await this.webMidi.play(uri, info?.year);
     if (this.isCurrentRequest(requestId)) {
-      void this.loadMidiNotesForPlayback(uri, requestId, "web-midi");
+      void this.loadMidiNotesForPlayback(uri, requestId, "web-midi", info?.year);
     }
     return true;
   }
@@ -485,7 +485,7 @@ export class AudioEngine {
     }
 
     try {
-      if (await this.useWebMidiIfNeeded(uri, requestId)) {
+      if (await this.useWebMidiIfNeeded(uri, requestId, info)) {
         return;
       }
       if (await this.useNativeMidiIfNeeded(uri, requestId, info)) {
@@ -563,7 +563,7 @@ export class AudioEngine {
         canControlOctave: false,
       };
       this.emit();
-      void this.loadMidiNotesForPlayback(uri, requestId, "expo");
+      void this.loadMidiNotesForPlayback(uri, requestId, "expo", info?.year);
     } catch (error) {
       this.snapshot = {
         ...this.snapshot,

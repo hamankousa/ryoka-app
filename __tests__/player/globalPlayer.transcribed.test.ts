@@ -74,7 +74,7 @@ describe("the melody transcribed from the vocal recording (耳コピ)", () => {
     expect(play).toHaveBeenCalledTimes(1);
     expect(play).toHaveBeenCalledWith(
       "https://example.com/transcribed/m45.midi",
-      expect.objectContaining({ title: "m45", artist: "耳コピ" })
+      expect.objectContaining({ title: "m45", artist: "耳コピ", year: 1912 })
     );
     expect(getGlobalPlayerState().source).toBe("transcribed");
     expect(getGlobalPlayerState().sourceLabel).toBe("Transcribed");

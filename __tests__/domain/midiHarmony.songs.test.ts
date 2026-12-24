@@ -4,6 +4,7 @@ import path from "path";
 import { MidiEvent, parseMidi, writeMidi } from "midi-file";
 
 import { MidiChord } from "../../src/domain/midiHarmony";
+import { songYear } from "../../src/domain/songPeriod";
 import { buildMidiSchedule } from "../../src/features/player/midiParser";
 
 /**
@@ -72,14 +73,37 @@ const at = (chords: MidiChord[], sec: number) => chords.find((chord) => chord.st
     expect(written.length).toBeGreaterThanOrEqual(12);
   });
 
-  it("guesses about as well as measured: half the time the very chord of the accompaniment", () => {
+  it("leaves the written chords alone when the year is known, and gives the others whole songs of chords", () => {
+    for (const { name, bytes } of scores) {
+      const year = songYear(name.replace(/\.midi?$/, "")) ?? undefined;
+      const plain = buildMidiSchedule(bytes).harmony;
+      const { harmony } = buildMidiSchedule(bytes, year);
+      if (!plain.estimated || year === undefined) {
+        expect({ name, harmony }).toEqual({ name, harmony: plain });
+        continue;
+      }
+      harmony.chords.slice(1).forEach((chord, index) => {
+        expect(Math.abs(chord.startSec - harmony.chords[index].endSec)).toBeLessThan(0.01);
+      });
+      expect(harmony.chords[0].startSec).toBe(plain.chords[0].startSec);
+      expect(harmony.chords[harmony.chords.length - 1].endSec).toBe(plain.chords[plain.chords.length - 1].endSec);
+    }
+  });
+
+  it.each([
+    ["without the year", false],
+    ["with the year", true],
+  ])("guesses about as well as measured %s: half the time the very chord of the accompaniment", (_, withYear) => {
     const shares: number[] = [];
-    for (const { bytes } of scores) {
+    for (const { name, bytes } of scores) {
       const real = buildMidiSchedule(bytes);
       if (real.harmony.estimated) {
         continue;
       }
-      const guess = buildMidiSchedule(melodyOnly(bytes)).harmony;
+      const guess = buildMidiSchedule(
+        melodyOnly(bytes),
+        withYear ? (songYear(name.replace(/\.midi?$/, "")) ?? undefined) : undefined,
+      ).harmony;
       if (!guess.estimated) {
         continue;
       }

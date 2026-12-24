@@ -170,7 +170,8 @@ function attachLyrics(notes: MidiNote[], noteTracks: number[], noteStartTicks: n
   }
 }
 
-export function buildMidiSchedule(midiBytes: Uint8Array): MidiSchedule {
+/** `year`: when the song was written, if known; the chords are chosen to suit it. */
+export function buildMidiSchedule(midiBytes: Uint8Array, year?: number): MidiSchedule {
   const midi = parseMidiSafely(midiBytes);
   const ticksPerBeat = midi.header.ticksPerBeat;
   if (!ticksPerBeat || ticksPerBeat <= 0) {
@@ -276,7 +277,7 @@ export function buildMidiSchedule(midiBytes: Uint8Array): MidiSchedule {
     start: noteStartTicks[index] / ticksPerBeat,
     end: noteEndTicks[index] / ticksPerBeat,
   }));
-  const harmony = buildHarmony(notes, inBeats, meters, keySignature, (beat) => tickToSeconds(beat * ticksPerBeat));
+  const harmony = buildHarmony(notes, inBeats, meters, keySignature, (beat) => tickToSeconds(beat * ticksPerBeat), year);
   return { notes, durationSec, harmony };
 }
 
@@ -289,6 +290,7 @@ function buildHarmony(
   meters: HarmonyMeter[],
   signature: number | undefined,
   beatToSeconds: (beat: number) => number,
+  year?: number,
 ): MidiHarmony {
   if (notes.length > MAX_NOTES_FOR_CHORDS) {
     return { fifths: signature ?? 0, chords: [], estimated: false, accompaniment: [] };
@@ -301,7 +303,7 @@ function buildHarmony(
   const written = hasWords ? readChords(inOrder(pitched.filter(({ note }) => !note.sung))) : [];
   // without a time signature (the melodies made from recordings) there are no bars to put chords in
   const estimated = written.length === 0 && meters.length > 0;
-  const chords = estimated ? estimateChords(melody, [...meters].sort((a, b) => a.at - b.at), key) : written;
+  const chords = estimated ? estimateChords(melody, [...meters].sort((a, b) => a.at - b.at), key, year) : written;
   return {
     fifths: key.fifths,
     estimated,

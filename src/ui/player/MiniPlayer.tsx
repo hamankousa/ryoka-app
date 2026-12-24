@@ -1186,7 +1186,7 @@ export function MiniPlayer({
                   <View style={styles.settingBlock} testID="mini-player-chords-setting">
                     <Text style={[styles.settingLabel, { color: NP.text }]}>コードの伴奏</Text>
                     <Text style={[styles.settingHint, { color: NP.sub }]}>
-                      旋律から推定したコードを、いっしょに鳴らします
+                      旋律から推定したコードを、いっしょに鳴らします。年度の分かる曲は、作られた時代の旋律の特徴に合わせて選びます
                     </Text>
                     <View style={styles.optionRow}>
                       {[false, true].map((enabled) => (
