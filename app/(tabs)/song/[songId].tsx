@@ -285,7 +285,7 @@ export default function SongDetailScreen() {
         {hasAudioSource(song, "transcribed") ? (
           <ListRow
             title="耳コピで再生"
-            subtitle="歌の録音から機械が起こした旋律（まちがいを含みます）"
+            subtitle="楽譜と歌の録音から機械が作った旋律（まちがいを含みます）"
             subtitleLines={2}
             icon="musicNote"
             testID="song-detail-play-transcribed"

@@ -83,7 +83,7 @@ describe("usePlayChoice", () => {
     };
     await render(<Harness song={song} onChoose={onChoose} />);
 
-    expect(screen.getByText("歌の録音から機械が起こした旋律（まちがいを含みます）")).toBeTruthy();
+    expect(screen.getByText("楽譜と歌の録音から機械が作った旋律（まちがいを含みます）")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("play-choice-transcribed"));
     expect(onChoose).toHaveBeenCalledWith("transcribed");
   });

@@ -115,7 +115,7 @@ function PlayChoiceSheet({
       {sources?.includes("transcribed") ? (
         <Tappable
           testID="play-choice-transcribed"
-          accessibilityLabel="耳コピで再生。歌の録音から機械が起こした旋律で、まちがいを含みます"
+          accessibilityLabel="耳コピで再生。楽譜と歌の録音から機械が作った旋律で、まちがいを含みます"
           feedback="scale"
           style={[styles.extra, { backgroundColor: palette.surfaceBackground }]}
           onPress={() => onChoose("transcribed")}
@@ -124,7 +124,7 @@ function PlayChoiceSheet({
           <View style={styles.extraText}>
             <Text style={[styles.extraLabel, { color: palette.textPrimary }]}>耳コピ</Text>
             <Text style={[styles.hint, styles.extraHint, { color: palette.textSecondary }]}>
-              歌の録音から機械が起こした旋律（まちがいを含みます）
+              楽譜と歌の録音から機械が作った旋律（まちがいを含みます）
             </Text>
           </View>
         </Tappable>

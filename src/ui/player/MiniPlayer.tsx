@@ -1084,8 +1084,8 @@ export function MiniPlayer({
                 </View>
                 <Text style={[styles.settingHint, { color: NP.sub }]} testID="mini-player-melody-note">
                   {isTranscribed
-                    ? "歌の録音から機械が自動で起こした旋律です。歌われたとおりの調で、まちがいを含みます。"
-                    : "耳コピ: 歌の録音から機械が自動で起こした旋律（まちがいを含みます）。"}
+                    ? "楽譜と歌の録音から機械が自動で作った旋律です。歌われたとおりの調と速さで、まちがいを含みます。"
+                    : "耳コピ: 楽譜と歌の録音から機械が作った旋律（まちがいを含みます）。"}
                   {isTranscribed && transcribedConfidence
                     ? `確かさ: ${CONFIDENCE_WORDS[transcribedConfidence]}`
                     : ""}
