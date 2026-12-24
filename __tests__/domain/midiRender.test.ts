@@ -177,5 +177,10 @@ describe("base64 helpers", () => {
     expect(schedule.notes.length).toBe(plain.schedule.notes.length + 2);
     expect(schedule.durationSec).toBeCloseTo(plain.schedule.durationSec, 6);
     expect(events).toContainEqual(expect.objectContaining({ type: "programChange", channel: added[0].channel, programNumber: 11 }));
+
+    // or with an instrument of their own, the tune keeping its one
+    const guitar = render({ tempoRate: 2, octaveShift: 1, program: 11, accompaniment, accompanimentProgram: 25 });
+    expect(guitar.events).toContainEqual(expect.objectContaining({ type: "programChange", channel: added[0].channel, programNumber: 25 }));
+    expect(guitar.events).toContainEqual(expect.objectContaining({ type: "programChange", channel: 0, programNumber: 11 }));
   });
 });

@@ -7,6 +7,7 @@ import { isMidiUrl } from "./audioSource";
 import { createNativeMidiEngine, NativeMidiEngine, NATIVE_MIDI_UNSUPPORTED_MESSAGE } from "./nativeMidiEngine";
 import { buildMidiSchedule } from "./midiParser";
 import { assertMidiResponseSize } from "./midiSafety";
+import { ChordVoice, DEFAULT_CHORD_VOICE } from "../../domain/chordVoice";
 import { DEFAULT_NATIVE_MIDI_TIMBRE } from "./nativeMidiVoices";
 import { NowPlayingInfo } from "./nowPlayingInfo";
 import { MidiTimbre, WebMidiEngine } from "./webMidiEngine";
@@ -47,6 +48,8 @@ export type PlaybackSnapshot = {
   hasDrums: boolean;
   /** Play the estimated chords under the melody, on songs that have them. */
   chordsEnabled: boolean;
+  /** What those chords are played with. */
+  chordVoice: ChordVoice;
   canControlDrums: boolean;
 };
 
@@ -83,6 +86,7 @@ export class AudioEngine {
     drumMode: DEFAULT_DRUM_MODE,
     hasDrums: false,
     chordsEnabled: false,
+    chordVoice: DEFAULT_CHORD_VOICE,
     canControlDrums: false,
   };
   private listeners = new Set<(snapshot: PlaybackSnapshot) => void>();
@@ -139,6 +143,7 @@ export class AudioEngine {
         drumMode: snapshot.drumMode,
         hasDrums: snapshot.hasDrums,
         chordsEnabled: snapshot.chordsEnabled,
+        chordVoice: snapshot.chordVoice,
         canControlDrums: true,
         isPlaying: snapshot.isPlaying,
         uri: snapshot.uri,
@@ -170,6 +175,7 @@ export class AudioEngine {
         drumMode: snapshot.drumMode,
         hasDrums: snapshot.hasDrums,
         chordsEnabled: snapshot.chordsEnabled,
+        chordVoice: snapshot.chordVoice,
         canControlDrums: true,
         isPlaying: snapshot.isPlaying,
         uri: snapshot.uri,
@@ -484,6 +490,7 @@ export class AudioEngine {
     await this.webMidi.setTempo(this.snapshot.tempoRate);
     await this.webMidi.setTimbre(this.snapshot.timbre);
     await this.webMidi.setOctaveShift(this.snapshot.octaveShift);
+    await this.webMidi.setChordVoice(this.snapshot.chordVoice);
     await this.webMidi.setChordsEnabled(this.snapshot.chordsEnabled);
     if (!this.isCurrentRequest(requestId)) {
       return true;
@@ -515,6 +522,7 @@ export class AudioEngine {
     await this.nativeMidi.setTempo(this.snapshot.tempoRate);
     await this.nativeMidi.setTimbre(this.snapshot.timbre);
     await this.nativeMidi.setOctaveShift(this.snapshot.octaveShift);
+    await this.nativeMidi.setChordVoice(this.snapshot.chordVoice);
     await this.nativeMidi.setChordsEnabled(this.snapshot.chordsEnabled);
     await this.nativeMidi.setDrumMode(this.snapshot.drumMode);
     if (!this.isCurrentRequest(requestId)) {
@@ -757,6 +765,17 @@ export class AudioEngine {
     }
     if (this.activeBackend === "native-midi") {
       await this.nativeMidi.setChordsEnabled(enabled);
+    }
+  }
+
+  async setChordVoice(voice: ChordVoice) {
+    this.snapshot = { ...this.snapshot, chordVoice: voice };
+    if (this.activeBackend === "web-midi") {
+      await this.webMidi.setChordVoice(voice);
+      return;
+    }
+    if (this.activeBackend === "native-midi") {
+      await this.nativeMidi.setChordVoice(voice);
     }
   }
 

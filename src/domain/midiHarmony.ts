@@ -25,6 +25,8 @@ export type MidiHarmony = {
   estimated: boolean;
   /** The estimated chords as notes. Empty when the score has its own: those sound already. */
   accompaniment: AccompanimentNote[];
+  /** The same chords as a guitar plays them (see chordVoice.ts). */
+  strummed: AccompanimentNote[];
 };
 
 /** Times in quarter notes from the start of the file. */
@@ -489,7 +491,7 @@ const CHORD_FROM = 52;
 const BASS_VELOCITY = 50;
 const CHORD_VELOCITY = 36;
 /** A breath before the next strike, so that a repeated note is heard again. */
-const STRIKE_GAP_BEATS = 0.05;
+export const STRIKE_GAP_BEATS = 0.05;
 
 const atOrAbove = (from: number, tone: number) => from + pc(tone - from);
 

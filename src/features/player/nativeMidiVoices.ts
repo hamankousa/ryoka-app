@@ -1,3 +1,4 @@
+import type { ChordVoice } from "../../domain/chordVoice";
 import type { MidiTimbre } from "./webMidiEngine";
 
 /**
@@ -15,3 +16,10 @@ export const NATIVE_MIDI_VOICES: Record<MidiTimbre, { program: number; label: st
 
 /** The voice a song starts with. The web player starts with its own soft waveform instead. */
 export const DEFAULT_NATIVE_MIDI_TIMBRE: MidiTimbre = "piano";
+
+/** The General MIDI instrument of the chords; "melody" takes the one of the melody. */
+export const NATIVE_CHORD_PROGRAMS: Record<Exclude<ChordVoice, "melody">, number> = {
+  guitar: 25, // Acoustic Guitar (steel)
+  piano: 0, // Acoustic Grand Piano
+  organ: 20, // Reed Organ
+};

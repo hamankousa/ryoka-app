@@ -1,3 +1,4 @@
+import { strum } from "../../domain/chordVoice";
 import {
   HarmonyMeter,
   HarmonyNote,
@@ -298,7 +299,7 @@ function buildHarmony(
 ): MidiHarmony {
   const first = [...signatures].sort((a, b) => a.at - b.at)[0]?.fifths;
   if (notes.length > MAX_NOTES_FOR_CHORDS) {
-    return { fifths: first ?? 0, chords: [], estimated: false, accompaniment: [] };
+    return { fifths: first ?? 0, chords: [], estimated: false, accompaniment: [], strummed: [] };
   }
   const pitched = notes.map((note, index) => ({ note, beat: inBeats[index] })).filter(({ note }) => !isPercussionNote(note));
   const hasWords = pitched.some(({ note }) => note.sung);
@@ -311,14 +312,13 @@ function buildHarmony(
   const chords = estimated
     ? estimateSongChords(melody, [...meters].sort((a, b) => a.at - b.at), signatures, year)
     : written.map((chord) => ({ ...chord, fifths: key.fifths }));
+  const inSeconds = (played: ReturnType<typeof accompany>) =>
+    played.map((note) => ({ ...note, startSec: beatToSeconds(note.startBeat), endSec: beatToSeconds(note.endBeat) }));
   return {
     fifths: key.fifths,
     estimated,
-    accompaniment: (estimated ? accompany(chords) : []).map((note) => ({
-      ...note,
-      startSec: beatToSeconds(note.startBeat),
-      endSec: beatToSeconds(note.endBeat),
-    })),
+    accompaniment: inSeconds(estimated ? accompany(chords) : []),
+    strummed: inSeconds(estimated ? strum(chords) : []),
     chords: chords.map((chord) => ({
       name: chordName(chord, chord.fifths),
       startSec: beatToSeconds(chord.start),

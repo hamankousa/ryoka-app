@@ -35,6 +35,7 @@ import {
   tempoRateToRatio,
 } from "../../features/player/midiTransport";
 import { NATIVE_MIDI_VOICES } from "../../features/player/nativeMidiVoices";
+import { CHORD_VOICES, CHORD_VOICE_LABELS, ChordVoice } from "../../domain/chordVoice";
 import { MidiTimbre } from "../../features/player/webMidiEngine";
 import { IconifyIcon } from "../icons/IconifyIcon";
 import { Material } from "../ios/Material";
@@ -126,6 +127,9 @@ type Props = {
   /** The estimated chords sound under the melody. */
   chordsEnabled?: boolean;
   onChordsEnabledChange?: (enabled: boolean) => void;
+  /** What they are played with. */
+  chordVoice?: ChordVoice;
+  onChordVoiceChange?: (voice: ChordVoice) => void;
 };
 
 const TEMPO_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -325,6 +329,8 @@ export function MiniPlayer({
   onDrumModeChange,
   chordsEnabled = false,
   onChordsEnabledChange,
+  chordVoice = "melody",
+  onChordVoiceChange,
 }: Props) {
   const insets = useSafeInsets();
   const { lyricsFont, textScale } = useAppFonts();
@@ -1189,13 +1195,22 @@ export function MiniPlayer({
                       旋律から推定したコードを、いっしょに鳴らします。年度の分かる曲は、作られた時代の旋律の特徴に合わせて選びます
                     </Text>
                     <View style={styles.optionRow}>
-                      {[false, true].map((enabled) => (
+                      <OptionPill
+                        testID="chords-option-off"
+                        label="鳴らさない"
+                        selected={!chordsEnabled}
+                        onPress={() => onChordsEnabledChange?.(false)}
+                      />
+                      {CHORD_VOICES.map((voice) => (
                         <OptionPill
-                          key={String(enabled)}
-                          testID={`chords-option-${enabled ? "on" : "off"}`}
-                          label={enabled ? "鳴らす" : "鳴らさない"}
-                          selected={chordsEnabled === enabled}
-                          onPress={() => onChordsEnabledChange?.(enabled)}
+                          key={voice}
+                          testID={`chords-option-${voice}`}
+                          label={CHORD_VOICE_LABELS[voice]}
+                          selected={chordsEnabled && chordVoice === voice}
+                          onPress={() => {
+                            onChordVoiceChange?.(voice);
+                            onChordsEnabledChange?.(true);
+                          }}
                         />
                       ))}
                     </View>

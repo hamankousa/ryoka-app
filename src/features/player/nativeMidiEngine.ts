@@ -4,13 +4,14 @@ import { Platform } from "react-native";
 import RyokaMidi, { RyokaMidiNativeModule, RyokaMidiStatus } from "../../../modules/ryoka-midi";
 import { MIDI_GUIDE_MAX_FPS, PLAYER_POSITION_PUBLISH_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
 import { DEFAULT_DRUM_MODE, DrumMode, hasPercussion } from "../../domain/midiPercussion";
-import { AccompanimentNote, MidiHarmony } from "../../domain/midiHarmony";
+import { ChordVoice, DEFAULT_CHORD_VOICE } from "../../domain/chordVoice";
+import { MidiHarmony } from "../../domain/midiHarmony";
 import { MidiPitchGuideNote, toPitchGuideNotes } from "../../domain/midiPitchGuide";
 import { buildMidiSchedule } from "./midiParser";
 import { base64ToBytes, bytesToBase64, renderMidiForPlayback } from "./midiRender";
 import { MAX_MIDI_FILE_BYTES, MIDI_TOO_LARGE_MESSAGE, MidiFileError, assertMidiResponseSize } from "./midiSafety";
 import { clampTempoRate, clampPosition } from "./midiTransport";
-import { DEFAULT_NATIVE_MIDI_TIMBRE, NATIVE_MIDI_VOICES } from "./nativeMidiVoices";
+import { DEFAULT_NATIVE_MIDI_TIMBRE, NATIVE_CHORD_PROGRAMS, NATIVE_MIDI_VOICES } from "./nativeMidiVoices";
 import { MAX_OCTAVE_SHIFT, MIN_OCTAVE_SHIFT, MidiTimbre } from "./webMidiEngine";
 
 /** Expo Go and iPhone have no piano player (modules/ryoka-midi is Android only). */
@@ -51,6 +52,8 @@ export type NativeMidiSnapshot = {
   hasDrums: boolean;
   /** The estimated chords sound under the melody. */
   chordsEnabled: boolean;
+  /** What they are played with. */
+  chordVoice: ChordVoice;
 };
 
 function getNativeBridge(): NativeMidiBridge | null {
@@ -115,11 +118,12 @@ export function createNativeMidiEngine({
     drumMode: DEFAULT_DRUM_MODE,
     hasDrums: false,
     chordsEnabled: false,
+    chordVoice: DEFAULT_CHORD_VOICE,
   };
   const listeners = new Set<(next: NativeMidiSnapshot) => void>();
   const positionListeners = new Set<(positionSec: number) => void>();
   /** The song as downloaded; the player gets a re-rendered copy of it. */
-  let source: { uri: string; bytes: Uint8Array; accompaniment: AccompanimentNote[] } | null = null;
+  let source: { uri: string; bytes: Uint8Array; harmony: MidiHarmony } | null = null;
   let playRequestId = 0;
   /** Commands reach the player one at a time, in the order they were asked for. */
   let commandQueue: Promise<unknown> = Promise.resolve();
@@ -289,12 +293,15 @@ export function createNativeMidiEngine({
     if (!bridge || !source) {
       return;
     }
+    const { chordVoice } = snapshot;
+    const chordNotes = chordVoice === "guitar" ? source.harmony.strummed : source.harmony.accompaniment;
     const rendered = renderMidiForPlayback(source.bytes, {
       tempoRate: snapshot.tempoRate,
       program: NATIVE_MIDI_VOICES[snapshot.timbre].program,
       octaveShift: snapshot.octaveShift,
       drumMode: snapshot.drumMode,
-      accompaniment: snapshot.chordsEnabled ? source.accompaniment : undefined,
+      accompaniment: snapshot.chordsEnabled ? chordNotes : undefined,
+      accompanimentProgram: chordVoice === "melody" ? undefined : NATIVE_CHORD_PROGRAMS[chordVoice],
     });
     await bridge.load({
       midiBase64: bytesToBase64(rendered),
@@ -385,7 +392,7 @@ export function createNativeMidiEngine({
       }
       const notes = toPitchGuideNotes(schedule.notes);
 
-      source = { uri, bytes, accompaniment: schedule.harmony.accompaniment };
+      source = { uri, bytes, harmony: schedule.harmony };
       reloadWanted = false;
       stopTicker();
       loadsInFlight += 1;
@@ -545,7 +552,17 @@ export function createNativeMidiEngine({
       }
       snapshot = { ...snapshot, chordsEnabled };
       emit();
-      if (source?.accompaniment.length) {
+      if (source?.harmony.accompaniment.length) {
+        await reloadIfLoaded();
+      }
+    },
+    async setChordVoice(chordVoice: ChordVoice) {
+      if (chordVoice === snapshot.chordVoice) {
+        return;
+      }
+      snapshot = { ...snapshot, chordVoice };
+      emit();
+      if (snapshot.chordsEnabled && source?.harmony.accompaniment.length) {
         await reloadIfLoaded();
       }
     },

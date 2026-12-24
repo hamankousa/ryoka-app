@@ -29,6 +29,9 @@ class FakeAudioContext {
   destination = {};
   sampleRate = 8000;
   voices: FakeVoice[] = [];
+  /** Sounds played from a buffer: the strings of the guitar (and the noise of the drum). */
+  samples: Array<{ buffer: unknown; start: jest.Mock; stop: jest.Mock }> = [];
+  waves: unknown[] = [];
   resume = jest.fn(async () => {
     this.state = "running";
   });
@@ -70,9 +73,13 @@ class FakeAudioContext {
   }
 
   createOscillator() {
-    const voice = { type: "", frequency: new FakeParam(), connect() {}, disconnect() {}, start: jest.fn(), stop: jest.fn(), onended: null };
+    const voice = { type: "", setPeriodicWave: (wave: unknown) => this.waves.push(wave), frequency: new FakeParam(), connect() {}, disconnect() {}, start: jest.fn(), stop: jest.fn(), onended: null };
     this.voices.push(voice);
     return voice;
+  }
+
+  createPeriodicWave() {
+    return {};
   }
 
   createGain() {
@@ -84,7 +91,9 @@ class FakeAudioContext {
   }
 
   createBufferSource() {
-    return { buffer: null, connect() {}, disconnect() {}, start() {}, stop() {}, onended: null };
+    const sample = { buffer: null, connect() {}, disconnect() {}, start: jest.fn(), stop: jest.fn(), onended: null };
+    this.samples.push(sample);
+    return sample;
   }
 
   createBiquadFilter() {
@@ -421,6 +430,36 @@ describe("WebMidiEngine", () => {
     const before = context.voices.length;
     await engine.setChordsEnabled(false);
     expect(context.voices.length - before).toBe(3);
+  });
+
+  it("plays the chords with a voice of their own: strings one after another for the guitar", async () => {
+    const pending = installFetch();
+    const engine = new WebMidiEngine();
+    await engine.setChordVoice("guitar");
+    await engine.setChordsEnabled(true);
+    const playing = engine.play("https://example.com/a.midi");
+    await flush();
+    pending[0].resolve(okResponse(songBytes(4, 60, true)));
+    await playing;
+    const context = FakeAudioContext.created[0];
+    // the tune keeps its own voice
+    expect(context.voices).toHaveLength(4);
+    const strum = engine.getSnapshot().midiHarmony!.strummed;
+    expect(context.samples).toHaveLength(strum.length);
+    const starts = context.samples.slice(0, 4).map((sample) => sample.start.mock.calls[0][0] as number);
+    expect(new Set(starts).size).toBe(4);
+    expect(starts[3] - starts[0]).toBeLessThan(0.15);
+    // one sound for each pitch, made once
+    expect(new Set(context.samples.map((sample) => sample.buffer)).size).toBe(new Set(strum.map((note) => note.noteNumber)).size);
+
+    await engine.setChordVoice("organ");
+    expect(context.waves.length).toBeGreaterThan(2);
+    expect(engine.getSnapshot()).toMatchObject({ isPlaying: true, chordVoice: "organ", timbre: "triangle" });
+    const before = context.voices.length;
+    await engine.setChordsEnabled(false);
+    await engine.setChordVoice("piano");
+    // silent chords: nothing starts again for a change of their voice
+    expect(context.voices.length - before).toBe(4);
   });
 
   it("leaves a song without estimated chords alone", async () => {

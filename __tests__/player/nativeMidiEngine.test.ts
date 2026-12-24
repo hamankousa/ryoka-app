@@ -532,6 +532,23 @@ describe("native MIDI engine", () => {
     expect(channels().size).toBe(1);
   });
 
+  it("gives the chords an instrument of their own", async () => {
+    const { bridge, engine, readBytes, loadedMidi } = setup();
+    readBytes.mockResolvedValue(songWithMeter());
+    await engine.play("https://example.com/a.midi");
+    const loads = bridge.load.mock.calls.length;
+    await engine.setChordVoice("guitar");
+    // nothing sounds of it yet
+    expect(bridge.load.mock.calls.length).toBe(loads);
+    await engine.setChordsEnabled(true);
+    const programs = () =>
+      loadedMidi().events.flatMap((event) => (event.type === "programChange" ? [event.programNumber] : []));
+    expect(programs()).toEqual([0, 25]);
+    await engine.setChordVoice("melody");
+    expect(programs()).toEqual([0, 0]);
+    expect(engine.getSnapshot()).toMatchObject({ chordsEnabled: true, chordVoice: "melody" });
+  });
+
   it("does not load a song without estimated chords again", async () => {
     const { engine, bridge } = setup();
     await engine.play("https://example.com/a.midi");

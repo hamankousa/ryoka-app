@@ -307,6 +307,7 @@ describe("the 音程 panel of the player (words over the pitch bars)", () => {
           { name: "F♯m", startSec: 12, endSec: 19 },
         ],
         accompaniment: [{ noteNumber: 50, velocity: 50, startBeat: 20, endBeat: 24, startSec: 10, endSec: 12 }],
+        strummed: [],
       },
     };
     const view = await renderPlayer(<MiniPlayer {...props} isExpanded />);
@@ -333,16 +334,19 @@ describe("the 音程 panel of the player (words over the pitch bars)", () => {
 
   it("turns the sound of the estimated chords on and off, in the panel and in the settings", async () => {
     const onChordsEnabledChange = jest.fn();
+    const onChordVoiceChange = jest.fn();
     const props = {
       ...baseProps(),
       midiNotes: songWithWords(),
       positionSec: 11.2,
       onChordsEnabledChange,
+      onChordVoiceChange,
       midiHarmony: {
         fifths: 0,
         estimated: true,
         chords: [{ name: "C", startSec: 10, endSec: 19 }],
         accompaniment: [{ noteNumber: 48, velocity: 50, startBeat: 20, endBeat: 38, startSec: 10, endSec: 19 }],
+        strummed: [],
       },
     };
     const view = await renderPlayer(<MiniPlayer {...props} isExpanded />);
@@ -354,11 +358,14 @@ describe("the 音程 panel of the player (words over the pitch bars)", () => {
     expect(onChordsEnabledChange).toHaveBeenLastCalledWith(true);
     await fireEvent.press(screen.getByTestId("chords-option-off"));
     expect(onChordsEnabledChange).toHaveBeenLastCalledWith(false);
+    // one tap chooses the instrument of the chords (and lets them sound)
+    await fireEvent.press(screen.getByTestId("chords-option-guitar"));
+    expect(onChordVoiceChange).toHaveBeenLastCalledWith("guitar");
     await backToLyrics();
     await view.unmount();
 
     // the score has its own chords, which sound anyway: nothing to turn on
-    const written = { ...props.midiHarmony, estimated: false, accompaniment: [] };
+    const written = { ...props.midiHarmony, estimated: false, accompaniment: [], strummed: [] };
     await renderPlayer(<MiniPlayer {...props} midiHarmony={written} isExpanded />);
     await fireEvent.press(screen.getByTestId("mini-player-show-guide"));
     await layLane(360);
@@ -372,7 +379,7 @@ describe("the 音程 panel of the player (words over the pitch bars)", () => {
     const props = {
       ...baseProps(),
       midiNotes: [{ noteNumber: 69, startSec: 10, endSec: 11 }],
-      midiHarmony: { fifths: 0, estimated: false, chords: [], accompaniment: [] },
+      midiHarmony: { fifths: 0, estimated: false, chords: [], accompaniment: [], strummed: [] },
     };
     await renderPlayer(<MiniPlayer {...props} isExpanded />);
     await fireEvent.press(screen.getByTestId("mini-player-show-guide"));

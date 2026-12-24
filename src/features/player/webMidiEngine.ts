@@ -6,8 +6,10 @@ import {
   toContextTime,
 } from "./midiTransport";
 import { MIDI_GUIDE_MAX_FPS, PLAYER_POSITION_PUBLISH_FPS, shouldAdvanceFrame } from "../../domain/frameSync";
-import { MidiHarmony } from "../../domain/midiHarmony";
+import { ChordVoice, DEFAULT_CHORD_VOICE } from "../../domain/chordVoice";
+import { AccompanimentNote, MidiHarmony } from "../../domain/midiHarmony";
 import { MidiPitchGuideNote, toPitchGuideNotes } from "../../domain/midiPitchGuide";
+import { pluckedString } from "../../domain/pluckedString";
 import { assertMidiResponseSize } from "./midiSafety";
 import { answersWithin, hasUserGesture, isPageHidden, isWebKit, watchPage } from "./webPage";
 import { prepareWebPlaybackSession } from "./webPlaybackSession";
@@ -56,7 +58,23 @@ export type MidiPlaybackSnapshot = {
   hasDrums: boolean;
   /** The estimated chords sound under the melody. */
   chordsEnabled: boolean;
+  /** What they are played with. */
+  chordVoice: ChordVoice;
 };
+
+/** A string is given up after this long: at any usual tempo it has been struck again by then. */
+const STRING_SEC = 3;
+/** How much louder a string of the guitar has to be than a waveform of the same velocity. */
+const STRING_LEVEL = 2.2;
+/** The strength of the overtones, from the first: waveforms made for the chords alone. */
+const CHORD_OVERTONES = {
+  piano: [1, 0.5, 0.28, 0.16, 0.1, 0.06, 0.04],
+  organ: [1, 0.55, 0.4, 0.28, 0.12, 0.16, 0.05, 0.12],
+};
+/** How long a chord of the piano sounds until a twentieth of it is left. */
+const PIANO_CHORD_SEC = 2.6;
+/** A chord ends softly: cut off at once it would click. */
+const RELEASE_SEC = 0.05;
 
 type ActiveOscillator = {
   oscillator: AudioScheduledSourceNode;
@@ -96,8 +114,12 @@ export class WebMidiEngine {
     drumMode: DEFAULT_DRUM_MODE,
     hasDrums: false,
     chordsEnabled: false,
+    chordVoice: DEFAULT_CHORD_VOICE,
   };
   private noiseBuffer: AudioBuffer | null = null;
+  /** The strings of the guitar worked out so far, by pitch, and the waveforms of the other voices. */
+  private stringBuffers = new Map<number, AudioBuffer>();
+  private chordWaves = new Map<string, PeriodicWave>();
   private listeners = new Set<(snapshot: MidiPlaybackSnapshot) => void>();
   private schedule: MidiSchedule | null = null;
   private ticker: number | null = null;
@@ -272,6 +294,8 @@ export class WebMidiEngine {
     this.cancelIdleSuspend();
     this.context = null;
     this.noiseBuffer = null;
+    this.stringBuffers.clear();
+    this.chordWaves.clear();
     this.contextSuspect = false;
     this.idleSuspendRequested = false;
     if (context) {
@@ -522,12 +546,105 @@ export class WebMidiEngine {
     this.track(oscillator, gain);
   }
 
+  /** The notes the chords are played with now; none when they are silent. */
+  private chordNotes(): AccompanimentNote[] {
+    const harmony = this.schedule?.harmony;
+    if (!harmony || !this.snapshot.chordsEnabled) {
+      return [];
+    }
+    return this.snapshot.chordVoice === "guitar" ? harmony.strummed : harmony.accompaniment;
+  }
+
+  private getStringBuffer(context: AudioContext, noteNumber: number) {
+    let buffer = this.stringBuffers.get(noteNumber);
+    if (!buffer) {
+      const sound = pluckedString(midiToFrequency(noteNumber), context.sampleRate, STRING_SEC);
+      buffer = context.createBuffer(1, sound.length, context.sampleRate);
+      buffer.getChannelData(0).set(sound);
+      this.stringBuffers.set(noteNumber, buffer);
+    }
+    return buffer;
+  }
+
+  private getChordWave(context: AudioContext, voice: keyof typeof CHORD_OVERTONES) {
+    let wave = this.chordWaves.get(voice);
+    if (!wave) {
+      const sines = new Float32Array([0, ...CHORD_OVERTONES[voice]]);
+      wave = context.createPeriodicWave(new Float32Array(sines.length), sines);
+      this.chordWaves.set(voice, wave);
+    }
+    return wave;
+  }
+
+  /** One note of a chord, with the voice chosen for the chords. */
+  private scheduleChordNote(
+    context: AudioContext,
+    note: AccompanimentNote,
+    startScoreSec: number,
+    startContextSec: number,
+  ) {
+    const voice = this.snapshot.chordVoice;
+    if (voice === "melody") {
+      this.scheduleNote(context, note, startScoreSec, startContextSec);
+      return;
+    }
+    const tempoRate = this.snapshot.tempoRate;
+    const noteStart = toContextTime(Math.max(note.startSec, startScoreSec), startScoreSec, startContextSec, tempoRate);
+    const noteEnd = toContextTime(note.endSec, startScoreSec, startContextSec, tempoRate);
+    /** The song goes on in the middle of the chord: it has been sounding for this long. */
+    const soundedSec = Math.max(0, startScoreSec - note.startSec) / tempoRate;
+    const noteNumber = note.noteNumber + this.snapshot.octaveShift * 12;
+    const level = (note.velocity / 127) * 0.16;
+    const gain = context.createGain();
+    gain.connect(context.destination);
+    gain.gain.setValueAtTime(0, noteStart);
+
+    if (voice === "guitar") {
+      const peak = level * STRING_LEVEL;
+      // the pluck itself must stay sharp: only a string taken up in the middle is faded in
+      gain.gain.linearRampToValueAtTime(peak, noteStart + (soundedSec > 0 ? 0.01 : 0.001));
+      gain.gain.setValueAtTime(peak, noteEnd);
+      gain.gain.linearRampToValueAtTime(0, noteEnd + RELEASE_SEC);
+      const string = context.createBufferSource();
+      string.buffer = this.getStringBuffer(context, noteNumber);
+      string.connect(gain);
+      string.start(noteStart, soundedSec);
+      string.stop(noteEnd + RELEASE_SEC);
+      this.track(string, gain);
+      return;
+    }
+
+    const oscillator = context.createOscillator();
+    oscillator.setPeriodicWave(this.getChordWave(context, voice));
+    oscillator.frequency.setValueAtTime(midiToFrequency(noteNumber), noteStart);
+    if (voice === "piano") {
+      const left = (sec: number) => 2 * level * 0.05 ** (sec / PIANO_CHORD_SEC);
+      gain.gain.linearRampToValueAtTime(left(soundedSec), noteStart + 0.005);
+      gain.gain.exponentialRampToValueAtTime(left(soundedSec + noteEnd - noteStart), Math.max(noteEnd, noteStart + 0.006));
+    } else {
+      gain.gain.linearRampToValueAtTime(level, noteStart + 0.03);
+      gain.gain.setValueAtTime(level, Math.max(noteEnd, noteStart + 0.03));
+    }
+    gain.gain.linearRampToValueAtTime(0, noteEnd + RELEASE_SEC);
+    oscillator.connect(gain);
+    oscillator.start(noteStart);
+    oscillator.stop(noteEnd + RELEASE_SEC);
+    this.track(oscillator, gain);
+  }
+
   private scheduleFromPosition(positionSec: number) {
     if (!this.schedule || !this.context) {
       return;
     }
 
     const startScoreSec = clampPosition(positionSec, this.schedule.durationSec);
+    const chordNotes = this.chordNotes().filter((note) => note.endSec > startScoreSec);
+    if (this.snapshot.chordVoice === "guitar") {
+      // worked out before the clock is read: it runs on meanwhile, past the first notes
+      for (const note of chordNotes) {
+        this.getStringBuffer(this.context, note.noteNumber + this.snapshot.octaveShift * 12);
+      }
+    }
     const startContextSec = this.context.currentTime + 0.02;
     const tempoRate = this.snapshot.tempoRate;
     this.playStartScoreSec = startScoreSec;
@@ -549,12 +666,8 @@ export class WebMidiEngine {
 
       this.scheduleNote(this.context, note, startScoreSec, startContextSec);
     }
-    if (this.snapshot.chordsEnabled) {
-      for (const note of this.schedule.harmony.accompaniment) {
-        if (note.endSec > startScoreSec) {
-          this.scheduleNote(this.context, note, startScoreSec, startContextSec);
-        }
-      }
+    for (const note of chordNotes) {
+      this.scheduleChordNote(this.context, note, startScoreSec, startContextSec);
     }
 
     this.finishAfter(startScoreSec);
@@ -847,6 +960,22 @@ export class WebMidiEngine {
       await this.pause();
     }
     this.snapshot = { ...this.snapshot, chordsEnabled };
+    if (wasPlaying) {
+      await this.resume();
+      return;
+    }
+    this.emit();
+  }
+
+  async setChordVoice(chordVoice: ChordVoice) {
+    if (this.snapshot.chordVoice === chordVoice) {
+      return;
+    }
+    const wasPlaying = this.snapshot.isPlaying && this.chordNotes().length > 0;
+    if (this.context && wasPlaying) {
+      await this.pause();
+    }
+    this.snapshot = { ...this.snapshot, chordVoice };
     if (wasPlaying) {
       await this.resume();
       return;

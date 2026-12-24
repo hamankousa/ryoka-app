@@ -19,6 +19,8 @@ export type MidiRenderOptions = {
   drumMode: DrumMode;
   /** Notes to add under the melody (the estimated chords). */
   accompaniment?: Array<Pick<AccompanimentNote, "noteNumber" | "velocity" | "startBeat" | "endBeat">>;
+  /** General MIDI program for those notes; without it they get the one of the melody. */
+  accompanimentProgram?: number;
 };
 
 /** General MIDI key for "Bass Drum 1", the only drum the song files use. */
@@ -110,7 +112,9 @@ export function renderMidiForPlayback(midiBytes: Uint8Array, options: MidiRender
   const sourceTracks = midi.tracks as unknown as MidiEvent[][];
   const tempoRate = Number.isFinite(options.tempoRate) && options.tempoRate > 0 ? options.tempoRate : 1;
   const semitones = Math.round(options.octaveShift) * 12;
-  const program = Math.min(127, Math.max(0, Math.round(options.program)));
+  const toProgram = (value: number) => Math.min(127, Math.max(0, Math.round(value)));
+  const program = toProgram(options.program);
+  let accompanimentChannel: number | undefined;
 
   const melodyChannels = findMelodyChannels(sourceTracks);
   // "original" plays the drum part as ordinary low notes of the tune's instrument.
@@ -199,6 +203,7 @@ export function renderMidiForPlayback(midiBytes: Uint8Array, options: MidiRender
     );
     if (channel !== undefined) {
       programChannels.add(channel);
+      accompanimentChannel = channel;
       tracks.push(accompanimentTrack(options.accompaniment, channel, midi.header.ticksPerBeat || 480, semitones));
     }
   }
@@ -214,7 +219,9 @@ export function renderMidiForPlayback(midiBytes: Uint8Array, options: MidiRender
     });
   }
   for (const channel of [...programChannels].sort((a, b) => a - b)) {
-    setup.push({ deltaTime: 0, type: "programChange", channel, programNumber: program });
+    const programNumber =
+      channel === accompanimentChannel ? toProgram(options.accompanimentProgram ?? options.program) : program;
+    setup.push({ deltaTime: 0, type: "programChange", channel, programNumber });
   }
   tracks[0] = [...setup, ...tracks[0]];
 

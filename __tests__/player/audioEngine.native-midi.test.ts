@@ -53,6 +53,7 @@ function createWebMidiStub() {
     drumMode: "taiko",
     hasDrums: false,
     chordsEnabled: false,
+    chordVoice: "melody",
   };
   return {
     play: jest.fn(async () => {}),
@@ -64,6 +65,7 @@ function createWebMidiStub() {
     setTimbre: jest.fn(async () => {}),
     setOctaveShift: jest.fn(async () => {}),
     setChordsEnabled: jest.fn(async () => {}),
+    setChordVoice: jest.fn(async () => {}),
     setLoopEnabled: jest.fn(async () => {}),
     subscribe: jest.fn((listener: (next: MidiPlaybackSnapshot) => void) => {
       listener(snapshot);
@@ -133,6 +135,9 @@ function createNativeMidiStub({ supported }: { supported: boolean }) {
       emit({ timbre });
     }),
     setChordsEnabled: jest.fn(async () => {}),
+    setChordVoice: jest.fn(async (chordVoice: string) => {
+      emit({ chordVoice });
+    }),
     setOctaveShift: jest.fn(async (octaveShift: number) => {
       emit({ octaveShift });
     }),
@@ -351,6 +356,15 @@ describe("AudioEngine native-midi backend", () => {
     expect(nativeMidi.setTimbre).toHaveBeenCalledWith("piano");
     expect(nativeMidi.setLoopEnabled).toHaveBeenCalledWith(true);
     expect(nativeMidi.seek).toHaveBeenCalledWith(8);
+  });
+
+  it("passes the instrument chosen for the chords to the native engine", async () => {
+    const nativeMidi = createNativeMidiStub({ supported: true });
+    const engine = new AudioEngine({ webMidi: createWebMidiStub() as any, nativeMidi: nativeMidi as any });
+    await engine.play("https://example.com/m45.midi");
+    await engine.setChordVoice("guitar");
+    expect(engine.getSnapshot().chordVoice).toBe("guitar");
+    expect(nativeMidi.setChordVoice).toHaveBeenLastCalledWith("guitar");
   });
 
   it("offers the drum setting and passes it to the native engine", async () => {
